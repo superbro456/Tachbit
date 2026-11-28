@@ -14,6 +14,7 @@ use logic
 use model
 use anim3d
 use cam
+use shaders
 
 // всё, что загружено один раз: модели и готовые сетки
 obj Look
@@ -44,6 +45,14 @@ obj Look
     ring: int
     bar_bg: int
     bar_hp: list int         // 11 полосок жизни: 0, 10 … 100 %
+    // частицы (lib/shaders: считает видеокарта, процессор только говорит, где источник)
+    p_smoke: int             // дым над крепостью и руинами
+    p_fire: int              // огонь маяка ночью
+    p_sparks: int            // искры маяка
+    p_boom: int              // клуб дыма взрыва ядра
+    p_flash: int             // огненная вспышка взрыва
+    p_magic: int             // фиолетовые искры магии колдуна
+    p_mist: int              // низкая дымка над островом вечером и ночью
     ok: bool
 
 // 3D готово?
@@ -138,6 +147,7 @@ modpub func load_look() gives lk: Look
             box(m, -0.2, 0.0, -0.02, -0.2 + 0.4 * i / 10.0, 0.05, 0.02, rgb(min(255, 400 - i * 30), min(230, 60 + i * 20), 60))
             mesh_glow(m, 1.0)
         lk.bar_hp.add(m)
+    make_particles(lk)
     lk.ring = mesh_new()
     count i from 0 to 47
         a = i * 2.0 * pi() / 48.0
@@ -186,6 +196,10 @@ func quad(m: int, ax: dec, az: dec, bx: dec, bz: dec, w: dec, c: int)
 // земля острова: одна сетка на весь остров (строится заново на новом острове)
 modpub func setup(g: Game, lk: Look)
     place_camera(g)
+    // дымка ложится на весь остров
+    a = max(g.w, g.h) * 0.55
+    shader_set(lk.p_mist, "area", a)
+    mesh_bounds(lk.p_mist, 0, 0, 0, a + 2.0)
     lk.ground = mesh_new()
     count r from 0 to g.h - 1
         count c from 0 to g.w - 1
@@ -257,6 +271,85 @@ modpub func place_camera(g: Game)
     g.cam.ly = 0.0
     g.cam.lz = 0.3
 
+// частицы: готовые виды из lib/shaders, подогнанные под размер острова (клетка = 1)
+func make_particles(lk: Look)
+    lk.p_smoke = shaders.particles(220, "smoke")
+    tune(lk.p_smoke, 3.5, 0.35, 0.12, -0.15, 0.12, 0.55, 0.8, 0.06)
+    lk.p_fire = shaders.particles(260, "fire")
+    tune(lk.p_fire, 0.7, 0.7, 0.1, -1.2, 0.2, 0.04, 1.2, 0.1)
+    lk.p_sparks = shaders.particles(60, "sparks")
+    tune(lk.p_sparks, 0.9, 2.2, 0.25, 4.0, 0.03, 0.015, 0.3, 0.05)
+    lk.p_boom = shaders.particles(120, "smoke")
+    tune(lk.p_boom, 0.7, 1.6, 1.0, -0.4, 0.12, 0.42, 3.0, 0.1)
+    paint(lk.p_boom, 0.35, 0.3, 0.26, 0.6, 0.58, 0.55, 0.5, 1.5)
+    lk.p_flash = shaders.particles(90, "fire")
+    tune(lk.p_flash, 0.35, 2.4, 1.0, 0.0, 0.14, 0.03, 2.0, 0.05)
+    lk.p_magic = shaders.particles(70, "sparks")
+    tune(lk.p_magic, 0.6, 0.9, 1.0, -0.8, 0.05, 0.01, 1.0, 0.05)
+    paint(lk.p_magic, 0.85, 0.55, 1.0, 0.45, 0.2, 1.0, 1.0, 0.6)
+    lk.p_mist = shaders.particles(900, "snow")
+    tune(lk.p_mist, 12.0, 0.05, 1.0, -0.01, 0.6, 1.1, 0.0, 8.0)
+    paint(lk.p_mist, 0.9, 0.92, 1.0, 0.85, 0.88, 0.95, 0.06, 2.5)
+
+// движение частиц: сколько живёт, скорость, разлёт, тяга вниз, размер в начале и в конце, торможение, круг рождения
+func tune(m: int, life: dec, speed: dec, spread: dec, gravity: dec, size: dec, size_end: dec, drag: dec, area: dec)
+    shader_set(m, "life", life)
+    shader_set(m, "speed", speed)
+    shader_set(m, "spread", spread)
+    shader_set(m, "gravity", gravity)
+    shader_set(m, "size", size)
+    shader_set(m, "size_end", size_end)
+    shader_set(m, "drag", drag)
+    shader_set(m, "area", area)
+    r = area + speed * life + 0.5 * abs(gravity) * life * life + max(size, size_end) + 0.5
+    mesh_bounds(m, 0, 0, 0, r)
+
+// цвет частиц: от (r0, g0, b0) в начале жизни к (r1, g1, b1) в конце, плотность, мягкость края
+func paint(m: int, r0: dec, g0: dec, b0: dec, r1: dec, g1: dec, b1: dec, opacity: dec, soft: dec)
+    shader_set(m, "r0", r0)
+    shader_set(m, "g0", g0)
+    shader_set(m, "b0", b0)
+    shader_set(m, "r1", r1)
+    shader_set(m, "g1", g1)
+    shader_set(m, "b1", b1)
+    shader_set(m, "opacity", opacity)
+    shader_set(m, "soft", soft)
+
+// частицы рисуются последними: они прозрачные и глубину не пишут
+func draw_particles(g: Game, lk: Look, t: dec)
+    // дымка вечером и ночью
+    if lk.mood == 2 or lk.mood == 3
+        draw_mesh(lk.p_mist, 0.0, 0.05, 0.0, 0.0)
+    // крепость: днём дымок из трубы, ночью горит маяк
+    if len(g.path_c) > 0
+        n = len(g.path_c) - 1
+        x = cell_x(g, g.path_c[n])
+        z = cell_z(g, g.path_r[n])
+        top = 1.0 + max(1, min(10, g.fort)) * 0.04
+        if lk.mood == 3
+            draw_mesh(lk.p_fire, x, top, z, 0.0)
+            draw_mesh(lk.p_sparks, x, top + 0.1, z, 0.0)
+        else
+            draw_mesh(lk.p_smoke, x + 0.15, top, z - 0.1, 0.0)
+    // руины курятся
+    count r from 0 to g.h - 1
+        count c from 0 to g.w - 1
+            if cell(g, c, r) == 9 and build_at(g, c, r) < 0
+                draw_mesh(lk.p_smoke, cell_x(g, c), 0.5, cell_z(g, r), 0.0)
+    // взрывы ядер: вспышка и клуб дыма, пока живёт след
+    each f in g.fx
+        if f.kind == 0
+            k = f.age / max(0.01, f.life)
+            if k < 0.5
+                draw_mesh(lk.p_flash, f.x, f.y, f.z, 0.0)
+            draw_mesh(lk.p_boom, f.x, f.y, f.z, 0.0)
+        else if f.kind == 2
+            draw_mesh(lk.p_magic, f.x, f.y, f.z, 0.0)
+    // магия колдуна летит с искрами
+    each s in g.shots
+        if s.alive and s.kind == 2
+            draw_mesh(lk.p_magic, s.x, s.y, s.z, 0.0)
+
 // каждый кадр: весь мир
 modpub func draw_world(g: Game, lk: Look, t: dec)
     if not lk.ok
@@ -283,6 +376,10 @@ modpub func draw_world(g: Game, lk: Look, t: dec)
     each f in g.fx
         draw_fx(g, lk, f, t)
     draw_hover(g, lk, t)
+    draw_particles(g, lk, t)
+    // ночью огни светятся ореолом
+    if lk.mood == 3
+        screen_shader("glow")
 
 // свет: простой — как раньше (быстрее всего), день — солнце и тени, вечер — низкое солнце и тёплая дымка, ночь — темно, горят огни крепости и башен
 func set_mood(g: Game, lk: Look, t: dec)
