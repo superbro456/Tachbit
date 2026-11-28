@@ -26,7 +26,7 @@ func main()
     eye = view3d.make_eye(g)
     g.eye_ok = true
     page = "menu"
-    lk.mood = to_int(env("ISLAND_MOOD")) or 0
+    lk.mood = to_int(env("ISLAND_MOOD")) or 1     // 1 — день со светом и тенями; N меняет
     if env("ISLAND_PAGE") != ""
         page = env("ISLAND_PAGE")
     t = 0.0
@@ -76,10 +76,11 @@ func main()
         if down and not was_down and on_map and g.hov_c >= 0
             click_cell(g, g.hov_c, g.hov_r)
         was_down = down
+        // N — свет: простой → день → вечер → ночь (в меню и в игре)
+        if pressed_key(keys, "n")
+            view3d.next_mood(lk)
         if page == "hud"
             keys_in(g, keys)
-            if pressed_key(keys, "n")
-                view3d.next_mood(lk)
             if pressed_key(keys, "escape")
                 g.paused = true
                 page = "pause"
