@@ -1,0 +1,230 @@
+// http — запросы в интернет: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, свои заголовки, HTTPS.
+// Обычная библиотека на самом Tachbit; запрос делает curl (есть в Mac, Linux и Windows 10+).
+//
+//   use http
+//   func main()
+//       r = try http.get("https://api.github.com/repos/superbro456/Tachbit")
+//       print(r.status)                                  // 200
+//       print(json_get(r.body, "stargazers_count") or "?")
+//
+//       r = try http.post_json("https://httpbin.org/post", "{\"name\": \"Tachbit\"}")
+//
+//       q = http.request("PATCH", "https://example.com/api/items/7")
+//       http.header(q, "Authorization", "Bearer " + токен)
+//       http.header(q, "Content-Type", "application/json")
+//       q.body = "{\"done\": true}"
+//       q.timeout = 10                                     // секунд
+//       r = try http.send(q)
+//       print(http.header_of(r, "content-type"))         // заголовки ответа, имя без разницы в регистре
+//
+// Ошибка (fail) — только когда ответа нет совсем: нет сети, неверный адрес, вышло время.
+// Ответ 404 или 500 — не ошибка: смотрите r.status (http.ok(r) — 200…299).
+// Тело ответа — текст; для двоичных файлов есть http.download(адрес, файл).
+
+use c
+    func popen(cmd: text, mode: text) gives int
+    func pclose(f: int) gives i32
+    func fgetc(f: int) gives i32
+
+obj Request
+    method: text
+    url: text
+    body: text
+    names: list text         // заголовки запроса
+    values: list text
+    timeout: int             // секунд, 0 — 30
+    follow: bool             // идти по перенаправлениям (301, 302); по умолчанию да
+
+obj Response
+    status: int              // 200, 404 …
+    body: text
+    names: list text         // заголовки ответа (имена маленькими буквами)
+    values: list text
+
+// новый запрос: метод (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS или свой) и адрес
+modpub func request(method: text, url: text) gives q: Request
+    q = Request(method: upper(method), url: url, follow: true)
+
+// добавить заголовок запроса
+modpub func header(q: Request, name: text, value: text)
+    q.names.add(name)
+    q.values.add(value)
+
+// заголовок ответа по имени (регистр не важен); "" — нет такого
+modpub func header_of(r: Response, name: text) gives v: text
+    v = ""
+    n = lower(name)
+    count i from 0 to len(r.names) - 1
+        if r.names[i] == n
+            v = r.values[i]
+            return
+
+// ответ успешный: 200…299
+modpub func ok(r: Response) gives yes: bool
+    yes = r.status >= 200 and r.status < 300
+
+// ---------- короткие ----------
+
+modpub func get(url: text) gives r: Response
+    r = try send(request("GET", url))
+
+modpub func head(url: text) gives r: Response
+    r = try send(request("HEAD", url))
+
+modpub func options(url: text) gives r: Response
+    r = try send(request("OPTIONS", url))
+
+modpub func delete(url: text) gives r: Response
+    r = try send(request("DELETE", url))
+
+// с телом: kind — Content-Type ("" — application/x-www-form-urlencoded, как у формы)
+modpub func post(url: text, body: text, kind: text) gives r: Response
+    r = try send(with_body("POST", url, body, kind))
+
+modpub func put(url: text, body: text, kind: text) gives r: Response
+    r = try send(with_body("PUT", url, body, kind))
+
+modpub func patch(url: text, body: text, kind: text) gives r: Response
+    r = try send(with_body("PATCH", url, body, kind))
+
+modpub func post_json(url: text, json: text) gives r: Response
+    r = try send(with_body("POST", url, json, "application/json"))
+
+func with_body(method: text, url: text, body: text, kind: text) gives q: Request
+    q = request(method, url)
+    k = kind
+    if k == ""
+        k = "application/x-www-form-urlencoded"
+    header(q, "Content-Type", k)
+    q.body = body
+
+// текст для адреса: пробел → %20, «я» → %D1%8F (для ?q=… в GET)
+modpub func encode(s: text) gives r: text
+    r = ""
+    d = "0123456789ABCDEF"
+    count i from 0 to byte_len(s) - 1
+        b = byte_at(s, i)
+        if (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 45 or b == 46 or b == 95 or b == 126
+            r += byte_char(b)
+        else
+            r += "%" + d[shift_right(b, 4)] + d[bit_and(b, 15)]
+
+// ---------- отправка ----------
+
+func windows() gives yes: bool
+    yes = env("OS") == "Windows_NT"
+
+func temp_dir() gives d: text
+    d = env("TMPDIR")
+    if d == ""
+        d = env("TEMP")
+    if d == ""
+        d = "/tmp"
+    if d[len(d) - 1] != "/" and d[len(d) - 1] != "\\"
+        d += "/"
+
+// слово для командной строки в кавычках
+func quote(s: text) gives r: text
+    if windows()
+        r = "\""
+        each ch in s
+            if ch == "\""
+                r += "\\\""
+            else
+                r += ch
+        r += "\""
+    else
+        r = "'"
+        each ch in s
+            if ch == "'"
+                r += "'\\''"
+            else
+                r += ch
+        r += "'"
+
+func shell(cmd: text) gives out: text
+    out = ""
+    danger
+        f = c.popen(cmd, "r")
+        if f == 0
+            fail "не удалось запустить curl"
+        repeat while true
+            x = c.fgetc(f)
+            if x < 0
+                stop
+            out += byte_char(x)
+        c.pclose(f)
+
+// отправить запрос и дождаться ответа
+modpub func send(q: Request) gives r: Response
+    r = try do_request(q, "")
+
+// скачать ответ прямо в файл (картинки, архивы); r.body пустой
+modpub func download(url: text, path: text) gives r: Response
+    r = try do_request(request("GET", url), path)
+
+func do_request(q: Request, save_to: text) gives r: Response
+    r = Response()
+    if not (starts_with(q.url, "http://") or starts_with(q.url, "https://"))
+        fail "адрес должен начинаться с http:// или https://: " + q.url
+    tag = temp_dir() + "tb_http_" + random(100000, 999999) + "_" + time_ms()
+    hdr = tag + "_h"
+    out = save_to
+    if out == ""
+        out = tag + "_b"
+    t = q.timeout
+    if t <= 0
+        t = 30
+    curl = "curl"
+    if windows()
+        curl = "curl.exe"
+    cmd = curl + " -sS --max-time " + t + " -X " + quote(q.method)
+    if q.follow
+        cmd += " -L"
+    if q.method == "HEAD"
+        cmd += " -I"
+    count i from 0 to len(q.names) - 1
+        cmd += " -H " + quote(q.names[i] + ": " + q.values[i])
+    bodyf = ""
+    if q.body != ""
+        bodyf = tag + "_q"
+        try write_file(bodyf, q.body)
+        cmd += " --data-binary " + quote("@" + bodyf)
+    cmd += " -D " + quote(hdr) + " -o " + quote(out) + " -w " + quote("%{http_code}") + " " + quote(q.url)
+    if windows()
+        cmd += " 2>NUL"
+    else
+        cmd += " 2>/dev/null"
+    code = try shell(cmd)
+    if bodyf != ""
+        drop(bodyf)
+    r.status = to_int(trim(code)) or 0
+    if r.status == 0
+        drop(hdr)
+        if save_to == ""
+            drop(out)
+        fail "нет ответа от " + q.url + " (нет сети, неверный адрес или вышло время)"
+    h = read_file(hdr) or ""
+    drop(hdr)
+    // после перенаправлений в файле несколько блоков заголовков: берём последний
+    each line in split(h, "\n")
+        l = trim(line)
+        if starts_with(l, "HTTP/")
+            r.names.clear()
+            r.values.clear()
+        else
+            k = find(l, ":")
+            if k > 0
+                r.names.add(lower(trim(cut(l, 0, k - 1))))
+                r.values.add(trim(cut(l, k + 1, len(l) - 1)))
+    if save_to == ""
+        r.body = read_file(out) or ""
+        drop(out)
+        if q.method == "HEAD"
+            r.body = ""
+
+
+// убрать временный файл; если его уже нет — не страшно
+func drop(path: text)
+    remove(path) else err
+        return
