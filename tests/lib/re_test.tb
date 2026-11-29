@@ -1,0 +1,51 @@
+// регулярные выражения: проверка, поиск, группы, замена, разрезание, ошибки
+use re
+
+func t(p: text, s: text)
+    ok = try re.test(p, s)
+    print(p + " ~ «" + s + "»: " + ok)
+
+func main()
+    try t("^\\d{3}-\\d{2}$", "123-45")
+    try t("^\\d{3}-\\d{2}$", "123-456")
+    try t("^[a-z0-9._]+@[a-z]+\\.[a-z]{2,}$", "ali.v@mail.com")
+    try t("^[a-z0-9._]+@[a-z]+\\.[a-z]{2,}$", "ali@@mail.com")
+    try t("кот|пёс", "у меня пёс")
+    try t("\\bcat\\b", "concat")
+    try t("\\bcat\\b", "a cat!")
+    try t("(?i)привет", "ПРИВЕТ, мир")
+    try t("^(ab)+$", "ababab")
+    try t("^a.c$", "a\nc")
+    m = try re.first("(\\w+)@(\\w+)\\.com", "пишите: ali@mail.com")
+    print(m.found + " → " + m.groups[1] + " / " + m.groups[2] + " с " + m.start)
+    m2 = try re.first("цвет: (\\w+)", "размер: XL")
+    print("нет совпадения: " + (not m2.ok))
+    r = try re.sub("\\s+", "много    пробелов   тут", " ")
+    print(r)
+    r = try re.sub("(\\w+) (\\w+)", "Иван Петров", "$2 $1")
+    print(r)
+    r = try re.sub("<.+?>", "<b>жирный</b> и <i>наклон</i>", "")
+    print(r)
+    r = try re.sub("<.+>", "<b>жадный</b>", "[$0]")
+    print(r)
+    r = try re.sub("x*", "abc", "-")
+    print(r)
+    ps = try re.parts("[,;]\\s*", "a, b;c,  d")
+    print(join(ps, "|"))
+    all = try re.find_all("\\d+", "1 и 22 и 333")
+    s = ""
+    each x in all
+        s += x.found + " "
+    print(s)
+    r = try re.sub("(\\d)(?:px)", "10px 2px", "$1")
+    print(r)
+    r = try re.sub("[а-яё]", "Ёжик ёлка", "*")
+    print(r)
+    rx = try re.compile("o")
+    fr = try re.first_rx(rx, "foo boo", 5)
+    print("first_rx с 5: " + fr.start)
+    each bad in ["(abc", "abc)", "[a-", "*a", "a{3,1}", "\\"]
+        x = re.test(bad, "a") else err
+            print("ошибка: " + err)
+    y = re.test("^(a+)+$", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaab") else err
+        print("ошибка: " + err)

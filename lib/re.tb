@@ -1,0 +1,622 @@
+// re — регулярные выражения: найти, проверить, заменить и разрезать текст по шаблону.
+// Обычная библиотека на самом Tachbit. Считает буквы, а не байты: русский текст и смайлики работают.
+//
+//   use re
+//   func main()
+//       ok = try re.test("^\\d{3}-\\d{2}$", "123-45")                // true
+//       m = try re.first("(\\w+)@(\\w+)\\.com", "пишите: ali@mail.com")
+//       if m.ok
+//           print(m.found + " → " + m.groups[1] + " / " + m.groups[2])  // ali@mail.com → ali / mail
+//       s = try re.sub("\\s+", "много    пробелов   тут", " ")   // много пробелов тут
+//       s = try re.sub("(\\w+) (\\w+)", "Иван Петров", "$2 $1")  // Петров Иван
+//       parts = try re.parts("[,;]\\s*", "a, b;c")                    // a / b / c
+//       all = try re.find_all("\\d+", "1 и 22 и 333")                 // all[2].found — 333
+//
+// Что понимает шаблон:
+//   .  любая буква кроме \n        \d цифра   \w буква, цифра или _   \s пробел, \t, \n
+//   \D \W \S — наоборот            [abc] [а-я0-9] [^0-9] — набор      \. \* \\ — сам знак
+//   ^ начало, $ конец               \b граница слова
+//   * 0 и больше   + 1 и больше   ? 0 или 1   {3} {2,5} {2,} — сколько раз; *? +? ?? — как можно меньше
+//   (…) группа, её текст — в m.groups[1], [2] …; (?:…) — группа без запоминания;  a|b — или
+//   (?i) в начале — без разницы, большие буквы или маленькие
+// В тексте Tachbit обратная косая пишется дважды: "\\d+".
+// Один шаблон много раз: rx = try re.compile("…"), потом re.first_rx(rx, текст, 0) — без разбора заново.
+// Плохой шаблон — ошибка (fail) с объяснением. Шаблон, который ищет слишком долго, тоже ошибка.
+
+obj Match
+    ok: bool                 // нашлось?
+    start: int               // номер первой буквы
+    finish: int              // номер буквы после совпадения
+    found: text
+    groups: list text        // [0] — всё совпадение, [1] … — группы ("" — группа не участвовала)
+
+// набор букв [...]: отрезки кодов lo…hi
+obj Cls
+    lo: list int
+    hi: list int
+    neg: bool
+
+// узел разобранного шаблона
+obj Node
+    kind: int                // 0 буква, 1 любая, 2 набор, 3 цепочка, 4 или, 5 повтор, 6 группа, 7 ^, 8 $, 9 \b, 10 пусто
+    code: int                // буква
+    cls: int                 // номер набора
+    kids: list int           // номера узлов
+    lo: int                  // повтор: от
+    hi: int                  // до (−1 — сколько угодно)
+    greedy: bool
+    group: int               // номер группы (−1 — без запоминания)
+
+// команда машины поиска
+obj Op
+    op: int                  // 0 буква, 1 любая, 2 набор, 3 развилка, 4 прыжок, 5 запомнить, 6 ^, 7 $, 8 \b, 9 нашлось
+    a: int
+    b: int
+
+obj Regex
+    ops: list Op
+    sets: list Cls
+    groups: int              // сколько групп, считая [0]
+    nocase: bool
+
+// разбор
+obj Parser
+    p: list int              // буквы шаблона (коды)
+    i: int
+    nodes: list Node
+    sets: list Cls
+    groups: int
+    err: text
+
+// ---------- разбор шаблона ----------
+
+func node(ps: Parser, kind: int) gives k: int
+    ps.nodes.add(Node(kind: kind, group: -1, greedy: true))
+    k = len(ps.nodes) - 1
+
+func at_end(ps: Parser) gives yes: bool
+    yes = ps.i >= len(ps.p)
+
+func peek(ps: Parser) gives c: int
+    c = -1
+    if ps.i < len(ps.p)
+        c = ps.p[ps.i]
+
+// a|b|c
+func parse_alt(ps: Parser) gives k: int
+    head_k = parse_seq(ps)
+    if peek(ps) != code("|")
+        k = head_k
+        return
+    k = node(ps, 4)
+    ps.nodes[k].kids.add(head_k)
+    repeat while peek(ps) == code("|")
+        ps.i += 1
+        ps.nodes[k].kids.add(parse_seq(ps))
+
+// цепочка частей до | или )
+func parse_seq(ps: Parser) gives k: int
+    k = node(ps, 3)
+    repeat while not at_end(ps) and peek(ps) != code("|") and peek(ps) != code(")") and ps.err == ""
+        a = parse_atom(ps)
+        if ps.err != ""
+            return
+        a = parse_quant(ps, a)
+        ps.nodes[k].kids.add(a)
+
+func parse_quant(ps: Parser, a: int) gives k: int
+    k = a
+    repeat while not at_end(ps)
+        c = peek(ps)
+        lo = 0
+        hi = -1
+        if c == code("*")
+            ps.i += 1
+        else if c == code("+")
+            lo = 1
+            ps.i += 1
+        else if c == code("?")
+            hi = 1
+            ps.i += 1
+        else if c == code("{")
+            save = ps.i
+            ps.i += 1
+            n1 = read_num(ps)
+            if n1 < 0
+                ps.i = save
+                return
+            lo = n1
+            hi = n1
+            if peek(ps) == code(",")
+                ps.i += 1
+                n2 = read_num(ps)
+                hi = n2
+            if peek(ps) != code("}")
+                ps.i = save
+                return
+            ps.i += 1
+            if hi >= 0 and hi < lo
+                ps.err = "в {от,до} «до» меньше «от»"
+                return
+            if lo > 1000 or hi > 1000
+                ps.err = "в {от,до} больше 1000 повторов"
+                return
+        else
+            return
+        kind = ps.nodes[k].kind
+        if kind == 7 or kind == 8 or kind == 9
+            ps.err = "повтор после ^, $ или \\b"
+            return
+        q = node(ps, 5)
+        ps.nodes[q].kids.add(k)
+        ps.nodes[q].lo = lo
+        ps.nodes[q].hi = hi
+        if peek(ps) == code("?")
+            ps.nodes[q].greedy = false
+            ps.i += 1
+        k = q
+
+func read_num(ps: Parser) gives n: int
+    n = -1
+    repeat while not at_end(ps) and peek(ps) >= 48 and peek(ps) <= 57
+        if n < 0
+            n = 0
+        if n < 100000
+            n = n * 10 + peek(ps) - 48
+        ps.i += 1
+
+func parse_atom(ps: Parser) gives k: int
+    c = peek(ps)
+    ps.i += 1
+    if c == code("(")
+        g = -1
+        if peek(ps) == code("?")
+            if ps.i + 1 < len(ps.p) and ps.p[ps.i + 1] == code(":")
+                ps.i += 2
+            else
+                ps.err = "после (? понимаю только (?: и (?i) в самом начале"
+                k = node(ps, 10)
+                return
+        else
+            ps.groups += 1
+            g = ps.groups
+        inner = parse_alt(ps)
+        if peek(ps) != code(")")
+            ps.err = "не закрыта скобка ("
+            k = node(ps, 10)
+            return
+        ps.i += 1
+        k = node(ps, 6)
+        ps.nodes[k].kids.add(inner)
+        ps.nodes[k].group = g
+    else if c == code(")")
+        ps.err = "лишняя скобка )"
+        k = node(ps, 10)
+    else if c == code("[")
+        k = node(ps, 2)
+        ps.nodes[k].cls = parse_set(ps)
+    else if c == code(".")
+        k = node(ps, 1)
+    else if c == code("^")
+        k = node(ps, 7)
+    else if c == code("$")
+        k = node(ps, 8)
+    else if c == code("*") or c == code("+") or c == code("?")
+        ps.err = "повтор " + char(c) + " не после буквы или группы"
+        k = node(ps, 10)
+    else if c == code("\\")
+        if at_end(ps)
+            ps.err = "шаблон кончается на \\"
+            k = node(ps, 10)
+            return
+        e = peek(ps)
+        ps.i += 1
+        if e == code("b")
+            k = node(ps, 9)
+        else if e == code("d") or e == code("w") or e == code("s") or e == code("D") or e == code("W") or e == code("S")
+            k = node(ps, 2)
+            st = Cls()
+            add_class(st, e)
+            if e == code("D") or e == code("W") or e == code("S")
+                st.neg = true
+            ps.sets.add(st)
+            ps.nodes[k].cls = len(ps.sets) - 1
+        else
+            k = node(ps, 0)
+            ps.nodes[k].code = escape_code(e)
+    else
+        k = node(ps, 0)
+        ps.nodes[k].code = c
+
+// \n \t \r → сами знаки; остальное — как есть (\. \* \( …)
+func escape_code(e: int) gives c: int
+    c = e
+    if e == code("n")
+        c = 10
+    else if e == code("t")
+        c = 9
+    else if e == code("r")
+        c = 13
+
+// \d \w \s (и большие — те же отрезки, «наоборот» ставит вызывающий)
+func add_class(st: Cls, e: int)
+    if e == code("d") or e == code("D")
+        rng(st, 48, 57)
+    else if e == code("w") or e == code("W")
+        rng(st, 48, 57)
+        rng(st, 65, 90)
+        rng(st, 97, 122)
+        rng(st, 95, 95)
+        rng(st, 170, 1114111)      // любые не-латинские буквы считаем буквами слова
+    else
+        rng(st, 32, 32)
+        rng(st, 9, 13)
+        rng(st, 160, 160)
+
+func rng(st: Cls, lo: int, hi: int)
+    st.lo.add(lo)
+    st.hi.add(hi)
+
+func parse_set(ps: Parser) gives n: int
+    st = Cls()
+    if peek(ps) == code("^")
+        st.neg = true
+        ps.i += 1
+    is_first = true
+    repeat while true
+        if at_end(ps)
+            ps.err = "не закрыт набор ["
+            stop
+        c = peek(ps)
+        if c == code("]") and not is_first
+            ps.i += 1
+            stop
+        is_first = false
+        ps.i += 1
+        lo = c
+        if c == code("\\")
+            if at_end(ps)
+                ps.err = "не закрыт набор ["
+                stop
+            e = peek(ps)
+            ps.i += 1
+            if e == code("d") or e == code("w") or e == code("s")
+                add_class(st, e)
+                skip
+            if e == code("D") or e == code("W") or e == code("S")
+                ps.err = "\\D \\W \\S внутри [ ] не понимаю: напишите [^…]"
+                stop
+            lo = escape_code(e)
+        hi = lo
+        if peek(ps) == code("-") and ps.i + 1 < len(ps.p) and ps.p[ps.i + 1] != code("]")
+            ps.i += 1
+            hi = peek(ps)
+            ps.i += 1
+            if hi == code("\\") and not at_end(ps)
+                hi = escape_code(peek(ps))
+                ps.i += 1
+            if hi < lo
+                ps.err = "в наборе отрезок наоборот: " + char(lo) + "-" + char(hi)
+                stop
+        rng(st, lo, hi)
+    ps.sets.add(st)
+    n = len(ps.sets) - 1
+
+// ---------- сборка программы ----------
+
+func emit(rx: Regex, op: int, a: int, b: int) gives at: int
+    rx.ops.add(Op(op: op, a: a, b: b))
+    at = len(rx.ops) - 1
+
+func gen(rx: Regex, ps: Parser, k: int)
+    nd = ps.nodes[k]
+    kind = nd.kind
+    if kind == 0
+        e = emit(rx, 0, nd.code, 0)
+    else if kind == 1
+        e = emit(rx, 1, 0, 0)
+    else if kind == 2
+        e = emit(rx, 2, nd.cls, 0)
+    else if kind == 3
+        each kid in nd.kids
+            gen(rx, ps, kid)
+    else if kind == 4
+        // развилка на каждый вариант, в конце каждого — прыжок к выходу
+        jumps = list int
+        count i from 0 to len(nd.kids) - 1
+            if i < len(nd.kids) - 1
+                sp = emit(rx, 3, 0, 0)
+                rx.ops[sp].a = sp + 1
+                gen(rx, ps, nd.kids[i])
+                jumps.add(emit(rx, 4, 0, 0))
+                rx.ops[sp].b = len(rx.ops)
+            else
+                gen(rx, ps, nd.kids[i])
+        each j in jumps
+            rx.ops[j].a = len(rx.ops)
+    else if kind == 5
+        x = nd.kids[0]
+        // обязательные повторы подряд
+        count i from 1 to nd.lo
+            gen(rx, ps, x)
+        if nd.hi < 0
+            // ещё сколько угодно: L: развилка (x, выход); x; прыжок L
+            l = emit(rx, 3, 0, 0)
+            gen(rx, ps, x)
+            e = emit(rx, 4, l, 0)
+            pick(rx, l, l + 1, len(rx.ops), nd.greedy)
+        else
+            exits = list int
+            count i from nd.lo + 1 to nd.hi
+                sp = emit(rx, 3, 0, 0)
+                exits.add(sp)
+                gen(rx, ps, x)
+            each sp in exits
+                pick(rx, sp, sp + 1, len(rx.ops), nd.greedy)
+    else if kind == 6
+        if nd.group >= 0
+            e = emit(rx, 5, nd.group * 2, 0)
+            gen(rx, ps, nd.kids[0])
+            e2 = emit(rx, 5, nd.group * 2 + 1, 0)
+        else
+            gen(rx, ps, nd.kids[0])
+    else if kind == 7
+        e = emit(rx, 6, 0, 0)
+    else if kind == 8
+        e = emit(rx, 7, 0, 0)
+    else if kind == 9
+        e = emit(rx, 8, 0, 0)
+
+// развилка: жадный повтор сначала пробует ещё раз, ленивый — сначала выход
+func pick(rx: Regex, sp: int, more: int, out: int, greedy: bool)
+    if greedy
+        rx.ops[sp].a = more
+        rx.ops[sp].b = out
+    else
+        rx.ops[sp].a = out
+        rx.ops[sp].b = more
+
+// разобрать шаблон один раз
+modpub func compile(pattern: text) gives rx: Regex
+    rx = Regex()
+    ps = Parser()
+    each ch in pattern
+        ps.p.add(code(ch))
+    if len(ps.p) >= 4 and ps.p[0] == code("(") and ps.p[1] == code("?") and ps.p[2] == code("i") and ps.p[3] == code(")")
+        rx.nocase = true
+        ps.i = 4
+    root = parse_alt(ps)
+    if ps.err == "" and not at_end(ps)
+        ps.err = "лишняя скобка )"
+    if ps.err != ""
+        fail "шаблон «" + pattern + "»: " + ps.err
+    rx.groups = ps.groups + 1
+    rx.sets = ps.sets
+    e = emit(rx, 5, 0, 0)
+    gen(rx, ps, root)
+    e2 = emit(rx, 5, 1, 0)
+    e3 = emit(rx, 9, 0, 0)
+
+// ---------- поиск ----------
+
+func in_set(st: Cls, c: int) gives yes: bool
+    yes = false
+    count i from 0 to len(st.lo) - 1
+        if c >= st.lo[i] and c <= st.hi[i]
+            yes = true
+            stop
+    if st.neg
+        yes = not yes
+
+func word_code(c: int) gives yes: bool
+    yes = (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or c >= 170
+
+func low(c: int) gives r: int
+    r = c
+    if (c >= 65 and c <= 90) or (c >= 1040 and c <= 1071)
+        r = c + 32
+    else if c == 1025
+        r = 1105
+
+// совпадение, которое начинается ровно с буквы start: сохранённые места в caps (−1 — нет)
+func run_at(rx: Regex, s: list int, start: int, caps: list int) gives ok: bool
+    ok = false
+    ng = rx.groups * 2
+    // стопка развилок: pc, место, и копия запомненных мест
+    pcs = list int
+    sps = list int
+    saved = list int
+    cur = list int
+    count i from 0 to ng - 1
+        cur.add(-1)
+    pc = 0
+    sp = start
+    steps = 0
+    n = len(s)
+    repeat while true
+        steps += 1
+        if steps > 3000000
+            fail "шаблон ищет слишком долго (вложенные повторы вроде (a+)+?)"
+        o = rx.ops[pc]
+        dead = false
+        if o.op == 0
+            if sp < n and (s[sp] == o.a or (rx.nocase and low(s[sp]) == low(o.a)))
+                sp += 1
+                pc += 1
+            else
+                dead = true
+        else if o.op == 1
+            if sp < n and s[sp] != 10
+                sp += 1
+                pc += 1
+            else
+                dead = true
+        else if o.op == 2
+            if sp < n and (in_set(rx.sets[o.a], s[sp]) or (rx.nocase and (in_set(rx.sets[o.a], low(s[sp])) or in_set(rx.sets[o.a], up_code(s[sp])))))
+                sp += 1
+                pc += 1
+            else
+                dead = true
+        else if o.op == 3
+            pcs.add(o.b)
+            sps.add(sp)
+            each x in cur
+                saved.add(x)
+            pc = o.a
+        else if o.op == 4
+            pc = o.a
+        else if o.op == 5
+            cur[o.a] = sp
+            pc += 1
+        else if o.op == 6
+            if sp == 0
+                pc += 1
+            else
+                dead = true
+        else if o.op == 7
+            if sp == n
+                pc += 1
+            else
+                dead = true
+        else if o.op == 8
+            before = sp > 0 and word_code(s[sp - 1])
+            after = sp < n and word_code(s[sp])
+            if before != after
+                pc += 1
+            else
+                dead = true
+        else
+            ok = true
+            caps.clear()
+            each x in cur
+                caps.add(x)
+            return
+        if dead
+            if len(pcs) == 0
+                return
+            pc = pcs.pop()
+            sp = sps.pop()
+            count i from 0 to ng - 1
+                cur[ng - 1 - i] = saved.pop()
+
+func up_code(c: int) gives r: int
+    r = c
+    if (c >= 97 and c <= 122) or (c >= 1072 and c <= 1103)
+        r = c - 32
+    else if c == 1105
+        r = 1025
+
+func codes(s: text) gives r: list int
+    each ch in s
+        r.add(code(ch))
+
+func letters(s: list int, a: int, b: int) gives t: text
+    t = ""
+    count i from a to b - 1
+        t += char(s[i])
+
+func make_match(rx: Regex, s: list int, caps: list int) gives m: Match
+    m = Match(ok: true, start: caps[0], finish: caps[1])
+    m.found = letters(s, caps[0], caps[1])
+    count g from 0 to rx.groups - 1
+        a = caps[g * 2]
+        b = caps[g * 2 + 1]
+        if a >= 0 and b >= a
+            m.groups.add(letters(s, a, b))
+        else
+            m.groups.add("")
+
+// первое совпадение, начиная с буквы from
+func search_codes(rx: Regex, s: list int, from: int) gives m: Match
+    m = Match()
+    caps = list int
+    count st from from to len(s)
+        ok = try run_at(rx, s, st, caps)
+        if ok
+            m = make_match(rx, s, caps)
+            return
+
+modpub func first_rx(rx: Regex, s: text, from: int) gives m: Match
+    m = try search_codes(rx, codes(s), from)
+
+// первое совпадение; m.ok = false — нет
+modpub func first(pattern: text, s: text) gives m: Match
+    rx = try compile(pattern)
+    m = try search_codes(rx, codes(s), 0)
+
+// есть ли совпадение где-нибудь в тексте (для «весь текст» пишите ^…$)
+modpub func test(pattern: text, s: text) gives yes: bool
+    m = try first(pattern, s)
+    yes = m.ok
+
+// все совпадения подряд, не налезая друг на друга
+modpub func find_all(pattern: text, s: text) gives all: list Match
+    rx = try compile(pattern)
+    cs = codes(s)
+    at = 0
+    repeat while at <= len(cs)
+        m = try search_codes(rx, cs, at)
+        if not m.ok
+            stop
+        all.add(m)
+        if m.finish > m.start
+            at = m.finish
+        else
+            at = m.finish + 1
+
+// заменить все совпадения; в замене $0 — всё совпадение, $1 … $9 — группы, $$ — сам знак $
+modpub func sub(pattern: text, s: text, with: text) gives r: text
+    rx = try compile(pattern)
+    cs = codes(s)
+    wl = codes(with)
+    r = ""
+    at = 0
+    last = 0
+    repeat while at <= len(cs)
+        m = try search_codes(rx, cs, at)
+        if not m.ok
+            stop
+        r += letters(cs, last, m.start)
+        i = 0
+        repeat while i < len(wl)
+            c = wl[i]
+            if c == 36 and i + 1 < len(wl)
+                d = wl[i + 1]
+                if d == 36
+                    r += "$"
+                    i += 2
+                    skip
+                if d >= 48 and d <= 57 and d - 48 < len(m.groups)
+                    r += m.groups[d - 48]
+                    i += 2
+                    skip
+            r += char(c)
+            i += 1
+        last = m.finish
+        if m.finish > m.start
+            at = m.finish
+        else
+            if m.finish < len(cs)
+                r += char(cs[m.finish])
+            at = m.finish + 1
+            last = at
+    if last < len(cs)
+        r += letters(cs, last, len(cs))
+
+// разрезать текст там, где совпадает шаблон
+modpub func parts(pattern: text, s: text) gives pieces: list text
+    rx = try compile(pattern)
+    cs = codes(s)
+    last = 0
+    at = 0
+    repeat while at <= len(cs)
+        m = try search_codes(rx, cs, at)
+        if not m.ok
+            stop
+        if m.finish == m.start
+            at = m.finish + 1
+            skip
+        pieces.add(letters(cs, last, m.start))
+        last = m.finish
+        at = m.finish
+    pieces.add(letters(cs, last, len(cs)))
