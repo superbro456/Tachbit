@@ -1,0 +1,926 @@
+// Редактор интерфейса: вещи файла .tbs таскаешь мышкой, свойства правишь справа, сохраняешь в тот же .tbs.
+// Программа (игра) свой .tbs читает как раньше: view.file(...) — менять её код не нужно.
+//
+//   tb run examples/apps/ui_editor/main.tb меню.tbs [экран]
+//
+// Мышь: щёлкни вещь — выделится; тяни — едет по клеткам (или по точкам, если она стоит в точках);
+// тяни уголок справа внизу — меняется размер. Delete — удалить, Cmd+Z / Cmd+Shift+Z — отменить и вернуть,
+// Cmd+S — сохранить, Cmd+D — копия вещи. «Проверить» — окно работает как в игре (кнопки жмутся).
+use ui
+use view
+
+obj Ed
+    path: text
+    lines: list text
+    v: TbsView
+    scr: text                // имя экрана
+    sel: int                 // номер выделенной вещи на экране (−1 — ничего)
+    undo: list text
+    redo: list text
+    dirty: bool
+    trying: bool             // режим «Проверить»
+    grid: bool
+    drag: text               // "" / "move" / "size"
+    d_mx: int
+    d_my: int
+    d_c0: int
+    d_r0: int
+    d_c1: int
+    d_r1: int
+    d_x: int                 // место вещи в момент, когда схватили (настоящие точки, от края экрана)
+    d_y: int
+    d_w: int
+    d_h: int
+    last_key: text           // что правили в прошлый раз (набор букв подряд — один шаг отмены)
+    say: text
+    say_tick: int
+
+func main()
+    a = args()
+    path = "menu.tbs"
+    if len(a) > 0
+        path = a[0]
+    window_sharp()
+    try window_open(1440, 880, "Редактор интерфейса — " + path)
+    u = ui.start()
+    e = Ed(path: path, sel: -1, grid: true)
+    open_file(e)
+    if len(a) > 1
+        e.scr = a[1]
+    repeat while window_alive()
+        ui.frame(u)
+        clear_window(u.bg)
+        top_bar(u, e)
+        ui.hbox_end(u, 28, 8)
+        status_bar(u, e)
+        ui.done(u)
+        ui.hbox(u, 0, 0)
+        ui.vbox(u, 210, 4)
+        left_panel(u, e)
+        ui.done(u)
+        ui.vbox_end(u, 300, 4)
+        right_panel(u, e)
+        ui.done(u)
+        ui.vbox(u, 0, 0)
+        canvas(u, e)
+        ui.done(u)
+        ui.done(u)
+        keys(u, e)
+        ui.end_frame(u)
+
+// ---------- файл ----------
+
+func open_file(e: Ed)
+    src = read_file(e.path) else err
+        src = "// Меню, сделанное в редакторе интерфейса Tachbit\n\nscreen main 4x6\n    title (A1:D1)\n        text: Новое меню\n"
+        e.dirty = true
+    put_text_all(e, src)
+    if len(e.v.screens) > 0
+        e.scr = e.v.screens[0].name
+
+func put_text_all(e: Ed, src: text)
+    e.lines.clear()
+    each l in split(replace(src, "\r", ""), "\n")
+        e.lines.add(l)
+    rebuild(e)
+
+func all_text(e: Ed) gives s: text
+    s = join(e.lines, "\n")
+
+func rebuild(e: Ed)
+    keep_vals = e.v
+    e.v = view.from_text(all_text(e))
+    e.v.path = ""
+
+func save(e: Ed)
+    write_file(e.path, all_text(e)) else err
+        tell(e, "не сохранилось: " + err)
+        return
+    e.dirty = false
+    tell(e, "сохранено: " + e.path)
+
+func tell(e: Ed, s: text)
+    e.say = s
+    e.say_tick = time_ms()
+
+// шаг для отмены: запомнить весь текст до правки
+func step(e: Ed, what: text)
+    if what != "" and what == e.last_key
+        return
+    e.last_key = what
+    e.undo.add(all_text(e))
+    if len(e.undo) > 300
+        rest = list text
+        count i from 1 to len(e.undo) - 1
+            rest.add(e.undo[i])
+        e.undo.clear()
+        each x in rest
+            e.undo.add(x)
+    e.redo.clear()
+    e.dirty = true
+
+func undo_step(e: Ed)
+    if len(e.undo) == 0
+        return
+    e.redo.add(all_text(e))
+    back = e.undo.pop()
+    put_text_all(e, back)
+    e.last_key = ""
+    e.dirty = true
+    fix_sel(e)
+
+func redo_step(e: Ed)
+    if len(e.redo) == 0
+        return
+    e.undo.add(all_text(e))
+    fwd = e.redo.pop()
+    put_text_all(e, fwd)
+    e.last_key = ""
+    e.dirty = true
+    fix_sel(e)
+
+func fix_sel(e: Ed)
+    s, ok = scr_of(e)
+    if not ok or e.sel >= len(s.items)
+        e.sel = -1
+
+// ---------- строки файла ----------
+
+func spaces_of(l: text) gives n: int
+    n = 0
+    each ch in l
+        if ch == " "
+            n += 1
+        else if ch == "\t"
+            n += 4
+        else
+            stop
+
+func blank_or_note(l: text) gives yes: bool
+    t = trim(l)
+    yes = t == "" or starts_with(t, "//")
+
+// последняя строка свойств вещи, которая начинается в строке i
+func block_last(e: Ed, i: int, ind: int) gives last: int
+    last = i
+    j = i + 1
+    repeat while j < len(e.lines)
+        l = e.lines[j]
+        if blank_or_note(l)
+            j += 1
+            skip
+        if spaces_of(l) > ind
+            last = j
+            j += 1
+        else
+            stop
+
+// заменить строки from..to (to < from — ничего не убирать) на новые
+func splice(e: Ed, from: int, to: int, add: list text)
+    out = list text
+    count i from 0 to from - 1
+        out.add(e.lines[i])
+    each l in add
+        out.add(l)
+    count i from max(to + 1, from) to len(e.lines) - 1
+        out.add(e.lines[i])
+    e.lines.clear()
+    each l in out
+        e.lines.add(l)
+
+func pad_of(n: int) gives s: text
+    s = ""
+    count i from 1 to n
+        s += " "
+
+// место в скобках строки вещи
+func put_place(e: Ed, it: TbsItem, where: text)
+    i = it.line - 1
+    l = e.lines[i]
+    a = find(l, "(")
+    b = find(l, ")")
+    if a >= 0 and b > a
+        e.lines[i] = cut(l, 0, a) + where + cut(l, b, len(l) - 1)
+    else
+        k = find(l, "//")
+        head = l
+        tail = ""
+        if k > 0
+            head = cut(l, 0, k - 1)
+            tail = " " + cut(l, k, len(l) - 1)
+        e.lines[i] = trim_end(head) + " (" + where + ")" + tail
+
+func trim_end(s: text) gives r: text
+    r = s
+    repeat while len(r) > 0 and (r[len(r) - 1] == " " or r[len(r) - 1] == "\t")
+        r = cut(r, 0, len(r) - 2)
+        if len(r) == 1 and r == " "
+            r = ""
+
+// свойство вещи: заменить, добавить или убрать (val = "")
+func put_prop_line(e: Ed, it: TbsItem, key: text, val: text)
+    i = it.line - 1
+    last = block_last(e, i, it.ind)
+    deep = it.ind + 4
+    count j from i + 1 to last
+        if not blank_or_note(e.lines[j])
+            deep = spaces_of(e.lines[j])
+            stop
+    count j from i + 1 to last
+        t = trim(e.lines[j])
+        c = find(t, ":")
+        if c > 0 and lower(trim(cut(t, 0, c - 1))) == key
+            none = list text
+            if val == ""
+                splice(e, j, j, none)
+            else
+                e.lines[j] = pad_of(spaces_of(e.lines[j])) + key + ": " + val
+            return
+    if val == ""
+        return
+    one = [pad_of(deep) + key + ": " + val]
+    splice(e, last + 1, last, one)
+
+// имя вещи (второе слово строки)
+func put_id(e: Ed, it: TbsItem, id: text)
+    i = it.line - 1
+    l = e.lines[i]
+    a = find(l, "(")
+    head = l
+    tail = ""
+    if a >= 0
+        head = cut(l, 0, a - 1)
+        tail = cut(l, a, len(l) - 1)
+    ws = split_spaces(trim(head))
+    if len(ws) == 0
+        return
+    s = pad_of(spaces_of(l)) + ws[0]
+    if id != ""
+        s += " " + id
+    e.lines[i] = s + " " + tail
+
+func split_spaces(s: text) gives ws: list text
+    each w in split(s, " ")
+        if w != ""
+            ws.add(w)
+
+// ---------- экран и клетки ----------
+
+func scr_of(e: Ed) gives s: TbsScreen, ok: bool
+    ok = false
+    s = TbsScreen()
+    each x in e.v.screens
+        if x.name == e.scr
+            s = x
+            ok = true
+            return
+
+func letters() gives s: text
+    s = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+func cell_name(c: int, r: int) gives s: text
+    s = letters()[c] + (r + 1)
+
+func cells_text(c0: int, r0: int, c1: int, r1: int) gives s: text
+    s = cell_name(c0, r0)
+    if c1 != c0 or r1 != r0
+        s += ":" + cell_name(c1, r1)
+
+// номер столбца (строки) под точкой: граница — середина промежутка между клетками
+func slot_at(g: list int, p: int) gives n: int
+    k = len(g) / 2
+    n = k - 1
+    count i from 0 to k - 2
+        if p < (g[2 * i + 1] + g[2 * i + 2]) / 2
+            n = i
+            return
+
+// первая свободная клетка экрана (для новой вещи); −1 — нет
+func free_cell(s: TbsScreen) gives c: int, r: int
+    c = -1
+    r = -1
+    count rr from 0 to s.rows - 1
+        count cc from 0 to s.cols - 1
+            busy = false
+            each it in s.items
+                if it.kind != "card" and it.mode != "xy" and cc >= it.c0 and cc <= it.c1 and rr >= it.r0 and rr <= it.r1
+                    busy = true
+            if not busy
+                c = cc
+                r = rr
+                return
+
+// строка «screen имя ...» и последняя строка её вещей
+func screen_lines(e: Ed) gives first: int, last: int
+    first = -1
+    last = -1
+    count i from 0 to len(e.lines) - 1
+        l = e.lines[i]
+        if blank_or_note(l)
+            skip
+        if spaces_of(l) == 0
+            if first >= 0
+                return
+            ws = split_spaces(trim(l))
+            if len(ws) >= 2 and ws[0] == "screen" and ws[1] == e.scr
+                first = i
+                last = i
+        else if first >= 0
+            last = i
+
+// ---------- вещи ----------
+
+func kinds() gives ks: list text
+    ks = ["title", "heading", "text", "note", "btn", "icon", "field", "switch", "check", "slider", "pick", "tabs", "chip", "card", "image", "line"]
+
+func kind_name(k: text) gives s: text
+    s = k
+    if k == "title"
+        s = "Заголовок"
+    else if k == "heading"
+        s = "Подзаголовок"
+    else if k == "text"
+        s = "Текст"
+    else if k == "note"
+        s = "Пометка"
+    else if k == "btn"
+        s = "Кнопка"
+    else if k == "icon"
+        s = "Значок"
+    else if k == "field"
+        s = "Поле ввода"
+    else if k == "switch"
+        s = "Переключатель"
+    else if k == "check"
+        s = "Галочка"
+    else if k == "slider"
+        s = "Ползунок"
+    else if k == "pick"
+        s = "Выбор из списка"
+    else if k == "tabs"
+        s = "Вкладки"
+    else if k == "chip"
+        s = "Метка"
+    else if k == "card"
+        s = "Карточка (фон)"
+    else if k == "image"
+        s = "Картинка"
+    else if k == "line"
+        s = "Черта"
+
+// короче — для кнопок «Добавить» в два столбца
+func short_name(k: text) gives s: text
+    s = kind_name(k)
+    if k == "heading"
+        s = "Подзагол."
+    else if k == "field"
+        s = "Поле"
+    else if k == "switch"
+        s = "Переключ."
+    else if k == "pick"
+        s = "Список"
+    else if k == "card"
+        s = "Карточка"
+
+func needs_name(k: text) gives yes: bool
+    yes = k == "btn" or k == "icon" or k == "field" or k == "area" or k == "switch" or k == "check" or k == "slider" or k == "pick" or k == "tabs" or k == "link"
+
+func id_taken(e: Ed, id: text) gives yes: bool
+    yes = false
+    each s in e.v.screens
+        each it in s.items
+            if it.id == id
+                yes = true
+
+func new_id(e: Ed, k: text) gives id: text
+    n = 1
+    id = k + n
+    repeat while id_taken(e, id)
+        n += 1
+        id = k + n
+
+func add_thing(e: Ed, k: text)
+    s, ok = scr_of(e)
+    if not ok
+        return
+    first, last = screen_lines(e)
+    if first < 0
+        return
+    step(e, "")
+    deep = 4
+    count i from first + 1 to last
+        if not blank_or_note(e.lines[i])
+            deep = spaces_of(e.lines[i])
+            stop
+    c, r = free_cell(s)
+    where = ""
+    if c >= 0
+        where = cell_name(c, r)
+    if k == "card" and c >= 0
+        where = cells_text(c, r, min(s.cols - 1, c + 1), min(s.rows - 1, r + 1))
+    head = pad_of(deep) + k
+    if needs_name(k)
+        head += " " + new_id(e, k)
+    add = [head + " (" + where + ")"]
+    p = pad_of(deep + 4)
+    if k == "title" or k == "heading" or k == "text" or k == "note" or k == "chip"
+        add.add(p + "text: " + kind_name(k))
+    else if k == "btn" or k == "switch" or k == "check"
+        add.add(p + "text: " + kind_name(k))
+    else if k == "icon"
+        add.add(p + "text: ×")
+    else if k == "field"
+        add.add(p + "hint: Напиши сюда")
+    else if k == "pick" or k == "tabs"
+        add.add(p + "items: Один | Два | Три")
+        add.add(p + "value: 0")
+    else if k == "slider"
+        add.add(p + "min: 0")
+        add.add(p + "max: 100")
+        add.add(p + "value: 50")
+    else if k == "image"
+        add.add(p + "src: картинка.png")
+    splice(e, last + 1, last, add)
+    rebuild(e)
+    s2, ok2 = scr_of(e)
+    if ok2
+        e.sel = len(s2.items) - 1
+    tell(e, "добавлено: " + kind_name(k))
+
+func drop_thing(e: Ed)
+    s, ok = scr_of(e)
+    if not ok or e.sel < 0 or e.sel >= len(s.items)
+        return
+    it = s.items[e.sel]
+    step(e, "")
+    i = it.line - 1
+    last = block_last(e, i, it.ind)
+    none = list text
+    splice(e, i, last, none)
+    e.sel = -1
+    rebuild(e)
+    tell(e, "удалено")
+
+// копия выделенной вещи сразу под ней (с новым именем, в свободной клетке)
+func copy_thing(e: Ed)
+    s, ok = scr_of(e)
+    if not ok or e.sel < 0 or e.sel >= len(s.items)
+        return
+    it = s.items[e.sel]
+    step(e, "")
+    i = it.line - 1
+    last = block_last(e, i, it.ind)
+    add = list text
+    count j from i to last
+        add.add(e.lines[j])
+    splice(e, last + 1, last, add)
+    rebuild(e)
+    s2, ok2 = scr_of(e)
+    if not ok2
+        return
+    // копия — следующая вещь после выделенной
+    k = e.sel + 1
+    if k < len(s2.items)
+        cp = s2.items[k]
+        if cp.id != ""
+            put_id(e, cp, new_id(e, cp.kind))
+        if cp.mode != "xy"
+            c, r = free_cell(s2)
+            if c >= 0
+                put_place(e, cp, cells_text(c, r, min(s2.cols - 1, c + cp.c1 - cp.c0), min(s2.rows - 1, r + cp.r1 - cp.r0)))
+        else
+            put_place(e, cp, plus_xy(cp.px, 24) + ", " + plus_xy(cp.py, 24) + wh_tail(cp))
+        rebuild(e)
+        e.sel = k
+    tell(e, "копия")
+
+func plus_xy(q: text, d: int) gives r: text
+    n = to_int(trim(q)) or 0
+    if starts_with(trim(q), "-")
+        r = "" + min(-1, n + d)
+    else
+        r = "" + (n + d)
+
+func wh_tail(it: TbsItem) gives s: text
+    s = ""
+    if it.pw != ""
+        s = ", " + it.pw + ", " + it.ph
+
+// ---------- верх и низ ----------
+
+func top_bar(u: Ui, e: Ed)
+    ui.hbox(u, 52, 8)
+    ui.pad(u, 8)
+    ui.text_line(u, "Редактор интерфейса", "heading", 0)
+    names = list text
+    cur = 0
+    count i from 0 to len(e.v.screens) - 1
+        names.add("экран: " + e.v.screens[i].name)
+        if e.v.screens[i].name == e.scr
+            cur = i
+    if len(names) > 0
+        p = ui.pick(u, "screens", names, cur)
+        if p != cur
+            e.scr = e.v.screens[p].name
+            e.sel = -1
+    if ui.btn_soft(u, "+ экран")
+        add_screen(e)
+    ui.at_end(u)
+    label = "Сохранить"
+    if e.dirty
+        label = "Сохранить •"
+    if ui.btn_main(u, label)
+        save(e)
+    if e.trying
+        if ui.btn_soft(u, "Готово")
+            e.trying = false
+    else if ui.btn(u, "▶ Проверить")
+        e.trying = true
+        e.sel = -1
+    e.grid = ui.toggle(u, "Сетка", e.grid)
+    if ui.btn_if(u, "Вернуть", len(e.redo) > 0)
+        redo_step(e)
+    if ui.btn_if(u, "Отменить", len(e.undo) > 0)
+        undo_step(e)
+    ui.done(u)
+
+func add_screen(e: Ed)
+    step(e, "")
+    n = 2
+    name = "screen" + n
+    taken = true
+    repeat while taken
+        taken = false
+        each s in e.v.screens
+            if s.name == name
+                taken = true
+        if taken
+            n += 1
+            name = "screen" + n
+    e.lines.add("")
+    e.lines.add("screen " + name + " 4x6")
+    e.lines.add("    title (A1:D1)")
+    e.lines.add("        text: " + name)
+    rebuild(e)
+    e.scr = name
+    e.sel = -1
+
+func status_bar(u: Ui, e: Ed)
+    ui.pad(u, 4)
+    s = "Щёлкни вещь — выделить · тяни — двигать · уголок — размер · Delete — удалить · Cmd+D — копия · Cmd+Z — отменить · Cmd+S — сохранить"
+    if e.trying
+        s = "Проверка: окно работает как в игре — жми кнопки, пиши в поля. «Готово» — назад к правке"
+    if e.say != "" and time_ms() - e.say_tick < 4000
+        s = e.say
+    ui.note(u, s)
+    if len(e.v.errors) > 0
+        ui.at_end(u)
+        ui.text_line(u, "ошибок в файле: " + len(e.v.errors), "danger", 0)
+
+// ---------- слева: добавить и список вещей ----------
+
+func left_panel(u: Ui, e: Ed)
+    x, y, w, h = ui.box_rect(u)
+    draw_rect(x, y, w, h, u.panel)
+    ui.pad(u, 10)
+    ui.caps(u, "Добавить")
+    ks = kinds()
+    ki = 0
+    repeat while ki < len(ks)
+        bx, by, bw, bh = ui.take(u, 28)
+        half = (bw - ui.px(u, 4)) / 2
+        if ui.row(u, "add" + ki, bx, by, half, bh, "+ " + short_name(ks[ki]), false) > 0
+            add_thing(e, ks[ki])
+        if ki + 1 < len(ks)
+            if ui.row(u, "add" + (ki + 1), bx + half + ui.px(u, 4), by, half, bh, "+ " + short_name(ks[ki + 1]), false) > 0
+                add_thing(e, ks[ki + 1])
+        ki += 2
+    ui.space(u, 6)
+    ui.caps(u, "На экране")
+    s, ok = scr_of(e)
+    if not ok
+        return
+    count i from 0 to len(s.items) - 1
+        if ui.space_left(u) < ui.px(u, 28)
+            stop
+        it = s.items[i]
+        name = kind_name(it.kind)
+        if it.id != ""
+            name += " · " + it.id
+        else if it.props.has("text")
+            name += " · " + it.props["text"]
+        bx, by, bw, bh = ui.take(u, 28)
+        if ui.row(u, "row" + i, bx, by, bw, bh, name, i == e.sel) > 0
+            e.sel = i
+            e.trying = false
+
+// ---------- справа: свойства ----------
+
+func props_for(k: text) gives ks: list text
+    if k == "title" or k == "heading" or k == "subtitle" or k == "text" or k == "note" or k == "caps" or k == "code" or k == "chip" or k == "btn" or k == "link" or k == "icon" or k == "switch" or k == "check"
+        ks.add("text")
+    if k == "btn"
+        ks.add("look")
+    if k == "field" or k == "area"
+        ks.add("hint")
+        ks.add("value")
+    if k == "pick" or k == "tabs"
+        ks.add("items")
+        ks.add("value")
+    if k == "slider"
+        ks.add("min")
+        ks.add("max")
+        ks.add("value")
+    if k == "switch" or k == "check"
+        ks.add("on")
+    if k == "image"
+        ks.add("src")
+        ks.add("fit")
+    each p in ["color", "backcolor", "corner.radius", "corner.color", "size", "font", "align", "opacity", "shadow", "hover.backcolor", "tip", "visible"]
+        ks.add(p)
+
+func prop_hint(k: text) gives s: text
+    s = ""
+    if k == "color" or k == "backcolor" or k == "corner.color" or k == "hover.backcolor"
+        s = "#3ad6c1, white, accent"
+    else if k == "look"
+        s = "main / soft / ghost / danger"
+    else if k == "font"
+        s = "bold, rounded, mono, serif"
+    else if k == "align"
+        s = "left / center / right"
+    else if k == "size" or k == "corner.radius"
+        s = "число, например 18"
+    else if k == "opacity"
+        s = "0.5 или 50%"
+    else if k == "shadow"
+        s = "small / medium / big"
+    else if k == "visible"
+        s = "no — спрятать"
+    else if k == "items"
+        s = "Один | Два | Три"
+    else if k == "on"
+        s = "yes / no"
+
+func right_panel(u: Ui, e: Ed)
+    x, y, w, h = ui.box_rect(u)
+    draw_rect(x, y, w, h, u.panel)
+    ui.pad(u, 12)
+    s, ok = scr_of(e)
+    if not ok
+        ui.note(u, "в файле нет экранов")
+        return
+    if e.sel < 0 or e.sel >= len(s.items)
+        ui.heading(u, "Экран " + s.name)
+        ui.note(u, "сетка " + s.cols + " × " + s.rows)
+        ui.space(u, 6)
+        ui.caps(u, "Столбцы × строки")
+        g = ui.edit(u, "grid_size", s.cols + "x" + s.rows, "4x6")
+        if g != s.cols + "x" + s.rows and find(g, "x") > 0
+            put_grid(e, g)
+        ui.space(u, 8)
+        ui.note(u, "Щёлкни вещь на экране или в списке слева, чтобы править её.")
+        if len(e.v.errors) > 0
+            ui.space(u, 8)
+            ui.caps(u, "Ошибки в файле")
+            each er in e.v.errors
+                ui.text_line(u, er, "danger", 0)
+        return
+    it = s.items[e.sel]
+    ui.heading(u, kind_name(it.kind))
+    ui.note(u, "строка " + it.line + " в " + e.path)
+    ui.space(u, 4)
+    if it.id != "" or needs_name(it.kind)
+        ui.caps(u, "Имя (по нему игра узнаёт нажатие)")
+        nid = ui.edit(u, "p_id", it.id, "save")
+        if nid != it.id and find(nid, " ") < 0
+            step(e, "id" + e.sel)
+            put_id(e, it, nid)
+            rebuild(e)
+            return
+    ui.caps(u, "Место: клетки A1:B2 или точки x, y")
+    now_place = place_text(it)
+    np = ui.edit(u, "p_place", now_place, "A1:B2")
+    if np != now_place
+        step(e, "place" + e.sel)
+        put_place(e, it, np)
+        rebuild(e)
+        return
+    // свойства: сколько влезет по высоте
+    px0, py0, pw0, ph0 = ui.box_rect(u)
+    each k in props_for(it.kind)
+        bx, by, bw, bh = ui.box_rect(u)
+        if ui.space_left(u) < ui.px(u, 64)
+            stop
+        ui.caps(u, k)
+        cur = ""
+        if it.props.has(k)
+            cur = it.props[k]
+        now = ui.edit(u, "p_" + k, cur, prop_hint(k))
+        if now != cur
+            step(e, k + e.sel)
+            put_prop_line(e, it, k, now)
+            rebuild(e)
+            return
+    if ui.space_left(u) > ui.px(u, 40)
+        ui.space(u, 4)
+        ui.hbox(u, 34, 8)
+        if ui.btn_soft(u, "Копия")
+            copy_thing(e)
+        if ui.btn_danger(u, "Удалить")
+            drop_thing(e)
+        ui.done(u)
+
+func place_text(it: TbsItem) gives s: text
+    if it.mode == "xy"
+        s = it.px + ", " + it.py + wh_tail(it)
+    else if it.mode == "auto"
+        s = ""
+    else
+        s = cells_text(it.c0, it.r0, it.c1, it.r1)
+
+func put_grid(e: Ed, g: text)
+    first, last = screen_lines(e)
+    if first < 0
+        return
+    ws = split_spaces(trim(e.lines[first]))
+    if len(ws) < 3
+        return
+    step(e, "grid")
+    ws[2] = trim(g)
+    e.lines[first] = join(ws, " ")
+    rebuild(e)
+
+// ---------- середина: сам экран ----------
+
+func canvas(u: Ui, e: Ed)
+    s, ok = scr_of(e)
+    if not ok
+        ui.note(u, "нет экрана")
+        return
+    if e.trying
+        view.screen(u, e.v, e.scr)
+        return
+    // правка: экран рисуется, но мышь ему не достаётся — её берёт редактор
+    mx = u.mx
+    my = u.my
+    dn = u.down
+    pr = u.press
+    rl = u.release
+    wh = u.wheel
+    u.mx = -100000
+    u.my = -100000
+    u.down = false
+    u.press = false
+    u.release = false
+    u.wheel = 0
+    view.screen(u, e.v, e.scr)
+    u.mx = mx
+    u.my = my
+    u.down = dn
+    u.press = pr
+    u.release = rl
+    u.wheel = wh
+    s2, ok2 = scr_of(e)
+    if not ok2
+        return
+    if e.grid
+        draw_grid(u, s2)
+    over = hit(e, s2, mx, my)
+    if over >= 0 and over != e.sel and e.drag == ""
+        it = s2.items[over]
+        ui.frame_rect(it.ex, it.ey, it.ew, it.eh, ui.alpha_of(u.ink, 120))
+    hs = ui.px(u, 10)
+    if e.sel >= 0 and e.sel < len(s2.items)
+        it = s2.items[e.sel]
+        if it.shown
+            ui.frame_rect(it.ex - 1, it.ey - 1, it.ew + 2, it.eh + 2, u.accent)
+            ui.frame_rect(it.ex - 2, it.ey - 2, it.ew + 4, it.eh + 4, u.accent)
+            draw_rect(it.ex + it.ew - hs / 2, it.ey + it.eh - hs / 2, hs, hs, u.accent)
+            tag = kind_name(it.kind) + " " + place_text(it)
+            ui.txt(u, it.ex, it.ey - u.line_h - ui.px(u, 2), tag, u.accent)
+    mouse(u, e, s2, mx, my, hs)
+
+func draw_grid(u: Ui, s: TbsScreen)
+    if len(s.gx) < 2 or len(s.gy) < 2
+        return
+    c = ui.alpha_of(u.accent, 70)
+    top = s.gy[0]
+    bot = s.gy[len(s.gy) - 1]
+    lft = s.gx[0]
+    rgt = s.gx[len(s.gx) - 1]
+    each x in s.gx
+        draw_rect(x, top, 1, bot - top, c)
+    each y in s.gy
+        draw_rect(lft, y, rgt - lft, 1, c)
+    // подписи столбцов и строк
+    count i from 0 to len(s.gx) / 2 - 1
+        ui.txt(u, (s.gx[2 * i] + s.gx[2 * i + 1]) / 2 - ui.px(u, 4), top - u.line_h, letters()[i], c)
+    count i from 0 to len(s.gy) / 2 - 1
+        ui.txt(u, lft - ui.px(u, 16), (s.gy[2 * i] + s.gy[2 * i + 1]) / 2 - u.line_h / 2, "" + (i + 1), c)
+
+// какая вещь под мышью: верхняя (не карточка — выше карточки)
+func hit(e: Ed, s: TbsScreen, x: int, y: int) gives n: int
+    n = -1
+    count i from 0 to len(s.items) - 1
+        it = s.items[i]
+        if it.shown and x >= it.ex and x < it.ex + it.ew and y >= it.ey and y < it.ey + it.eh
+            if n < 0 or it.kind != "card" or s.items[n].kind == "card"
+                n = i
+
+func mouse(u: Ui, e: Ed, s: TbsScreen, mx: int, my: int, hs: int)
+    if u.press and mx >= s.bx and mx < s.bx + s.bw and my >= s.by and my < s.by + s.bh
+        grab = ""
+        if e.sel >= 0 and e.sel < len(s.items)
+            it = s.items[e.sel]
+            if abs(mx - (it.ex + it.ew)) <= hs and abs(my - (it.ey + it.eh)) <= hs
+                grab = "size"
+        if grab == ""
+            e.sel = hit(e, s, mx, my)
+            if e.sel >= 0
+                grab = "move"
+        if grab != ""
+            it = s.items[e.sel]
+            e.drag = grab
+            e.d_mx = mx
+            e.d_my = my
+            e.d_c0 = it.c0
+            e.d_r0 = it.r0
+            e.d_c1 = it.c1
+            e.d_r1 = it.r1
+            e.d_x = it.ex - s.bx
+            e.d_y = it.ey - s.by
+            e.d_w = it.ew
+            e.d_h = it.eh
+            e.last_key = ""
+            step(e, "drag")
+            u.focus = ""
+    if e.drag != "" and not u.down
+        e.drag = ""
+        e.last_key = ""
+        // ничего не сдвинули — шаг отмены не нужен
+        if len(e.undo) > 0 and e.undo[len(e.undo) - 1] == all_text(e)
+            gone = e.undo.pop()
+    if e.drag == "" or e.sel < 0 or e.sel >= len(s.items)
+        return
+    it = s.items[e.sel]
+    cursor_name = "move"
+    if e.drag == "size"
+        cursor_name = "hand"
+    ui.cursor(u, cursor_name)
+    where = ""
+    if it.mode == "xy"
+        k = u.k
+        if e.drag == "move"
+            nx = e.d_x + mx - e.d_mx
+            ny = e.d_y + my - e.d_my
+            where = xy_text(it.px, nx, e.d_w, s.bw, k) + ", " + xy_text(it.py, ny, e.d_h, s.bh, k) + wh_tail(it)
+        else
+            nw = max(ui.px(u, 12), e.d_w + mx - e.d_mx)
+            nh = max(ui.px(u, 12), e.d_h + my - e.d_my)
+            where = it.px + ", " + it.py + ", " + round(nw / k) + ", " + round(nh / k)
+    else
+        if len(s.gx) < 2
+            return
+        pc = slot_at(s.gx, e.d_mx)
+        pr = slot_at(s.gy, e.d_my)
+        nc = slot_at(s.gx, mx)
+        nr = slot_at(s.gy, my)
+        if e.drag == "move"
+            wc = e.d_c1 - e.d_c0
+            hr = e.d_r1 - e.d_r0
+            c0 = max(0, min(s.cols - 1 - wc, e.d_c0 + nc - pc))
+            r0 = max(0, min(s.rows - 1 - hr, e.d_r0 + nr - pr))
+            where = cells_text(c0, r0, c0 + wc, r0 + hr)
+        else
+            where = cells_text(e.d_c0, e.d_r0, max(e.d_c0, nc), max(e.d_r0, nr))
+    if where != place_text(it)
+        put_place(e, it, where)
+        rebuild(e)
+
+// новое место по точкам в том же виде, как было: −число — от правого края, иначе от левого
+func xy_text(old: text, at: int, size: int, total: int, k: dec) gives s: text
+    if starts_with(trim(old), "-")
+        s = "-" + max(0, round((total - at - size) / k))
+    else
+        s = "" + max(0, round(at / k))
+
+// ---------- клавиши ----------
+
+func keys(u: Ui, e: Ed)
+    if ui.shortcut(u, "cmd+s")
+        save(e)
+    if u.focus != ""
+        return
+    if ui.shortcut(u, "cmd+shift+z")
+        redo_step(e)
+    else if ui.shortcut(u, "cmd+z")
+        undo_step(e)
+    if ui.shortcut(u, "cmd+d")
+        copy_thing(e)
+    if e.trying
+        return
+    if ui.key_pressed(u, "delete") or ui.key_pressed(u, "backspace")
+        drop_thing(e)
+    if ui.key_pressed(u, "escape")
+        e.sel = -1

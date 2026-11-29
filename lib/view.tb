@@ -52,6 +52,12 @@ obj TbsItem
     pw: text                 // "" — по содержимому
     ph: text
     line: int
+    // где вещь нарисована в последнем кадре (настоящие точки) — для редактора и своих подсказок
+    ex: int
+    ey: int
+    ew: int
+    eh: int
+    shown: bool
 
 obj TbsScreen
     name: text
@@ -64,6 +70,13 @@ obj TbsScreen
     items: list TbsItem
     narrow: text             // узкое окно (как телефон): "" — 560 точек, "off" — выключено, число — своя граница
     back: dict text text     // фон экрана: backcolor (цвет или градиент), backimage, backfit, backblur, backdim
+    // последний кадр: место экрана и сетка (начало и конец каждого столбца и строки) — для редактора
+    bx: int
+    by: int
+    bw: int
+    bh: int
+    gx: list int
+    gy: list int
 
 obj TbsStyle
     name: text
@@ -653,6 +666,14 @@ func screen_body(u: Ui, v: TbsView, name: text)
         ui.txt(u, bx + ui.px(u, 12), by + ui.px(u, 12), "в .tbs нет экрана " + name, u.red)
         return
     s = v.screens[si]
+    s.bx = bx
+    s.by = by
+    s.bw = bw
+    s.bh = bh
+    s.gx.clear()
+    s.gy.clear()
+    each it in s.items
+        it.shown = false
     if u.glass or len(s.back) > 0
         screen_back(u, v, s, bx, by, bw, bh)
     gap = ui.px(u, 12)
@@ -678,6 +699,10 @@ func screen_body(u: Ui, v: TbsView, name: text)
         return
     xs = split_line(u, bx + pad, bw - 2 * pad, s.cols, s.colw, gap)
     ys = split_line(u, by + pad, bh - 2 * pad, s.rows, auto_rows(u, v, s), gap)
+    each q in xs
+        s.gx.add(q)
+    each q in ys
+        s.gy.add(q)
     // слои (layer, как z-index): меньше — ниже. В слое сначала карточки (они фон), потом остальное
     lo = 0
     hi = 0
@@ -714,6 +739,11 @@ func screen_body(u: Ui, v: TbsView, name: text)
 // общее для всех вещей: видна ли, margin, min/max размеры, наведение (hover.*), тень, курсор, подсказка
 func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int)
     v.hov = false
+    it.ex = x0
+    it.ey = y0
+    it.ew = w0
+    it.eh = h0
+    it.shown = true
     if prop(v, it, "visible") == "no"
         return
     x = x0
@@ -888,9 +918,14 @@ func gradient(u: Ui, x: int, y: int, w: int, h: int, r: int, spec: text, op: int
             across = false
         else
             // «#fff 30%» — место цвета пока не учитываем, цвета идут поровну
-            ws = split_words(q)
-            if len(ws) > 0
-                cols.add(color(u, ws[0], u.panel))
+            // rgba(4, 8, 16, 200) — целиком до скобки, в нём есть пробелы
+            rp = find(q, ")")
+            if find(q, "(") > 0 and rp > 0
+                cols.add(color(u, cut(q, 0, rp), u.panel))
+            else
+                ws = split_words(q)
+                if len(ws) > 0
+                    cols.add(color(u, ws[0], u.panel))
     if len(cols) == 0
         return
     if len(cols) == 1

@@ -1,0 +1,100 @@
+// Меню поверх 3D: позади летает камера над картой «Склад», спереди — меню из shooter_menu.tbs.
+//   tb run examples/apps/ui_editor/menu_over_3d.tb
+// Поменяй меню в редакторе (main.tb) и сохрани — здесь оно обновится само, перезапускать не надо.
+use ui
+use view
+
+func main()
+    window_sharp()
+    try window_open(1280, 720, "Strike — меню")
+    set_fps(60)
+    u = ui.start()
+    v = view.file(here() + "shooter_menu.tbs")
+    scene = make_scene()
+    t = 0.0
+    repeat while window_alive()
+        ui.frame(u)
+        ui.stay_awake(u)
+        t += 0.004
+        clear_window(rgb(8, 12, 22))
+        cx = 16.0 + cos(t) * 26.0
+        cz = 12.0 + sin(t) * 22.0
+        camera(cx, 14.0, cz, 16.0, 0.0, 12.0)
+        draw_mesh(scene, 0, 0, 0, 0)
+        view.screen(u, v, "main")
+        if view.pressed(v, "play")
+            print("играть")
+        if view.pressed(v, "quit")
+            stop
+        ui.end_frame(u)
+
+// папка этого файла: меню найдётся, откуда ни запускай
+func here() gives d: text
+    d = "examples/apps/ui_editor/"
+    if file_exists("shooter_menu.tbs")
+        d = ""
+
+// карта «Склад» из шутера: # стена, B высокий ящик, b ящик, k куст
+func make_scene() gives m: int
+    m = mesh_new()
+    rows = list text
+    rows.add("################################")
+    rows.add("#P.......#......#...#..........#")
+    rows.add("#..bb....#..bb..#...#...BB.....#")
+    rows.add("#..bb....#..bb..#...#...BB.....#")
+    rows.add("#........#......#...#.......b..#")
+    rows.add("#....####....####...#..........#")
+    rows.add("#...................#..........#")
+    rows.add("#......BB...........#....kk....#")
+    rows.add("#......BB................kk....#")
+    rows.add("#..............b...............#")
+    rows.add("#..bb...............#..........#")
+    rows.add("#..bb...............#....BB....#")
+    rows.add("#####..#######..#####..........#")
+    rows.add("#..............................#")
+    rows.add("#...BB.......b.........kk......#")
+    rows.add("#...BB.................kk......#")
+    rows.add("#..........######..............#")
+    rows.add("#..b.......#....#.......b......#")
+    rows.add("#..b.......#bb..#..............#")
+    rows.add("#..........#bb..#.....BB.......#")
+    rows.add("#..........##..##.....BB.......#")
+    rows.add("#..............................#")
+    rows.add("#.....kk..........b.......kk...#")
+    rows.add("################################")
+    // пол
+    w = len(rows[0]) * 1.0
+    l = len(rows) * 1.0
+    mesh_add(m, 0, 0, 0, w, 0, 0, w, 0, l, rgb(34, 40, 52))
+    mesh_add(m, 0, 0, 0, w, 0, l, 0, 0, l, rgb(34, 40, 52))
+    count r from 0 to len(rows) - 1
+        count c from 0 to len(rows[r]) - 1
+            ch = rows[r][c]
+            x = c * 1.0
+            z = r * 1.0
+            if ch == "#"
+                box(m, x, 0.0, z, x + 1.0, 3.0, z + 1.0, 120, 132, 150)
+            else if ch == "B"
+                box(m, x + 0.05, 0.0, z + 0.05, x + 0.95, 2.0, z + 0.95, 200, 120, 50)
+            else if ch == "b"
+                box(m, x + 0.1, 0.0, z + 0.1, x + 0.9, 1.0, z + 0.9, 220, 180, 90)
+            else if ch == "k"
+                box(m, x + 0.1, 0.0, z + 0.1, x + 0.9, 1.2, z + 0.9, 70, 150, 90)
+
+// коробка: у каждой грани свой оттенок — так видно объём без ламп
+func box(m: int, x0: dec, y0: dec, z0: dec, x1: dec, y1: dec, z1: dec, r: int, g: int, b: int)
+    top = rgb(r, g, b)
+    side = rgb(r * 80 / 100, g * 80 / 100, b * 80 / 100)
+    side2 = rgb(r * 65 / 100, g * 65 / 100, b * 65 / 100)
+    quad(m, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, top)
+    quad(m, x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0, side)
+    quad(m, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, side)
+    quad(m, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, side2)
+    quad(m, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1, side2)
+
+func quad(m: int, x1: dec, y1: dec, z1: dec, x2: dec, y2: dec, z2: dec, x3: dec, y3: dec, z3: dec, x4: dec, y4: dec, z4: dec, c: int)
+    mesh_add(m, x1, y1, z1, x2, y2, z2, x3, y3, z3, c)
+    mesh_add(m, x1, y1, z1, x3, y3, z3, x4, y4, z4, c)
+    // и обратная сторона: камера летает вокруг, грань видна с обеих сторон
+    mesh_add(m, x1, y1, z1, x3, y3, z3, x2, y2, z2, c)
+    mesh_add(m, x1, y1, z1, x4, y4, z4, x3, y3, z3, c)

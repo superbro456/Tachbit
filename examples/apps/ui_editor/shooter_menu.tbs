@@ -1,0 +1,44 @@
+// Главное меню Strike. Сделано в редакторе интерфейса:
+//   tb run examples/apps/ui_editor/main.tb examples/apps/ui_editor/shooter_menu.tbs
+// В игре: v = view.file("shooter_menu.tbs"), каждый кадр после 3D — view.screen(u, v, "main")
+
+style menu_btn from btn
+    backcolor: rgba(20, 30, 48, 190)
+    corner.color: rgba(90, 200, 255, 120)
+    corner.radius: 6
+    color: #dff4ff
+    size: 18
+    align: left
+    hover.backcolor: rgba(40, 140, 220, 200)
+    hover.color: white
+
+screen main 6x8
+    theme: solid
+    backcolor: gradient(to right, rgba(4, 8, 16, 235), rgba(4, 8, 16, 60))
+    cols: 300 * * * * *
+    rows: 90 50 56 56 56 56 56 *
+
+    title (A1)
+        text: STRIKE
+        size: 54
+        font: display
+        spacing: 6
+        color: #5ad1ff
+    note (A2)
+        text: шутер на Tachbit · версия 0.1
+    menu_btn play (A3)
+        text: Играть
+        backcolor: rgba(40, 150, 230, 220)
+        color: white
+    menu_btn maps (A4)
+        text: Карта: Склад
+    menu_btn level (A5)
+        text: Сложность: нормально
+    menu_btn settings (A6)
+        text: Настройки
+    menu_btn quit (A7)
+        text: Выход
+    chip online (-24, 24)
+        text: ● сервер не нужен
+    note hint (-24, -20)
+        text: Esc — пауза · Tab — счёт · B — магазин
