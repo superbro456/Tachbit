@@ -1,0 +1,39 @@
+// свой HTTP-сервер (lib/web) и запросы к нему (lib/http): GET с параметрами, POST JSON, форма, 404, заголовки
+use web
+use http
+
+func serve(sock: int, n: int) gives served: int
+    srv = Server(sock: sock, max_body: 1000000)
+    count i from 1 to n
+        q = web.next(srv) else err
+            return
+        if q.path == "/hello"
+            web.reply(q, 200, "text/plain", "привет, " + web.param(q, "name"))
+        else if q.method == "POST" and q.path == "/items"
+            web.out_header(q, "X-Count", "1")
+            web.reply_json(q, 201, "{\"got\": " + json_text(json_get(q.body, "title") or "") + "}")
+        else if q.method == "PUT" and web.part(q, 0) == "items"
+            web.reply(q, 200, "text/plain", "item " + web.part(q, 1) + " = " + web.form(q, "v"))
+        else if q.method == "DELETE"
+            web.reply(q, 204, "text/plain", "")
+        else
+            web.reply(q, 404, "text/plain", "нет: " + q.path)
+        served += 1
+
+func main()
+    srv = try web.listen(0)
+    base = "http://127.0.0.1:" + srv.port
+    job = background serve(srv.sock, 5)
+    r = try http.get(base + "/hello?name=" + http.encode("Али Валиев"))
+    print(r.status + " " + r.body)
+    r = try http.post_json(base + "/items", "{\"title\": \"Купить хлеб\"}")
+    print(r.status + " " + r.body + " X-Count=" + http.header_of(r, "x-count"))
+    r = try http.put(base + "/items/7", "v=" + http.encode("да & нет"), "")
+    print(r.status + " " + r.body)
+    r = try http.delete(base + "/items/7")
+    print(r.status + " пусто " + (r.body == ""))
+    r = try http.get(base + "/nope")
+    print(r.status + " " + r.body)
+    served = job.wait
+    web.close(srv)
+    print("обслужено " + served)

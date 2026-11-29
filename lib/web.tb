@@ -1,0 +1,286 @@
+// web — свой HTTP-сервер: принять запрос из браузера или программы и отдать ответ.
+// Обычная библиотека на самом Tachbit поверх встроенных net_listen / net_accept.
+//
+//   use web
+//   func main()
+//       srv = try web.listen(8080)                     // http://localhost:8080
+//       repeat while true
+//           q = try web.next(srv)                        // ждёт следующий запрос
+//           if q.method == "GET" and q.path == "/"
+//               web.reply(q, 200, "text/html", "<h1>Привет!</h1>")
+//           else if q.path == "/hello"
+//               name = web.param(q, "name")              // /hello?name=Ali
+//               web.reply_json(q, 200, "{\"hi\": " + json_text(name) + "}")
+//           else if q.method == "POST" and q.path == "/items"
+//               title = json_get(q.body, "title") or ""  // тело запроса — q.body
+//               web.reply(q, 201, "text/plain", "создано: " + title)
+//           else
+//               web.reply(q, 404, "text/plain", "нет такой страницы")
+//
+// Запросы обрабатываются по одному. Каждый ответ закрывает соединение (Connection: close).
+// Заголовки ответа: web.out_header(q, "Set-Cookie", "id=7") до reply.
+// Тело запроса читается целиком, но не больше web.max_body байт (иначе ответ 413).
+// Двоичные ответы (картинки) пока не умеет: net_send отправляет текст. Текст, HTML, JSON, CSS, JS — да.
+
+obj Server
+    sock: int
+    port: int
+    max_body: int            // байт, по умолчанию 10 МБ
+
+obj Req
+    method: text             // GET, POST …
+    path: text               // /items/7 (без ?…)
+    query: text              // name=Ali&x=1
+    body: text
+    names: list text         // заголовки запроса, имена маленькими буквами
+    values: list text
+    pnames: list text        // параметры из ?…
+    pvalues: list text
+    conn: int
+    done: bool               // ответ уже отправлен
+    onames: list text        // свои заголовки ответа
+    ovalues: list text
+
+// открыть порт (0 — любой свободный: его номер в srv.port)
+modpub func listen(port: int) gives srv: Server
+    s = try net_listen(port)
+    srv = Server(sock: s, port: net_port(s), max_body: 10000000)
+
+modpub func close(srv: Server)
+    net_close(srv.sock)
+
+// дождаться следующего запроса. Кривые запросы сервер сам отвечает 400 и ждёт дальше
+modpub func next(srv: Server) gives q: Req
+    repeat while true
+        c = try net_accept(srv.sock)
+        q = Req(conn: c)
+        ok = read_request(srv, q) or false
+        if ok
+            return
+        if not q.done
+            send_raw(q, 400, "text/plain", "плохой запрос")
+        net_close(c)
+
+func read_request(srv: Server, q: Req) gives ok: bool
+    ok = false
+    buf = ""
+    head_end = -1
+    repeat while head_end < 0
+        chunk = try net_receive(q.conn)
+        if chunk == ""
+            return
+        buf += chunk
+        head_end = find(buf, "\r\n\r\n")
+        if head_end < 0 and len(buf) > 65536
+            return
+    head = cut(buf, 0, head_end - 1)
+    rest = ""
+    if head_end + 4 < len(buf)
+        rest = cut(buf, head_end + 4, len(buf) - 1)
+    lines = split(head, "\r\n")
+    first = split(lines[0], " ")
+    if len(first) < 3
+        return
+    q.method = upper(first[0])
+    target = first[1]
+    k = find(target, "?")
+    if k >= 0
+        q.path = cut(target, 0, k - 1)
+        if k + 1 < len(target)
+            q.query = cut(target, k + 1, len(target) - 1)
+    else
+        q.path = target
+    q.path = unescape(q.path)
+    count i from 1 to len(lines) - 1
+        c = find(lines[i], ":")
+        if c > 0
+            q.names.add(lower(trim(cut(lines[i], 0, c - 1))))
+            v = ""
+            if c + 1 < len(lines[i])
+                v = trim(cut(lines[i], c + 1, len(lines[i]) - 1))
+            q.values.add(v)
+    pairs(q.query, q.pnames, q.pvalues)
+    // тело: столько байт, сколько в Content-Length
+    want = to_int(header(q, "content-length")) or 0
+    if want > srv.max_body
+        send_raw(q, 413, "text/plain", "слишком большое тело запроса")
+        q.done = true
+        return
+    body = rest
+    repeat while byte_len(body) < want
+        chunk = try net_receive(q.conn)
+        if chunk == ""
+            return
+        body += chunk
+    q.body = body
+    ok = true
+
+// a=1&b=%D0%AF → имена и значения
+func pairs(s: text, names: list text, values: list text)
+    if s == ""
+        return
+    each kv in split(s, "&")
+        if kv == ""
+            skip
+        e = find(kv, "=")
+        if e < 0
+            names.add(unescape(kv))
+            values.add("")
+        else
+            names.add(unescape(cut(kv, 0, e - 1)))
+            v = ""
+            if e + 1 < len(kv)
+                v = cut(kv, e + 1, len(kv) - 1)
+            values.add(unescape(v))
+
+// %D0%AF → Я, + → пробел
+modpub func unescape(s: text) gives r: text
+    r = ""
+    hexd = "0123456789abcdef"
+    i = 0
+    n = byte_len(s)
+    repeat while i < n
+        b = byte_at(s, i)
+        if b == 43
+            r += " "
+            i += 1
+        else if b == 37 and i + 2 < n
+            h1 = find(hexd, lower(byte_char(byte_at(s, i + 1))))
+            h2 = find(hexd, lower(byte_char(byte_at(s, i + 2))))
+            if h1 >= 0 and h2 >= 0
+                r += byte_char(h1 * 16 + h2)
+                i += 3
+            else
+                r += "%"
+                i += 1
+        else
+            r += byte_char(b)
+            i += 1
+
+// заголовок запроса (регистр имени не важен); "" — нет
+modpub func header(q: Req, name: text) gives v: text
+    v = ""
+    n = lower(name)
+    count i from 0 to len(q.names) - 1
+        if q.names[i] == n
+            v = q.values[i]
+            return
+
+// параметр из адреса ?name=…; "" — нет
+modpub func param(q: Req, name: text) gives v: text
+    v = ""
+    count i from 0 to len(q.pnames) - 1
+        if q.pnames[i] == name
+            v = q.pvalues[i]
+            return
+
+// поле формы из тела (application/x-www-form-urlencoded)
+modpub func form(q: Req, name: text) gives v: text
+    ns = list text
+    vs = list text
+    pairs(q.body, ns, vs)
+    v = ""
+    count i from 0 to len(ns) - 1
+        if ns[i] == name
+            v = vs[i]
+            return
+
+// кусок пути: /users/7/posts → part(q, 1) = "7"
+modpub func part(q: Req, n: int) gives v: text
+    v = ""
+    ps = list text
+    each x in split(q.path, "/")
+        if x != ""
+            ps.add(x)
+    if n >= 0 and n < len(ps)
+        v = ps[n]
+
+// свой заголовок ответа (до reply)
+modpub func out_header(q: Req, name: text, value: text)
+    q.onames.add(name)
+    q.ovalues.add(value)
+
+// ответить и закрыть соединение; kind — тип ("text/html", "application/json" …)
+modpub func reply(q: Req, status: int, kind: text, body: text)
+    if q.done
+        return
+    send_raw(q, status, kind, body)
+    q.done = true
+    net_close(q.conn)
+
+modpub func reply_json(q: Req, status: int, json: text)
+    reply(q, status, "application/json", json)
+
+// перенаправить браузер на другой адрес
+modpub func redirect(q: Req, to: text)
+    out_header(q, "Location", to)
+    reply(q, 302, "text/plain", "")
+
+// отдать текстовый файл (тип по расширению); нет файла — 404
+modpub func reply_file(q: Req, path: text)
+    s = read_file(path) else err
+        reply(q, 404, "text/plain", "нет файла")
+        return
+    reply(q, 200, kind_of(path), s)
+
+func kind_of(path: text) gives k: text
+    p = lower(path)
+    k = "text/plain"
+    if ends_with(p, ".html") or ends_with(p, ".htm")
+        k = "text/html"
+    else if ends_with(p, ".css")
+        k = "text/css"
+    else if ends_with(p, ".js")
+        k = "text/javascript"
+    else if ends_with(p, ".json")
+        k = "application/json"
+    else if ends_with(p, ".svg")
+        k = "image/svg+xml"
+    else if ends_with(p, ".xml")
+        k = "application/xml"
+    else if ends_with(p, ".csv")
+        k = "text/csv"
+
+func reason(status: int) gives r: text
+    r = "OK"
+    if status == 201
+        r = "Created"
+    else if status == 204
+        r = "No Content"
+    else if status == 301
+        r = "Moved Permanently"
+    else if status == 302
+        r = "Found"
+    else if status == 304
+        r = "Not Modified"
+    else if status == 400
+        r = "Bad Request"
+    else if status == 401
+        r = "Unauthorized"
+    else if status == 403
+        r = "Forbidden"
+    else if status == 404
+        r = "Not Found"
+    else if status == 405
+        r = "Method Not Allowed"
+    else if status == 413
+        r = "Payload Too Large"
+    else if status >= 500
+        r = "Internal Server Error"
+
+func send_raw(q: Req, status: int, kind: text, body: text)
+    k = kind
+    if starts_with(k, "text/") or k == "application/json" or k == "application/xml" or k == "image/svg+xml"
+        if find(k, "charset") < 0
+            k += "; charset=utf-8"
+    h = "HTTP/1.1 " + status + " " + reason(status) + "\r\n"
+    h += "Content-Type: " + k + "\r\n"
+    h += "Content-Length: " + byte_len(body) + "\r\n"
+    h += "Connection: close\r\n"
+    count i from 0 to len(q.onames) - 1
+        h += q.onames[i] + ": " + q.ovalues[i] + "\r\n"
+    h += "\r\n"
+    if q.method != "HEAD"
+        h += body
+    net_send(q.conn, h) else err
+        return
