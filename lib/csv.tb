@@ -1,0 +1,176 @@
+// csv — таблицы в тексте: читать и писать .csv (Excel, Google Таблицы, выгрузки из банков и CRM).
+// Обычная библиотека на самом Tachbit.
+//
+//   use csv
+//   func main()
+//       t = try csv.load("clients.csv")             // разделитель (, ; или Tab) угадывается сам
+//       print(join(t.head, " | "))                  // первая строка — названия столбцов
+//       each row in t.rows
+//           print(csv.cell(t, row, "Имя") + ": " + csv.cell(t, row, "Телефон"))
+//
+//       out = csv.table(["Имя", "Сумма"])
+//       csv.add(out, ["Али", "1200"])
+//       csv.add(out, ["Вали, мл.", "300"])           // запятая внутри — само возьмёт в кавычки
+//       try csv.save(out, "итог.csv")
+//
+// Понимает кавычки по правилам RFC 4180: "a, b", "он сказал ""да""", перевод строки внутри кавычек.
+// csv.parse(текст, разделитель) — все строки без отдельной шапки (разделитель "" — угадать).
+
+obj Table
+    head: list text          // названия столбцов
+    rows: list list text   // строки без шапки
+    sep: text                // разделитель при записи (по умолчанию ,)
+
+// угадать разделитель по первой строке: чего больше вне кавычек — , ; или Tab
+modpub func guess_sep(s: text) gives sep: text
+    nc = 0
+    ns = 0
+    nt = 0
+    inq = false
+    each ch in s
+        if ch == "\""
+            inq = not inq
+        else if not inq
+            if ch == "\n"
+                stop
+            if ch == ","
+                nc += 1
+            else if ch == ";"
+                ns += 1
+            else if ch == "\t"
+                nt += 1
+    sep = ","
+    if ns > nc and ns >= nt
+        sep = ";"
+    else if nt > nc and nt > ns
+        sep = "\t"
+
+// разобрать текст в строки; ошибка — незакрытая кавычка
+modpub func parse(s: text, sep: text) gives rows: list list text
+    d = sep
+    if d == ""
+        d = guess_sep(s)
+    row = list text
+    buf = ""
+    inq = false
+    was_q = false        // в этой ячейке были кавычки
+    any = false          // в строке что-то было
+    prev = ""
+    each ch in s
+        if inq
+            if ch == "\""
+                inq = false
+                prev = "q"
+            else
+                buf += ch
+            skip
+        if ch == "\""
+            if prev == "q"
+                // "" внутри кавычек — сама кавычка
+                buf += "\""
+                inq = true
+                prev = ""
+                skip
+            inq = true
+            was_q = true
+            any = true
+            prev = ""
+            skip
+        prev = ""
+        if ch == d
+            row.add(buf)
+            buf = ""
+            was_q = false
+            any = true
+        else if ch == "\n"
+            if any or buf != ""
+                row.add(buf)
+                rows.add(row)
+            row = new_row()
+            buf = ""
+            was_q = false
+            any = false
+        else if ch == "\r"
+            skip
+        else
+            buf += ch
+            any = true
+    if inq
+        fail "csv: не закрыта кавычка"
+    if any or buf != ""
+        row.add(buf)
+        rows.add(row)
+
+// текст → таблица (первая строка — шапка)
+modpub func from_text(s: text) gives t: Table
+    t = Table(sep: guess_sep(s))
+    all = try parse(s, t.sep)
+    if len(all) == 0
+        return
+    t.head = all[0]
+    count i from 1 to len(all) - 1
+        t.rows.add(all[i])
+
+// прочитать файл .csv (метку BOM от Excel убирает)
+modpub func load(path: text) gives t: Table
+    s = try read_file(path)
+    if starts_with(s, "\u{feff}")
+        s = cut(s, 1, len(s) - 1)
+    t = try from_text(s)
+
+// новая таблица с шапкой
+modpub func table(head: list text) gives t: Table
+    t = Table(sep: ",")
+    each h in head
+        t.head.add(h)
+
+modpub func add(t: Table, row: list text)
+    r = list text
+    each x in row
+        r.add(x)
+    t.rows.add(r)
+
+// номер столбца по названию; −1 — нет
+modpub func col(t: Table, name: text) gives n: int
+    n = -1
+    count i from 0 to len(t.head) - 1
+        if t.head[i] == name
+            n = i
+            return
+
+// ячейка строки по названию столбца; "" — нет столбца или ячейки
+modpub func cell(t: Table, row: list text, name: text) gives v: text
+    v = ""
+    n = col(t, name)
+    if n >= 0 and n < len(row)
+        v = row[n]
+
+// одна ячейка для записи: в кавычки, если внутри разделитель, кавычка или перевод строки
+modpub func quote(v: text, sep: text) gives r: text
+    if find(v, sep) >= 0 or find(v, "\"") >= 0 or find(v, "\n") >= 0 or find(v, "\r") >= 0
+        r = "\"" + replace(v, "\"", "\"\"") + "\""
+    else
+        r = v
+
+// строка для записи
+modpub func line(row: list text, sep: text) gives s: text
+    s = ""
+    count i from 0 to len(row) - 1
+        if i > 0
+            s += sep
+        s += quote(row[i], sep)
+
+// таблица → текст (строки через \r\n, как любит Excel)
+modpub func to_text(t: Table) gives s: text
+    d = t.sep
+    if d == ""
+        d = ","
+    s = line(t.head, d) + "\r\n"
+    each r in t.rows
+        s += line(r, d) + "\r\n"
+
+modpub func save(t: Table, path: text)
+    try write_file(path, to_text(t))
+
+func new_row() gives r: list text
+    return

@@ -1,0 +1,23 @@
+// csv: кавычки, разделители, шапка, запись и чтение обратно
+use csv
+
+func main()
+    rows = try csv.parse("a,b,c\n1,\"x, y\",\"он сказал \"\"да\"\"\"\n\"много\nстрок\",,end\n", "")
+    each r in rows
+        print(len(r) + ": " + join(r, " | "))
+    t = try csv.from_text("Имя;Телефон;Город\nАли;+998 90;Ташкент\nВали;;Бишкек\n")
+    print("разделитель «" + t.sep + "», столбцов " + len(t.head))
+    each r in t.rows
+        print(csv.cell(t, r, "Имя") + " — " + csv.cell(t, r, "Город") + " — тел «" + csv.cell(t, r, "Телефон") + "»")
+    print("нет столбца: " + csv.col(t, "Email"))
+    out = csv.table(["Имя", "Сумма", "Заметка"])
+    csv.add(out, ["Али", "1200", "обычный"])
+    csv.add(out, ["Вали, мл.", "300", "сказал \"потом\""])
+    s = csv.to_text(out)
+    print(replace(s, "\r\n", "⏎"))
+    back = try csv.from_text(s)
+    print("назад: " + csv.cell(back, back.rows[1], "Заметка"))
+    tab = try csv.parse("x\ty\n1\t2", "")
+    print("tab: " + join(tab[1], "+"))
+    bad = csv.parse("a,\"b\n", ",") else err
+        print("ошибка: " + err)
