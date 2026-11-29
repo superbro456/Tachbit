@@ -575,6 +575,34 @@ im = svg.image(s, w, h)                 // обычная картинка эт�
 Для линий в своих программах есть `ui.smooth_line(x0, y0, x1, y1, толщина, цвет)` и
 `ui.smooth_curve(x0, y0, ax, ay, bx, by, x1, y1, толщина, цвет)` — гладкие линии любой толщины и кривые Безье.
 
+## Библиотеки для обычных программ (1.4)
+
+Все на самом Tachbit, ядро не менялось: `use имя`, примеры — в начале каждого файла `lib/имя.tb`, проверки — `tests/lib/имя_test.tb`.
+
+| библиотека | что умеет | пример |
+|---|---|---|
+| `vec` | 3D-математика: `Vec3` (add, sub, scale, dot, cross, length, normal, lerp, reflect, angle) и `Mat4` (shift, grow, turn_x/y/z, mul, point, inverse, look_at, perspective) | `m = vec.mul(vec.shift(1, 0, 0), vec.turn_y(0.5))` |
+| `hash` | sha256, hmac_sha256, md5, base64 / from_base64, uuid | `hash.sha256("пароль")` |
+| `zip` | gzip / gunzip, архивы .zip (save, open, put, find_file), crc32, deflate / inflate; двоичное — `list int` | `try zip.save(a, "итог.zip")` |
+| `http` | запросы GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, свои заголовки, тело, время, HTTPS, download (через curl) | `r = try http.get("https://…")`, `r.status`, `r.body` |
+| `re` | регулярки: классы, `\d \w \s \b`, группы, «или», жадные и ленивые повторы, `{n,m}`, `(?i)` | `re.sub("(\\d+)", "№$1", s) or s` |
+| `web` | свой HTTP-сервер: `listen`, `next`, `reply`, `reply_json`, `param`, `form`, `part`, `redirect`, `reply_file` | `q = try web.next(srv)` |
+| `csv` | таблицы .csv: кавычки по RFC 4180, разделитель `, ; Tab` угадывается, `cell(t, row, "Имя")`, save / load | `t = try csv.load("clients.csv")` |
+| `flags` | аргументы: `--port 8080`, `--name=Али`, `-v`, `-abc`, `--`, остальное в `rest` | `port = try flags.int_of(f, "port", 8080)` |
+| `check` | проверки для тестов: same, num, near, yes, no, same_list, has_text, done | `check.num(2 + 2, 4, "сложение")` |
+
+TCP — встроенные слова `net_listen`, `net_accept`, `net_connect`, `net_send`, `net_receive`, `net_close`, `net_ready` (1.2).
+
+**Тесты: `tb test`.** Файлы проверок зовут `имя_test.tb`. `tb test` находит их в папке и ниже (без `build/` и скрытых папок), `tb test файл_test.tb` — один. Каждый собирается и запускается отдельно; тест не прошёл, если код выхода не 0 или в выводе есть строка «✗ …» (её печатает `check`). Вывод показывается только у тех, что не прошли:
+
+```
+✓ math_test.tb  (3 мс)
+✗ sub/broken_test.tb  (код 0)
+    ✗ деление: ждали 4, получили 3
+
+не прошли 1 из 2: sub/broken_test.tb
+```
+
 ## Маскот: колибри
 
 Колибри маленькая, а крыльями машет до 80 раз в секунду и умеет точно зависать на месте. Так и Tachbit: лёгкий, быстрый и точный.

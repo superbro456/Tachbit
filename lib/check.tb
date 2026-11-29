@@ -1,0 +1,95 @@
+// check — проверки для тестов: сравнить, что получилось, с тем, что ждали.
+// Обычная библиотека на самом Tachbit. Файлы тестов зовут *_test.tb, запуск — tb test.
+//
+//   use check
+//   use csv
+//   func main()
+//       check.same(csv.quote("a,b", ","), "\"a,b\"", "запятая в кавычках")
+//       t = try csv.from_text("Имя,Сумма\nАли,1200")
+//       check.num(len(t.rows), 1, "одна строка")
+//       check.yes(starts_with("Tachbit", "Tach"), "начало слова")
+//       check.done()                 // итог; если что-то не сошлось — выход с кодом 1
+//
+//   tb test                 — все *_test.tb в этой папке и ниже
+//   tb test tests/csv_test.tb  — один файл
+//
+// Не сошлось — печатает строку «✗ что: ждали …, получили …» и идёт дальше,
+// чтобы за один запуск увидеть все ошибки. Итог и код выхода — в check.done().
+
+shared passed = int 0
+shared failed = int 0
+
+func bad(what: text, detail: text)
+    failed += 1
+    s = "✗ " + what
+    if detail != ""
+        s += ": " + detail
+    print(s)
+
+// тексты равны
+modpub func same(got: text, want: text, what: text)
+    if got == want
+        passed += 1
+    else
+        bad(what, "ждали «" + want + "», получили «" + got + "»")
+
+// целые числа равны
+modpub func num(got: int, want: int, what: text)
+    if got == want
+        passed += 1
+    else
+        bad(what, "ждали " + want + ", получили " + got)
+
+// дробные равны с точностью eps (0.1 + 0.2 и 0.3)
+modpub func near(got: dec, want: dec, eps: dec, what: text)
+    if abs(got - want) <= eps
+        passed += 1
+    else
+        bad(what, "ждали " + want + " ± " + eps + ", получили " + got)
+
+// условие верно
+modpub func yes(cond: bool, what: text)
+    if cond
+        passed += 1
+    else
+        bad(what, "")
+
+// условие ложно
+modpub func no(cond: bool, what: text)
+    yes(not cond, what)
+
+// списки текстов равны
+modpub func same_list(got: list text, want: list text, what: text)
+    if len(got) != len(want)
+        bad(what, "ждали " + len(want) + " шт. [" + join(want, ", ") + "], получили " + len(got) + " шт. [" + join(got, ", ") + "]")
+        return
+    count i from 0 to len(got) - 1
+        if got[i] != want[i]
+            bad(what, "№" + i + ": ждали «" + want[i] + "», получили «" + got[i] + "»")
+            return
+    passed += 1
+
+// текст содержит кусок
+modpub func has_text(s: text, piece: text, what: text)
+    if find(s, piece) >= 0
+        passed += 1
+    else
+        bad(what, "в «" + s + "» нет «" + piece + "»")
+
+// просто провал с пояснением (например, в ветке else err)
+modpub func fail_now(what: text)
+    bad(what, "")
+
+// сколько прошло и сколько нет
+modpub func counts() gives ok: int, bad_n: int
+    ok = passed
+    bad_n = failed
+
+// итог: «проверок: 12, все сошлись» или «не сошлось 2 из 12» и выход с кодом 1
+modpub func done()
+    total = passed + failed
+    if failed == 0
+        print("проверок: " + total + ", все сошлись")
+    else
+        print("не сошлось " + failed + " из " + total)
+        exit(1)

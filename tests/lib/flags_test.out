@@ -1,0 +1,9 @@
+port=8080 name=Али Валиев v=true | rest: a.txt b.txt
+v=true x=true q=true n=5 | rest: --not-flag -v
+tag=a tag=b x=false | rest: -5 -
+ошибка: флаг --port ждёт значение
+port 9000, rate 2.5, missing 7
+name: мир, tags: a,b
+v true, help false
+unknown: odd
+ошибка: флаг --port ждёт целое число, а не «abc»

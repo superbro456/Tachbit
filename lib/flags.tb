@@ -1,0 +1,142 @@
+// flags — разбор аргументов командной строки: --port 8080, --name=Али, -v, остальное по порядку.
+// Обычная библиотека на самом Tachbit поверх встроенного args().
+//
+//   use flags
+//   func main()
+//       f = try flags.read(args(), ["v", "verbose", "help"])   // эти — переключатели, без значения
+//       if flags.has(f, "help")
+//           print("server [--port N] [--name ИМЯ] [-v] файлы…")
+//           return
+//       port = try flags.int_of(f, "port", 8080)       // --port 9000, --port=9000, -port 9000
+//       name = flags.get(f, "name", "мир")
+//       loud = flags.has(f, "v") or flags.has(f, "verbose")
+//       each file in f.rest                            // всё, что не флаг: tb run server.tb a.txt b.txt
+//           print(file)
+//
+// Правила:
+//   --имя значение и --имя=значение — флаг со значением (одно и то же);
+//   -имя — так же, как --имя; -abc из переключателей — то же, что -a -b -c;
+//   имя из списка переключателей — без значения (--v=false тоже можно);
+//   «--» — дальше всё идёт в rest как есть, даже «--x»;
+//   флаг повторён (--tag a --tag b) — get отдаёт последний, all — все.
+// Ошибка (fail) — флаг ждёт значение, а аргументы кончились; int_of / dec_of — не число.
+
+obj Flags
+    names: list text         // имена флагов без чёрточек, по порядку
+    values: list text        // значения ("true" у переключателей)
+    rest: list text          // всё остальное
+    switches: list text
+
+// разобрать аргументы; switches — имена флагов без значения
+modpub func read(words: list text, switches: list text) gives f: Flags
+    f = Flags()
+    each s in switches
+        f.switches.add(s)
+    i = 0
+    only_rest = false
+    repeat while i < len(words)
+        w = words[i]
+        i += 1
+        if only_rest or w == "-" or not starts_with(w, "-") or is_number(w)
+            f.rest.add(w)
+            skip
+        if w == "--"
+            only_rest = true
+            skip
+        name = w
+        if starts_with(name, "--")
+            name = cut(name, 2, len(name) - 1)
+        else
+            name = cut(name, 1, len(name) - 1)
+        e = find(name, "=")
+        if e >= 0
+            v = ""
+            if e + 1 < len(name)
+                v = cut(name, e + 1, len(name) - 1)
+            f.names.add(cut(name, 0, e - 1))
+            f.values.add(v)
+            skip
+        if is_switch(f, name)
+            f.names.add(name)
+            f.values.add("true")
+            skip
+        // -abc: все буквы — переключатели
+        if not starts_with(w, "--") and len(name) > 1 and all_switches(f, name)
+            each ch in name
+                f.names.add(ch)
+                f.values.add("true")
+            skip
+        if i >= len(words)
+            fail "флаг " + w + " ждёт значение"
+        f.names.add(name)
+        f.values.add(words[i])
+        i += 1
+
+func is_switch(f: Flags, name: text) gives yes: bool
+    yes = false
+    each s in f.switches
+        if s == name
+            yes = true
+            return
+
+func all_switches(f: Flags, name: text) gives yes: bool
+    yes = true
+    each ch in name
+        if not is_switch(f, ch)
+            yes = false
+            return
+
+// -5 и -2.5 — это числа, а не флаги
+func is_number(w: text) gives yes: bool
+    yes = false
+    if len(w) < 2
+        return
+    d = w[1]
+    yes = d >= "0" and d <= "9"
+
+// флаг есть (у переключателя: и не равен false / 0 / no)
+modpub func has(f: Flags, name: text) gives yes: bool
+    yes = false
+    count i from 0 to len(f.names) - 1
+        if f.names[i] == name
+            v = lower(f.values[i])
+            yes = not (v == "false" or v == "0" or v == "no" or v == "нет")
+
+// значение флага (последнее, если повторён); dflt — если флага нет
+modpub func get(f: Flags, name: text, dflt: text) gives v: text
+    v = dflt
+    count i from 0 to len(f.names) - 1
+        if f.names[i] == name
+            v = f.values[i]
+
+// все значения повторённого флага: --tag a --tag b → [a, b]
+modpub func all(f: Flags, name: text) gives vs: list text
+    count i from 0 to len(f.names) - 1
+        if f.names[i] == name
+            vs.add(f.values[i])
+
+modpub func int_of(f: Flags, name: text, dflt: int) gives n: int
+    n = dflt
+    s = get(f, name, "")
+    if s == ""
+        return
+    n = to_int(s) else err
+        fail "флаг --" + name + " ждёт целое число, а не «" + s + "»"
+
+modpub func dec_of(f: Flags, name: text, dflt: dec) gives n: dec
+    n = dflt
+    s = get(f, name, "")
+    if s == ""
+        return
+    n = to_dec(s) else err
+        fail "флаг --" + name + " ждёт число, а не «" + s + "»"
+
+// флаги, которых программа не знает (чтобы сказать «нет такого флага»)
+modpub func unknown(f: Flags, known: list text) gives bad: list text
+    each n in f.names
+        ok = false
+        each k in known
+            if k == n
+                ok = true
+        if not ok
+            bad.add(n)

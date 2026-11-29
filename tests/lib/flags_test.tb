@@ -1,0 +1,30 @@
+use flags
+
+func show_f(words: list text)
+    f = flags.read(words, ["v", "x", "q", "help"]) else err
+        print("ошибка: " + err)
+        return
+    line = ""
+    count i from 0 to len(f.names) - 1
+        line += f.names[i] + "=" + f.values[i] + " "
+    print(line + "| rest: " + join(f.rest, " "))
+
+func main()
+    show_f(["--port", "8080", "--name=Али Валиев", "a.txt", "-v", "b.txt"])
+    show_f(["-vxq", "-n", "5", "--", "--not-flag", "-v"])
+    show_f(["--tag", "a", "--tag=b", "-5", "--x=false", "-"])
+    show_f(["--port"])
+    f = try flags.read(["--port", "9000", "--rate", "2.5", "--tag", "a", "--tag", "b", "-v", "--odd", "1"], ["v"])
+    port = try flags.int_of(f, "port", 80)
+    rate = try flags.dec_of(f, "rate", 1.0)
+    miss = try flags.int_of(f, "missing", 7)
+    print("port " + port + ", rate " + rate + ", missing " + miss)
+    print("name: " + flags.get(f, "name", "мир") + ", tags: " + join(flags.all(f, "tag"), ","))
+    print("v " + flags.has(f, "v") + ", help " + flags.has(f, "help"))
+    print("unknown: " + join(flags.unknown(f, ["port", "rate", "tag", "v"]), ","))
+    none = list text
+    g = try flags.read(["--port", "abc"], none)
+    p = flags.int_of(g, "port", 80) else err
+        print("ошибка: " + err)
+        return
+    print(p)

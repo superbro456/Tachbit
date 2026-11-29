@@ -695,6 +695,7 @@ func usage()
     say("  tb new   имя             новый проект: папка имя/ с main.tb")
     say("  tb start имя [слова]     собрать проект и запустить (без имени — текущая папка)\n")
     say("  tachbit run    файл.tb [слова]   сделать программу и запустить")
+    say("  tachbit test   [папка|файл]   запустить все *_test.tb (проверки — библиотека check)")
     say("  tachbit build  файл.tb   сделать программу рядом с файлом")
     say("  tachbit bare   файл.tb   сделать ядро без ОС (файл.elf для QEMU)")
     say("  tachbit app    файл.tb   сделать программу для Омниума (файл.oapp); --own — своим машинным кодом, без LLVM")
@@ -706,6 +707,77 @@ func usage()
     say("  tachbit tree   файл.tb   показать дерево")
     say("  tachbit tokens файл.tb   показать токены")
     say("  tb lang en / tb lang ru  язык сообщений: английский или русский")
+
+// файлы *_test.tb в папке и ниже (без build/ и скрытых папок), по алфавиту
+func find_tests(dir: text, out: list text)
+    names = list_dir(dir) else err
+        return
+    each n in names
+        full = dir + "/" + n
+        if dir == "."
+            full = n
+        if ends_with(n, "/")
+            if starts_with(n, ".") or n == "build/"
+                skip
+            find_tests(cut(full, 0, len(full) - 2), out)
+        else if ends_with(n, "_test.tb")
+            out.add(full)
+
+// tachbit test: каждый тест собирается и запускается отдельно; провал — код выхода не 0
+// или строка «✗ …» в выводе (её печатает библиотека check). Вывод теста показывается при провале
+func run_tests(where: text)
+    files = list text
+    if is_folder(where)
+        w = where
+        repeat while len(w) > 1 and ends_with(w, "/")
+            w = cut(w, 0, len(w) - 2)
+        find_tests(w, files)
+    else if file_exists(where)
+        files.add(where)
+    else
+        say("нет такого файла или папки: " + where)
+        return 1
+    if len(files) == 0
+        say("тестов нет: файлы тестов зовут имя_test.tb")
+        return 1
+    home = env("HOME")
+    if on_windows()
+        home = env("USERPROFILE")
+    run_dir = home + "/.tachbit/run/test"
+    make_folders(run_dir)
+    good = 0
+    bad = list text
+    start = time_ms()
+    each f in files
+        exe = run_dir + "/" + module_of(f)
+        c = Comp(file_name: f, ll: ll_default())
+        if build(c, f, exe, true) != 0
+            say("✗ " + f + " — не собрался")
+            bad.add(f)
+            skip
+        log = exe + ".log"
+        t0 = time_ms()
+        code = run(quote(exe_file(exe)) + " > " + quote(log) + " 2>&1")
+        ms = time_ms() - t0
+        out = read_file(log) or ""
+        remove(log) else err
+            ignored = err
+        if code == 0 and not starts_with(out, "✗ ") and find(out, "\n✗ ") < 0
+            say("✓ " + f + "  (" + ms + " мс)")
+            good += 1
+        else
+            say("✗ " + f + "  (код " + code + ")")
+            each l in split(out, "\n")
+                if l != ""
+                    say("    " + l)
+            bad.add(f)
+    say("")
+    total = good + len(bad)
+    if len(bad) == 0
+        say("тестов: " + total + ", все прошли (" + (time_ms() - start) + " мс)")
+        return 0
+    say("не прошли " + len(bad) + " из " + total + ": " + join(bad, ", "))
+    return 1
 
 func main()
     all_args = args()
@@ -746,6 +818,11 @@ func main()
     if mode == "llvm-lib-name"
         print(llvm_lib_name(false, false, false))
         return
+    if mode == "test"
+        where = "."
+        if len(a) > 1
+            where = a[1]
+        exit(run_tests(where))
     if mode == "start"
         mode = "run"
     // имя проекта можно не писать: тогда берётся текущая папка

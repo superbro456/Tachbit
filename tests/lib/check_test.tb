@@ -1,0 +1,15 @@
+use check
+
+func main()
+    check.same("а" + "б", "аб", "склейка")
+    check.num(2 + 2, 4, "сложение")
+    check.near(0.1 + 0.2, 0.3, 0.000001, "дроби")
+    check.yes(len("Tachbit") == 7, "длина")
+    check.no(5 < 3, "сравнение")
+    check.same_list(split("a,b,c", ","), ["a", "b", "c"], "split")
+    check.has_text("Привет, мир", "мир", "кусок")
+    // нарочно не сходится — чтобы увидеть, как выглядит провал
+    check.num(len([1, 2, 3]), 4, "длина списка")
+    check.same_list(["x"], ["x", "y"], "списки")
+    ok, bad = check.counts()
+    print("ок " + ok + ", нет " + bad)
