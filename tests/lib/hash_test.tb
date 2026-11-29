@@ -1,0 +1,20 @@
+// хэши: эталоны из RFC и sha256sum / md5sum
+use hash
+
+func main()
+    print(hash.sha256(""))
+    print(hash.sha256("abc"))
+    print(hash.sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))
+    print(hash.sha256("Привет"))
+    print(hash.md5(""))
+    print(hash.md5("abc"))
+    print(hash.md5("The quick brown fox jumps over the lazy dog"))
+    print(hash.hmac_sha256("key", "The quick brown fox jumps over the lazy dog"))
+    print(hash.base64("Привет"))
+    print(hash.base64("Man") + " " + hash.base64("Ma") + " " + hash.base64("M"))
+    back = try hash.from_base64(hash.base64("Привет, мир!"))
+    print(back)
+    bad = hash.from_base64("a?b") else err
+        print("ошибка: " + err)
+    u = hash.uuid()
+    print("uuid: длина " + len(u) + ", версия " + u[14] + ", дефисы " + u[8] + u[13] + u[18] + u[23])

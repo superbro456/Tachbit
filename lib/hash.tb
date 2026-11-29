@@ -1,0 +1,263 @@
+// hash — хэши, base64 и uuid. Обычная библиотека на самом Tachbit.
+//
+//   use hash
+//   func main()
+//       print(hash.sha256("abc"))            // ba7816bf…15ad — 64 шестнадцатеричных знака
+//       print(hash.md5("abc"))               // 900150983cd24fb0d6963f7d28e17f72
+//       print(hash.hmac_sha256("ключ", "текст"))   // подпись сообщения ключом (вебхуки, API)
+//       s = hash.base64("Привет")            // 0J/RgNC40LLQtdGC
+//       t = try hash.from_base64(s)          // снова «Привет»; кривой base64 — ошибка
+//       print(hash.uuid())                   // случайный id: 3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90
+//
+// Текст хэшируется по байтам (UTF-8), поэтому ответы совпадают с sha256sum, md5sum и любым другим языком.
+// md5 годится только для проверки целостности файлов, не для паролей: он давно взломан. Для подписи — hmac_sha256.
+// uuid берёт random(): для ключей и паролей нужен источник случайности ОС, его тут нет.
+
+// ---------- общее ----------
+
+func bytes_of(s: text) gives b: list int
+    count i from 0 to byte_len(s) - 1
+        b.add(byte_at(s, i))
+
+func m32(x: int) gives r: int
+    r = bit_and(x, 0xffffffff)
+
+// поворот 32-битного числа вправо на n
+func rotr(x: int, n: int) gives r: int
+    r = bit_and(bit_or(shift_right(x, n), shift_left(x, 32 - n)), 0xffffffff)
+
+func rotl(x: int, n: int) gives r: int
+    r = bit_and(bit_or(shift_left(x, n), shift_right(x, 32 - n)), 0xffffffff)
+
+func hex2(n: int) gives s: text
+    d = "0123456789abcdef"
+    s = d[shift_right(n, 4)] + d[bit_and(n, 15)]
+
+// байты → шестнадцатеричный текст
+modpub func hex(b: list int) gives s: text
+    s = ""
+    each x in b
+        s += hex2(x)
+
+// ---------- sha256 ----------
+
+func sha_k() gives k: list int
+    k = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
+
+// sha256 от байтов → 32 байта
+modpub func sha256_bytes(data: list int) gives out: list int
+    k = sha_k()
+    h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+    msg = list int
+    each x in data
+        msg.add(x)
+    bits = len(data) * 8
+    msg.add(0x80)
+    repeat while len(msg) % 64 != 56
+        msg.add(0)
+    count i from 0 to 7
+        msg.add(bit_and(shift_right(bits, (7 - i) * 8), 255))
+    w = list int
+    count i from 0 to 63
+        w.add(0)
+    count blk from 0 to len(msg) / 64 - 1
+        o = blk * 64
+        count i from 0 to 15
+            w[i] = bit_or(bit_or(shift_left(msg[o + i * 4], 24), shift_left(msg[o + i * 4 + 1], 16)), bit_or(shift_left(msg[o + i * 4 + 2], 8), msg[o + i * 4 + 3]))
+        count i from 16 to 63
+            s0 = bit_xor(bit_xor(rotr(w[i - 15], 7), rotr(w[i - 15], 18)), shift_right(w[i - 15], 3))
+            s1 = bit_xor(bit_xor(rotr(w[i - 2], 17), rotr(w[i - 2], 19)), shift_right(w[i - 2], 10))
+            w[i] = m32(w[i - 16] + s0 + w[i - 7] + s1)
+        a = h[0]
+        b = h[1]
+        c = h[2]
+        d = h[3]
+        e = h[4]
+        f = h[5]
+        g = h[6]
+        hh = h[7]
+        count i from 0 to 63
+            S1 = bit_xor(bit_xor(rotr(e, 6), rotr(e, 11)), rotr(e, 25))
+            ch = bit_xor(bit_and(e, f), bit_and(bit_xor(e, 0xffffffff), g))
+            t1 = m32(hh + S1 + ch + k[i] + w[i])
+            S0 = bit_xor(bit_xor(rotr(a, 2), rotr(a, 13)), rotr(a, 22))
+            mj = bit_xor(bit_xor(bit_and(a, b), bit_and(a, c)), bit_and(b, c))
+            t2 = m32(S0 + mj)
+            hh = g
+            g = f
+            f = e
+            e = m32(d + t1)
+            d = c
+            c = b
+            b = a
+            a = m32(t1 + t2)
+        h[0] = m32(h[0] + a)
+        h[1] = m32(h[1] + b)
+        h[2] = m32(h[2] + c)
+        h[3] = m32(h[3] + d)
+        h[4] = m32(h[4] + e)
+        h[5] = m32(h[5] + f)
+        h[6] = m32(h[6] + g)
+        h[7] = m32(h[7] + hh)
+    each x in h
+        count j from 0 to 3
+            out.add(bit_and(shift_right(x, (3 - j) * 8), 255))
+
+// sha256 текста → 64 шестнадцатеричных знака
+modpub func sha256(s: text) gives r: text
+    r = hex(sha256_bytes(bytes_of(s)))
+
+// подпись сообщения msg ключом key (HMAC-SHA256) → 64 знака
+modpub func hmac_sha256(key: text, msg: text) gives r: text
+    kb = bytes_of(key)
+    if len(kb) > 64
+        kb = sha256_bytes(kb)
+    repeat while len(kb) < 64
+        kb.add(0)
+    inner = list int
+    outer = list int
+    each x in kb
+        inner.add(bit_xor(x, 0x36))
+        outer.add(bit_xor(x, 0x5c))
+    each x in bytes_of(msg)
+        inner.add(x)
+    ih = sha256_bytes(inner)
+    each x in ih
+        outer.add(x)
+    r = hex(sha256_bytes(outer))
+
+// ---------- md5 ----------
+
+modpub func md5_bytes(data: list int) gives out: list int
+    sh = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21]
+    k = list int
+    count i from 0 to 63
+        k.add(round(floor(abs(sin(i + 1.0)) * 4294967296.0)))
+    a0 = 0x67452301
+    b0 = 0xefcdab89
+    c0 = 0x98badcfe
+    d0 = 0x10325476
+    msg = list int
+    each x in data
+        msg.add(x)
+    bits = len(data) * 8
+    msg.add(0x80)
+    repeat while len(msg) % 64 != 56
+        msg.add(0)
+    count i from 0 to 7
+        msg.add(bit_and(shift_right(bits, i * 8), 255))
+    m = list int
+    count i from 0 to 15
+        m.add(0)
+    count blk from 0 to len(msg) / 64 - 1
+        o = blk * 64
+        count i from 0 to 15
+            m[i] = bit_or(bit_or(msg[o + i * 4], shift_left(msg[o + i * 4 + 1], 8)), bit_or(shift_left(msg[o + i * 4 + 2], 16), shift_left(msg[o + i * 4 + 3], 24)))
+        a = a0
+        b = b0
+        c = c0
+        d = d0
+        count i from 0 to 63
+            f = 0
+            g = 0
+            if i < 16
+                f = bit_or(bit_and(b, c), bit_and(bit_xor(b, 0xffffffff), d))
+                g = i
+            else if i < 32
+                f = bit_or(bit_and(d, b), bit_and(bit_xor(d, 0xffffffff), c))
+                g = (5 * i + 1) % 16
+            else if i < 48
+                f = bit_xor(bit_xor(b, c), d)
+                g = (3 * i + 5) % 16
+            else
+                f = bit_xor(c, bit_or(b, bit_xor(d, 0xffffffff)))
+                g = (7 * i) % 16
+            f = m32(f + a + k[i] + m[g])
+            a = d
+            d = c
+            c = b
+            b = m32(b + rotl(f, sh[i]))
+        a0 = m32(a0 + a)
+        b0 = m32(b0 + b)
+        c0 = m32(c0 + c)
+        d0 = m32(d0 + d)
+    each x in [a0, b0, c0, d0]
+        count j from 0 to 3
+            out.add(bit_and(shift_right(x, j * 8), 255))
+
+// md5 текста → 32 шестнадцатеричных знака (только для проверки целостности)
+modpub func md5(s: text) gives r: text
+    r = hex(md5_bytes(bytes_of(s)))
+
+// ---------- base64 ----------
+
+func b64_abc() gives s: text
+    s = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+// байты текста → base64
+modpub func base64(s: text) gives r: text
+    abc = b64_abc()
+    b = bytes_of(s)
+    r = ""
+    i = 0
+    n = len(b)
+    repeat while i < n
+        x0 = b[i]
+        x1 = 0
+        x2 = 0
+        if i + 1 < n
+            x1 = b[i + 1]
+        if i + 2 < n
+            x2 = b[i + 2]
+        v = bit_or(bit_or(shift_left(x0, 16), shift_left(x1, 8)), x2)
+        r += abc[bit_and(shift_right(v, 18), 63)]
+        r += abc[bit_and(shift_right(v, 12), 63)]
+        if i + 1 < n
+            r += abc[bit_and(shift_right(v, 6), 63)]
+        else
+            r += "="
+        if i + 2 < n
+            r += abc[bit_and(v, 63)]
+        else
+            r += "="
+        i += 3
+
+// base64 → текст. Ошибка, если встретился чужой знак. Пробелы и переводы строк пропускает
+modpub func from_base64(s: text) gives r: text
+    r = ""
+    acc = 0
+    nb = 0
+    each ch in s
+        c = code(ch)
+        v = -1
+        if c >= 65 and c <= 90
+            v = c - 65
+        else if c >= 97 and c <= 122
+            v = c - 71
+        else if c >= 48 and c <= 57
+            v = c + 4
+        else if ch == "+" or ch == "-"
+            v = 62
+        else if ch == "/" or ch == "_"
+            v = 63
+        else if ch == "=" or ch == " " or ch == "\n" or ch == "\r" or ch == "\t"
+            skip
+        else
+            fail "не base64: знак «" + ch + "»"
+        acc = bit_or(bit_and(shift_left(acc, 6), 0xffffff), v)
+        nb += 6
+        if nb >= 8
+            nb -= 8
+            r += byte_char(bit_and(shift_right(acc, nb), 255))
+
+// ---------- uuid ----------
+
+// случайный id вида 3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90 (версия 4)
+modpub func uuid() gives r: text
+    b = list int
+    count i from 0 to 15
+        b.add(random(0, 255))
+    b[6] = bit_or(bit_and(b[6], 0x0f), 0x40)
+    b[8] = bit_or(bit_and(b[8], 0x3f), 0x80)
+    h = hex(b)
+    r = cut(h, 0, 7) + "-" + cut(h, 8, 11) + "-" + cut(h, 12, 15) + "-" + cut(h, 16, 19) + "-" + cut(h, 20, 31)
