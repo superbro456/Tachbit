@@ -1,0 +1,559 @@
+// zip — сжатие: deflate, gzip (.gz) и архивы .zip. Обычная библиотека на самом Tachbit, без чужих библиотек.
+//
+//   use zip
+//   func main()
+//       data = try zip.read_bytes("photo.png")           // байты файла: list int, 0…255
+//       try zip.write_bytes("photo.png.gz", zip.gzip(data))
+//       back = try zip.gunzip(try zip.read_bytes("photo.png.gz"))
+//
+//       // архив из нескольких файлов
+//       a = zip.archive()
+//       zip.put_text(a, "readme.txt", "Привет!")
+//       zip.put(a, "img/photo.png", data)
+//       try zip.save(a, "pack.zip")                       // откроется любым архиватором
+//       b = try zip.open("pack.zip")
+//       each f in b.files
+//           print(f.name + " — " + len(f.data) + " байт")
+//
+// Байты хранятся в list int, потому что в тексте не может быть байта 0. Для текста — bytes / text_of.
+// Сжатие — deflate с готовыми кодами (как zip -1…-3): быстро и заметно меньше; распаковка понимает любой deflate.
+// Файлы читаются и пишутся через стандартную библиотеку C (fopen), поэтому read_bytes / write_bytes внутри danger.
+
+use c
+    func fopen(path: text, mode: text) gives int
+    func fgetc(f: int) gives i32
+    func fputc(ch: i32, f: int) gives i32
+    func fclose(f: int) gives i32
+
+obj File
+    name: text
+    data: list int
+
+obj Archive
+    files: list File
+
+// ---------- байты ----------
+
+// прочитать файл целиком как байты
+modpub func read_bytes(path: text) gives b: list int
+    danger
+        f = c.fopen(path, "rb")
+        if f == 0
+            fail "не открыть файл: " + path
+        repeat while true
+            x = c.fgetc(f)
+            if x < 0
+                stop
+            b.add(x)
+        c.fclose(f)
+
+// записать байты в файл (старый заменяется)
+modpub func write_bytes(path: text, b: list int)
+    danger
+        f = c.fopen(path, "wb")
+        if f == 0
+            fail "не записать файл: " + path
+        each x in b
+            c.fputc(bit_and(x, 255), f)
+        c.fclose(f)
+
+// текст → байты UTF-8
+modpub func bytes(s: text) gives b: list int
+    count i from 0 to byte_len(s) - 1
+        b.add(byte_at(s, i))
+
+// байты → текст (байт 0 обрывает текст: для двоичных данных держите list int)
+modpub func text_of(b: list int) gives s: text
+    s = ""
+    each x in b
+        s += byte_char(x)
+
+// ---------- crc32 (контрольная сумма для gzip и zip) ----------
+
+func crc_table() gives t: list int
+    count n from 0 to 255
+        cc = n
+        count k from 0 to 7
+            if bit_and(cc, 1) == 1
+                cc = bit_xor(0xedb88320, shift_right(cc, 1))
+            else
+                cc = shift_right(cc, 1)
+        t.add(cc)
+
+modpub func crc32(b: list int) gives r: int
+    t = crc_table()
+    cc = 0xffffffff
+    each x in b
+        cc = bit_xor(t[bit_and(bit_xor(cc, x), 255)], shift_right(cc, 8))
+    r = bit_xor(cc, 0xffffffff)
+
+// ---------- общие таблицы deflate ----------
+
+func len_base() gives t: list int
+    t = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+
+func len_extra() gives t: list int
+    t = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+
+func dist_base() gives t: list int
+    t = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+
+func dist_extra() gives t: list int
+    t = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+
+// ---------- распаковка (inflate) ----------
+
+obj Bits
+    data: list int
+    pos: int             // номер байта
+    bit: int             // номер бита в байте
+    bad: bool
+
+func need(r: Bits, n: int) gives v: int
+    v = 0
+    count i from 0 to n - 1
+        if r.pos >= len(r.data)
+            r.bad = true
+            return
+        b = bit_and(shift_right(r.data[r.pos], r.bit), 1)
+        v = bit_or(v, shift_left(b, i))
+        r.bit += 1
+        if r.bit == 8
+            r.bit = 0
+            r.pos += 1
+
+// таблица Хаффмана: count[длина] и символы по порядку (как в zlib/puff)
+obj Huff
+    counts: list int
+    symbols: list int
+
+func make_huff(lengths: list int) gives h: Huff
+    h = Huff()
+    count i from 0 to 15
+        h.counts.add(0)
+    each l in lengths
+        h.counts[l] += 1
+    h.counts[0] = 0
+    offs = list int
+    offs.add(0)
+    offs.add(0)
+    count i from 1 to 14
+        offs.add(offs[i] + h.counts[i])
+    count i from 0 to len(lengths) - 1
+        h.symbols.add(0)
+    count s from 0 to len(lengths) - 1
+        if lengths[s] != 0
+            h.symbols[offs[lengths[s]]] = s
+            offs[lengths[s]] += 1
+
+func decode(r: Bits, h: Huff) gives s: int
+    code = 0
+    first = 0
+    index = 0
+    count l from 1 to 15
+        code = bit_or(code, need(r, 1))
+        if r.bad
+            s = -1
+            return
+        cnt = h.counts[l]
+        if code - cnt < first
+            s = h.symbols[index + (code - first)]
+            return
+        index += cnt
+        first += cnt
+        first = shift_left(first, 1)
+        code = shift_left(code, 1)
+    s = -1
+
+func fixed_lit() gives h: Huff
+    l = list int
+    count i from 0 to 287
+        if i < 144
+            l.add(8)
+        else if i < 256
+            l.add(9)
+        else if i < 280
+            l.add(7)
+        else
+            l.add(8)
+    h = make_huff(l)
+
+func fixed_dist() gives h: Huff
+    l = list int
+    count i from 0 to 29
+        l.add(5)
+    h = make_huff(l)
+
+// распаковать сырой deflate
+modpub func inflate(data: list int) gives out: list int
+    r = Bits(data: data)
+    lb = len_base()
+    le = len_extra()
+    db = dist_base()
+    de = dist_extra()
+    last = 0
+    repeat while last == 0
+        last = need(r, 1)
+        kind = need(r, 2)
+        if r.bad
+            fail "сжатые данные оборваны"
+        if kind == 0
+            // без сжатия: до границы байта, длина и её дополнение
+            if r.bit > 0
+                r.bit = 0
+                r.pos += 1
+            if r.pos + 4 > len(data)
+                fail "сжатые данные оборваны"
+            n = data[r.pos] + data[r.pos + 1] * 256
+            r.pos += 4
+            if r.pos + n > len(data)
+                fail "сжатые данные оборваны"
+            count i from 0 to n - 1
+                out.add(data[r.pos + i])
+            r.pos += n
+        else if kind == 1 or kind == 2
+            lit = Huff()
+            dist = Huff()
+            if kind == 1
+                lit = fixed_lit()
+                dist = fixed_dist()
+            else
+                nlen = need(r, 5) + 257
+                ndist = need(r, 5) + 1
+                ncode = need(r, 4) + 4
+                order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+                cl = list int
+                count i from 0 to 18
+                    cl.add(0)
+                count i from 0 to ncode - 1
+                    cl[order[i]] = need(r, 3)
+                ch = make_huff(cl)
+                lens = list int
+                repeat while len(lens) < nlen + ndist
+                    sym = decode(r, ch)
+                    if sym < 0 or r.bad
+                        fail "испорченные сжатые данные"
+                    if sym < 16
+                        lens.add(sym)
+                    else
+                        rep = 0
+                        v = 0
+                        if sym == 16
+                            if len(lens) == 0
+                                fail "испорченные сжатые данные"
+                            v = lens[len(lens) - 1]
+                            rep = 3 + need(r, 2)
+                        else if sym == 17
+                            rep = 3 + need(r, 3)
+                        else
+                            rep = 11 + need(r, 7)
+                        count i from 1 to rep
+                            lens.add(v)
+                ll = list int
+                dl = list int
+                count i from 0 to nlen - 1
+                    ll.add(lens[i])
+                count i from 0 to ndist - 1
+                    dl.add(lens[nlen + i])
+                lit = make_huff(ll)
+                dist = make_huff(dl)
+            repeat while true
+                sym = decode(r, lit)
+                if sym < 0 or r.bad
+                    fail "испорченные сжатые данные"
+                if sym < 256
+                    out.add(sym)
+                else if sym == 256
+                    stop
+                else
+                    k = sym - 257
+                    if k >= 29
+                        fail "испорченные сжатые данные"
+                    n = lb[k] + need(r, le[k])
+                    ds = decode(r, dist)
+                    if ds < 0 or ds >= 30 or r.bad
+                        fail "испорченные сжатые данные"
+                    back = db[ds] + need(r, de[ds])
+                    if back > len(out)
+                        fail "испорченные сжатые данные"
+                    from = len(out) - back
+                    count i from 0 to n - 1
+                        out.add(out[from + i])
+        else
+            fail "испорченные сжатые данные"
+
+// ---------- сжатие (deflate с готовыми кодами) ----------
+
+obj Writer
+    out: list int
+    acc: int
+    n: int
+
+func put_bits(w: Writer, v: int, n: int)
+    w.acc = bit_or(w.acc, shift_left(v, w.n))
+    w.n += n
+    repeat while w.n >= 8
+        w.out.add(bit_and(w.acc, 255))
+        w.acc = shift_right(w.acc, 8)
+        w.n -= 8
+
+// код Хаффмана пишется старшим битом вперёд
+func put_code(w: Writer, code: int, n: int)
+    rev = 0
+    count i from 0 to n - 1
+        rev = bit_or(shift_left(rev, 1), bit_and(shift_right(code, i), 1))
+    put_bits(w, rev, n)
+
+func put_lit(w: Writer, s: int)
+    if s < 144
+        put_code(w, 0x30 + s, 8)
+    else if s < 256
+        put_code(w, 0x190 + s - 144, 9)
+    else if s < 280
+        put_code(w, s - 256, 7)
+    else
+        put_code(w, 0xc0 + s - 280, 8)
+
+func put_match(w: Writer, n: int, back: int, lb: list int, le: list int, db: list int, de: list int)
+    k = 28
+    repeat while lb[k] > n
+        k -= 1
+    put_lit(w, 257 + k)
+    put_bits(w, n - lb[k], le[k])
+    d = 29
+    repeat while db[d] > back
+        d -= 1
+    put_code(w, d, 5)
+    put_bits(w, back - db[d], de[d])
+
+// сжать в сырой deflate
+modpub func deflate(data: list int) gives res: list int
+    w = Writer()
+    put_bits(w, 1, 1)        // последний блок
+    put_bits(w, 1, 2)        // готовые коды
+    lb = len_base()
+    le = len_extra()
+    db = dist_base()
+    de = dist_extra()
+    // где последний раз встречались три байта подряд: head по хэшу, prev — цепочка назад
+    hbits = 15
+    head = list int
+    count i from 0 to shift_left(1, hbits) - 1
+        head.add(-1)
+    prev = list int
+    count i from 0 to len(data) - 1
+        prev.add(-1)
+    n = len(data)
+    i = 0
+    repeat while i < n
+        best = 0
+        best_d = 0
+        if i + 2 < n
+            hh = bit_and(bit_xor(bit_xor(shift_left(data[i], 10), shift_left(data[i + 1], 5)), data[i + 2]), shift_left(1, hbits) - 1)
+            j = head[hh]
+            tries = 0
+            repeat while j >= 0 and i - j <= 32768 and tries < 32
+                l = 0
+                repeat while l < 258 and i + l < n and data[j + l] == data[i + l]
+                    l += 1
+                if l > best
+                    best = l
+                    best_d = i - j
+                    if l == 258
+                        stop
+                j = prev[j]
+                tries += 1
+            prev[i] = head[hh]
+            head[hh] = i
+        if best >= 3
+            put_match(w, best, best_d, lb, le, db, de)
+            // остальные позиции совпадения тоже запомнить
+            count k from i + 1 to i + best - 1
+                if k + 2 < n
+                    h2 = bit_and(bit_xor(bit_xor(shift_left(data[k], 10), shift_left(data[k + 1], 5)), data[k + 2]), shift_left(1, hbits) - 1)
+                    prev[k] = head[h2]
+                    head[h2] = k
+            i += best
+        else
+            put_lit(w, data[i])
+            i += 1
+    put_lit(w, 256)
+    if w.n > 0
+        w.out.add(bit_and(w.acc, 255))
+    res = w.out
+
+// ---------- gzip ----------
+
+func put32(b: list int, v: int)
+    count i from 0 to 3
+        b.add(bit_and(shift_right(v, i * 8), 255))
+
+func get32(b: list int, at: int) gives v: int
+    v = bit_or(bit_or(b[at], shift_left(b[at + 1], 8)), bit_or(shift_left(b[at + 2], 16), shift_left(b[at + 3], 24)))
+
+func get16(b: list int, at: int) gives v: int
+    v = bit_or(b[at], shift_left(b[at + 1], 8))
+
+// сжать в формат .gz
+modpub func gzip(data: list int) gives g: list int
+    g = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
+    each x in deflate(data)
+        g.add(x)
+    put32(g, crc32(data))
+    put32(g, bit_and(len(data), 0xffffffff))
+
+// распаковать .gz (проверяет контрольную сумму)
+modpub func gunzip(g: list int) gives data: list int
+    if len(g) < 18 or g[0] != 0x1f or g[1] != 0x8b or g[2] != 8
+        fail "это не gzip"
+    flags = g[3]
+    p = 10
+    if bit_and(flags, 4) != 0
+        p += 2 + get16(g, p)
+    if bit_and(flags, 8) != 0
+        repeat while p < len(g) and g[p] != 0
+            p += 1
+        p += 1
+    if bit_and(flags, 16) != 0
+        repeat while p < len(g) and g[p] != 0
+            p += 1
+        p += 1
+    if bit_and(flags, 2) != 0
+        p += 2
+    if p >= len(g) - 8
+        fail "gzip оборван"
+    body = list int
+    count i from p to len(g) - 9
+        body.add(g[i])
+    data = try inflate(body)
+    if crc32(data) != get32(g, len(g) - 8)
+        fail "gzip испорчен: не сходится контрольная сумма"
+
+// ---------- zip ----------
+
+modpub func archive() gives a: Archive
+    a = Archive()
+
+modpub func put(a: Archive, name: text, data: list int)
+    a.files.add(File(name: name, data: data))
+
+modpub func put_text(a: Archive, name: text, s: text)
+    put(a, name, bytes(s))
+
+// найти файл в архиве по имени; ok = false, если нет
+modpub func find_file(a: Archive, name: text) gives f: File, ok: bool
+    ok = false
+    f = File()
+    each x in a.files
+        if x.name == name
+            f = x
+            ok = true
+            return
+
+// архив → байты .zip (каждый файл сжат, если так меньше)
+modpub func zip_bytes(a: Archive) gives z: list int
+    central = list int
+    nfiles = 0
+    each f in a.files
+        nm = bytes(f.name)
+        crc = crc32(f.data)
+        packed = deflate(f.data)
+        method = 8
+        if len(packed) >= len(f.data)
+            packed = f.data
+            method = 0
+        off = len(z)
+        // заголовок файла
+        put32(z, 0x04034b50)
+        each v in [20, 0x0800, method, 0, 0x21]
+            z.add(bit_and(v, 255))
+            z.add(shift_right(v, 8))
+        put32(z, crc)
+        put32(z, len(packed))
+        put32(z, len(f.data))
+        z.add(bit_and(len(nm), 255))
+        z.add(shift_right(len(nm), 8))
+        z.add(0)
+        z.add(0)
+        each x in nm
+            z.add(x)
+        each x in packed
+            z.add(x)
+        // запись в оглавлении
+        put32(central, 0x02014b50)
+        each v in [20, 20, 0x0800, method, 0, 0x21]
+            central.add(bit_and(v, 255))
+            central.add(shift_right(v, 8))
+        put32(central, crc)
+        put32(central, len(packed))
+        put32(central, len(f.data))
+        each v in [len(nm), 0, 0, 0, 0]
+            central.add(bit_and(v, 255))
+            central.add(shift_right(v, 8))
+        put32(central, 0)
+        put32(central, off)
+        each x in nm
+            central.add(x)
+        nfiles += 1
+    cd_at = len(z)
+    each x in central
+        z.add(x)
+    put32(z, 0x06054b50)
+    each v in [0, 0, nfiles, nfiles]
+        z.add(bit_and(v, 255))
+        z.add(shift_right(v, 8))
+    put32(z, len(central))
+    put32(z, cd_at)
+    z.add(0)
+    z.add(0)
+
+// байты .zip → архив (папки пропускает)
+modpub func unzip_bytes(z: list int) gives a: Archive
+    a = Archive()
+    // конец оглавления ищем с хвоста
+    e = len(z) - 22
+    repeat while e >= 0 and get32(z, e) != 0x06054b50
+        e -= 1
+    if e < 0
+        fail "это не zip"
+    n = get16(z, e + 10)
+    p = get32(z, e + 16)
+    count k from 1 to n
+        if p + 46 > len(z) or get32(z, p) != 0x02014b50
+            fail "zip испорчен"
+        method = get16(z, p + 10)
+        crc = get32(z, p + 16)
+        csize = get32(z, p + 20)
+        nlen = get16(z, p + 28)
+        xlen = get16(z, p + 30)
+        clen = get16(z, p + 32)
+        off = get32(z, p + 42)
+        name = ""
+        count i from 0 to nlen - 1
+            name += byte_char(z[p + 46 + i])
+        p += 46 + nlen + xlen + clen
+        if len(name) > 0 and name[len(name) - 1] == "/"
+            skip
+        start = off + 30 + get16(z, off + 26) + get16(z, off + 28)
+        if start + csize > len(z)
+            fail "zip испорчен: " + name
+        raw = list int
+        count i from 0 to csize - 1
+            raw.add(z[start + i])
+        data = list int
+        if method == 0
+            data = raw
+        else if method == 8
+            data = try inflate(raw)
+        else
+            fail "zip: неизвестный способ сжатия " + method + " у " + name
+        if crc32(data) != crc
+            fail "zip испорчен: не сходится контрольная сумма у " + name
+        a.files.add(File(name: name, data: data))
+
+modpub func save(a: Archive, path: text)
+    try write_bytes(path, zip_bytes(a))
+
+modpub func open(path: text) gives a: Archive
+    z = try read_bytes(path)
+    a = try unzip_bytes(z)

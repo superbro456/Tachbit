@@ -1,0 +1,33 @@
+// сжатие: deflate туда и обратно, gzip, zip с несколькими файлами, crc32
+use zip
+
+func main()
+    print("crc32 " + zip.crc32(zip.bytes("The quick brown fox jumps over the lazy dog")))
+    s = ""
+    count i from 1 to 200
+        s += "строка номер " + (i % 7) + " повторяется; "
+    b = zip.bytes(s)
+    d = zip.deflate(b)
+    back = try zip.inflate(d)
+    print("deflate: было " + len(b) + ", стало меньше в " + (len(b) / len(d)) + "+ раз, назад совпало " + (zip.text_of(back) == s))
+    g = zip.gzip(b)
+    u = try zip.gunzip(g)
+    print("gzip назад совпало " + (zip.text_of(u) == s))
+    g[20] = bit_xor(g[20], 1)
+    bad = zip.gunzip(g) else err
+        print("испорченный gzip: ошибка есть")
+    a = zip.archive()
+    zip.put_text(a, "readme.txt", "Привет!")
+    zip.put_text(a, "data/long.txt", s)
+    bin = list int
+    count i from 0 to 255
+        bin.add(i)
+    zip.put(a, "bin.dat", bin)
+    z = zip.zip_bytes(a)
+    a2 = try zip.unzip_bytes(z)
+    each f in a2.files
+        print(f.name + ": " + len(f.data) + " байт")
+    f, ok = zip.find_file(a2, "readme.txt")
+    print(zip.text_of(f.data) + " " + ok)
+    f2, ok2 = zip.find_file(a2, "bin.dat")
+    print("байты 0…255 целы: " + (f2.data[0] == 0 and f2.data[255] == 255 and len(f2.data) == 256))
