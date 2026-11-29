@@ -1,0 +1,31 @@
+// векторы и матрицы: сложение, произведения, повороты, обратная, камера
+use vec
+
+func main()
+    a = vec.v3(1, 2, 3)
+    b = vec.v3(0, 1, 0)
+    print("сумма " + vec.text3(vec.add(a, b)))
+    print("разность " + vec.text3(vec.sub(a, b)))
+    print("скалярное " + vec.dot(a, b))
+    print("векторное " + vec.text3(vec.cross(vec.v3(1, 0, 0), vec.v3(0, 1, 0))))
+    print("длина " + vec.length(vec.v3(3, 4, 0)))
+    print("единичный " + vec.text3(vec.normal(vec.v3(0, 0, 5))))
+    print("середина " + vec.text3(vec.lerp(a, b, 0.5)))
+    print("отскок " + vec.text3(vec.reflect(vec.v3(1, -1, 0), vec.v3(0, 1, 0))))
+    print("угол " + vec.angle(vec.v3(1, 0, 0), vec.v3(0, 0, 1)))
+    // поворот вокруг y на 90: +z уходит в +x
+    print("поворот y " + vec.text3(vec.dir(vec.turn_y(90), vec.v3(0, 0, 1))))
+    print("поворот z " + vec.text3(vec.dir(vec.turn_z(90), vec.v3(1, 0, 0))))
+    // сначала поворот, потом сдвиг
+    m = vec.mul(vec.shift(5, 0, 0), vec.turn_y(90))
+    print("точка " + vec.text3(vec.point(m, vec.v3(0, 0, 1))))
+    inv, ok = vec.inverse(m)
+    print("обратная есть " + ok + ", назад " + vec.text3(vec.point(inv, vec.point(m, a))))
+    print(vec.mat_text(vec.mul(m, inv)))
+    bad, ok2 = vec.inverse(vec.grow(0, 1, 1))
+    print("обратной у сплющенной нет: " + (not ok2))
+    // камера в (0, 0, -5) смотрит в начало: начало координат — прямо перед ней на 5 шагов
+    v = vec.look_at(vec.v3(0, 0, -5), vec.v3(0, 0, 0), vec.v3(0, 1, 0))
+    print("в камере " + vec.text3(vec.point(v, vec.v3(0, 0, 0))))
+    p = vec.perspective(60, 1, 1, 100)
+    print("на экране центр " + vec.text3(vec.point(p, vec.point(v, vec.v3(0, 0, 0)))))

@@ -1,0 +1,260 @@
+// vec — математика для 3D: векторы Vec3 и матрицы Mat4. Обычная библиотека на самом Tachbit.
+//
+//   use vec
+//   func main()
+//       a = vec.v3(1, 2, 3)
+//       b = vec.v3(0, 1, 0)
+//       c = vec.add(a, b)                    // (1, 3, 3)
+//       n = vec.normal(vec.cross(a, b))      // длина 1
+//       m = vec.mul(vec.shift(5, 0, 0), vec.turn_y(90))   // сначала поворот, потом сдвиг
+//       p = vec.point(m, a)                  // куда попадёт точка a
+//       print(vec.text3(p))
+//
+// Углы — в градусах, как в draw_mesh и cam. Оси как в 3D Tachbit: x вправо, y вверх, z вперёд.
+// Матрица хранится по строкам: m.m[строка * 4 + столбец]; точка (x, y, z) умножается справа (столбцом).
+// Ничего не меняет на месте: каждая функция отдаёт новый вектор или матрицу.
+
+obj Vec3
+    x: dec
+    y: dec
+    z: dec
+
+obj Mat4
+    m: list dec          // 16 чисел по строкам
+
+// ---------- векторы ----------
+
+modpub func v3(x: dec, y: dec, z: dec) gives v: Vec3
+    v = Vec3(x: x, y: y, z: z)
+
+modpub func add(a: Vec3, b: Vec3) gives v: Vec3
+    v = Vec3(x: a.x + b.x, y: a.y + b.y, z: a.z + b.z)
+
+modpub func sub(a: Vec3, b: Vec3) gives v: Vec3
+    v = Vec3(x: a.x - b.x, y: a.y - b.y, z: a.z - b.z)
+
+// умножить на число
+modpub func scale(a: Vec3, k: dec) gives v: Vec3
+    v = Vec3(x: a.x * k, y: a.y * k, z: a.z * k)
+
+// скалярное произведение: 0 — под прямым углом, плюс — в одну сторону, минус — в разные
+modpub func dot(a: Vec3, b: Vec3) gives d: dec
+    d = a.x * b.x + a.y * b.y + a.z * b.z
+
+// векторное произведение: перпендикуляр к обоим (нормаль треугольника)
+modpub func cross(a: Vec3, b: Vec3) gives v: Vec3
+    v = Vec3(x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x)
+
+// длина
+modpub func length(a: Vec3) gives d: dec
+    d = sqrt(a.x * a.x + a.y * a.y + a.z * a.z)
+
+// то же направление, длина 1 (нулевой вектор остаётся нулевым)
+modpub func normal(a: Vec3) gives v: Vec3
+    d = length(a)
+    if d < 0.000000001
+        v = Vec3(x: 0.0, y: 0.0, z: 0.0)
+    else
+        v = scale(a, 1.0 / d)
+
+modpub func distance(a: Vec3, b: Vec3) gives d: dec
+    d = length(sub(a, b))
+
+// между a и b: k = 0 — a, k = 1 — b, 0.5 — середина
+modpub func lerp(a: Vec3, b: Vec3, k: dec) gives v: Vec3
+    v = Vec3(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k)
+
+// отражение направления d от поверхности с нормалью n (n длины 1): отскок мяча, рикошет
+modpub func reflect(d: Vec3, n: Vec3) gives v: Vec3
+    v = sub(d, scale(n, 2.0 * dot(d, n)))
+
+// угол между векторами в градусах (0…180)
+modpub func angle(a: Vec3, b: Vec3) gives g: dec
+    la = length(a) * length(b)
+    if la < 0.000000001
+        g = 0.0
+        return
+    c = max(-1.0, min(1.0, dot(a, b) / la))
+    g = acos(c) * 180.0 / pi()
+
+// "(1, 2.5, -3)" — округлено до 3 знаков
+modpub func text3(a: Vec3) gives s: text
+    s = "(" + r3(a.x) + ", " + r3(a.y) + ", " + r3(a.z) + ")"
+
+func r3(v: dec) gives s: text
+    k = round(v * 1000) / 1000.0
+    if abs(k) < 0.0005
+        k = 0.0
+    s = "" + k
+
+// ---------- матрицы ----------
+
+// пустая: всё 0
+func zero() gives m: Mat4
+    m = Mat4()
+    count i from 0 to 15
+        m.m.add(0.0)
+
+// единичная: ничего не меняет
+modpub func identity() gives m: Mat4
+    m = zero()
+    m.m[0] = 1.0
+    m.m[5] = 1.0
+    m.m[10] = 1.0
+    m.m[15] = 1.0
+
+// сдвиг на (x, y, z)
+modpub func shift(x: dec, y: dec, z: dec) gives m: Mat4
+    m = identity()
+    m.m[3] = x
+    m.m[7] = y
+    m.m[11] = z
+
+// растянуть по осям (1 — как было)
+modpub func grow(x: dec, y: dec, z: dec) gives m: Mat4
+    m = identity()
+    m.m[0] = x
+    m.m[5] = y
+    m.m[10] = z
+
+// повороты вокруг осей, градусы. turn_y — как yaw в draw_mesh: 90 повернёт +z в +x
+modpub func turn_x(deg: dec) gives m: Mat4
+    a = deg * pi() / 180.0
+    c = cos(a)
+    s = sin(a)
+    m = identity()
+    m.m[5] = c
+    m.m[6] = 0.0 - s
+    m.m[9] = s
+    m.m[10] = c
+
+modpub func turn_y(deg: dec) gives m: Mat4
+    a = deg * pi() / 180.0
+    c = cos(a)
+    s = sin(a)
+    m = identity()
+    m.m[0] = c
+    m.m[2] = s
+    m.m[8] = 0.0 - s
+    m.m[10] = c
+
+modpub func turn_z(deg: dec) gives m: Mat4
+    a = deg * pi() / 180.0
+    c = cos(a)
+    s = sin(a)
+    m = identity()
+    m.m[0] = c
+    m.m[1] = 0.0 - s
+    m.m[4] = s
+    m.m[5] = c
+
+// a × b: сначала делает b, потом a (как в учебниках: mul(сдвиг, поворот) — повернуть, потом сдвинуть)
+modpub func mul(a: Mat4, b: Mat4) gives m: Mat4
+    m = zero()
+    count r from 0 to 3
+        count c from 0 to 3
+            s = 0.0
+            count k from 0 to 3
+                s += a.m[r * 4 + k] * b.m[k * 4 + c]
+            m.m[r * 4 + c] = s
+
+// куда попадёт точка (со сдвигом)
+modpub func point(m: Mat4, p: Vec3) gives v: Vec3
+    t = m.m
+    w = t[12] * p.x + t[13] * p.y + t[14] * p.z + t[15]
+    if abs(w) < 0.000000001
+        w = 1.0
+    v = Vec3(x: (t[0] * p.x + t[1] * p.y + t[2] * p.z + t[3]) / w, y: (t[4] * p.x + t[5] * p.y + t[6] * p.z + t[7]) / w, z: (t[8] * p.x + t[9] * p.y + t[10] * p.z + t[11]) / w)
+
+// куда повернётся направление (сдвиг не действует)
+modpub func dir(m: Mat4, d: Vec3) gives v: Vec3
+    t = m.m
+    v = Vec3(x: t[0] * d.x + t[1] * d.y + t[2] * d.z, y: t[4] * d.x + t[5] * d.y + t[6] * d.z, z: t[8] * d.x + t[9] * d.y + t[10] * d.z)
+
+// строки ↔ столбцы
+modpub func transpose(a: Mat4) gives m: Mat4
+    m = zero()
+    count r from 0 to 3
+        count c from 0 to 3
+            m.m[c * 4 + r] = a.m[r * 4 + c]
+
+// обратная: отменяет a (mul(a, inverse(a)) = единичная). ok = false, если обратной нет
+modpub func inverse(a: Mat4) gives m: Mat4, ok: bool
+    // метод Гаусса на копии a рядом с единичной
+    w = list dec
+    each x in a.m
+        w.add(x)
+    m = identity()
+    ok = true
+    count c from 0 to 3
+        // строка с самым большим числом в столбце c
+        best = c
+        count r from c + 1 to 3
+            if abs(w[r * 4 + c]) > abs(w[best * 4 + c])
+                best = r
+        if abs(w[best * 4 + c]) < 0.000000001
+            ok = false
+            m = identity()
+            return
+        if best != c
+            count k from 0 to 3
+                t = w[c * 4 + k]
+                w[c * 4 + k] = w[best * 4 + k]
+                w[best * 4 + k] = t
+                t = m.m[c * 4 + k]
+                m.m[c * 4 + k] = m.m[best * 4 + k]
+                m.m[best * 4 + k] = t
+        p = w[c * 4 + c]
+        count k from 0 to 3
+            w[c * 4 + k] = w[c * 4 + k] / p
+            m.m[c * 4 + k] = m.m[c * 4 + k] / p
+        count r from 0 to 3
+            if r != c
+                f = w[r * 4 + c]
+                if f != 0.0
+                    count k from 0 to 3
+                        w[r * 4 + k] -= f * w[c * 4 + k]
+                        m.m[r * 4 + k] -= f * m.m[c * 4 + k]
+
+// камера: где глаз, куда смотрит, где верх → матрица «мир → вид камеры» (камера смотрит вдоль +z)
+modpub func look_at(eye: Vec3, target: Vec3, up: Vec3) gives m: Mat4
+    f = normal(sub(target, eye))
+    r = normal(cross(up, f))
+    u = cross(f, r)
+    m = identity()
+    m.m[0] = r.x
+    m.m[1] = r.y
+    m.m[2] = r.z
+    m.m[3] = 0.0 - dot(r, eye)
+    m.m[4] = u.x
+    m.m[5] = u.y
+    m.m[6] = u.z
+    m.m[7] = 0.0 - dot(u, eye)
+    m.m[8] = f.x
+    m.m[9] = f.y
+    m.m[10] = f.z
+    m.m[11] = 0.0 - dot(f, eye)
+
+// перспектива: угол обзора по вертикали (градусы), ширина / высота, ближняя и дальняя граница.
+// После point: x и y от −1 до 1 — на экране, z от 0 (ближняя) до 1 (дальняя)
+modpub func perspective(fov: dec, aspect: dec, near: dec, far: dec) gives m: Mat4
+    t = 1.0 / tan(fov * pi() / 360.0)
+    m = zero()
+    m.m[0] = t / aspect
+    m.m[5] = t
+    m.m[10] = far / (far - near)
+    m.m[11] = 0.0 - near * far / (far - near)
+    m.m[14] = 1.0
+
+// четыре строки по четыре числа
+modpub func mat_text(a: Mat4) gives s: text
+    s = ""
+    count r from 0 to 3
+        line = ""
+        count c from 0 to 3
+            if c > 0
+                line += "  "
+            line += r3(a.m[r * 4 + c])
+        s += line
+        if r < 3
+            s += "\n"
