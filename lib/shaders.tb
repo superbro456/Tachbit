@@ -282,6 +282,11 @@ gpu func pbr(p: pixel, metal: dec, rough: dec, bump: dec, tile: dec, reflect: de
     p.r = sqrt(aces(cr))
     p.g = sqrt(aces(cg))
     p.b = sqrt(aces(cb))
+    // HDR: сильное свечение ярче белого — остаток сверх 1 не теряется (его подхватят bloom и filmic из lib/mood)
+    if glow > 0
+        p.r += max(cr - 1, 0) * 0.5
+        p.g += max(cg - 1, 0) * 0.5
+        p.b += max(cb - 1, 0) * 0.5
     if fog_far > 0
         q = clamp(dist / fog_far, 0, 1)
         q = q * q
@@ -813,10 +818,11 @@ gpu func sky_mood(p: pixel, top_r: dec, top_g: dec, top_b: dec, hor_r: dec, hor_
     p.r += halo * mix(1, hor_r, 0.3)
     p.g += halo * mix(0.95, hor_g, 0.3)
     p.b += halo * mix(0.85, hor_b, 0.3)
+    // диск солнца в 6 раз ярче белого (HDR): bloom даёт от него настоящий ореол, filmic сводит к экрану
     if d > 1 - ss
-        p.r = 1
-        p.g = 0.97
-        p.b = 0.88
+        p.r = 6
+        p.g = 5.6
+        p.b = 4.8
     if clouds > 0 and up > 0.01
         cx = vx / vy * 1.5 + p.time * 0.01
         cz = vz / vy * 1.5

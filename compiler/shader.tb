@@ -66,7 +66,11 @@ modpub func sh_set_base(stage: text)
 
 // готовые помощники и шейдеры по умолчанию (на Tachbit): их видит каждая программа с gpu func
 modpub func sh_prelude() gives s: text
-    s = "gpu func hash(n: dec) gives r: dec\n"
+    // конец кадра с HDR: точки с яркостью больше 1 — обратно в обычные (обёртка tb_show пишет множитель 1)
+    s = "gpu func tb_show(sc: screen)\n"
+    s += "    sc.a = 1\n"
+    s += "\n"
+    s += "gpu func hash(n: dec) gives r: dec\n"
     s += "    return fract(sin(n) * 43758.5453)\n"
     s += "\n"
     s += "gpu func noise(x: dec, y: dec, z: dec) gives r: dec\n"
@@ -858,7 +862,8 @@ func sh_preamble(msl: bool, out: list text)
         out.add(st + "float tbs_shm(const float *R, const uint32_t *S, int i) { if (!S || i < 0 || i >= " + sh_shm_slot() + ") return 65535.0f; uint32_t k; memcpy(&k, &R[207], 4); k += (uint32_t)i; return (float)((S[k >> 1] >> ((k & 1u) * 16u)) & 65535u); }\n")
         out.add(st + "float tbs_texel(const float *R, const uint32_t *T, int s, int x, int y, int sh) { if (s < 0 || s > 3 || !T) return 0.0f; int w = (int)R[49 + 3 * s], h = (int)R[50 + 3 * s]; if (w <= 0 || h <= 0) return 0.0f; uint32_t off; memcpy(&off, &R[48 + 3 * s], 4); x %= w; if (x < 0) x += w; y %= h; if (y < 0) y += h; return (float)((T[off + (uint32_t)(y * w + x)] >> sh) & 255u) / 255.0f; }\n")
     out.add(st + "int tbs_scri(" + ti + ", float x, float y) { int w = (int)io[2], h = (int)io[3]; int ix = (int)tbs_floor(x), iy = (int)tbs_floor(y); ix = tbs_iclamp(ix, 0, w - 1); iy = tbs_iclamp(iy, 0, h - 1); return iy * w + ix; }\n")
-    out.add(st + "float tbs_scr1(" + pu + ", float x, float y, int sh) { return (float)((p[tbs_scri(io, x, y)] >> sh) & 255u) / 255.0f; }\n")
+    // HDR: в альфе точки — код множителя яркости (A = 255 / m; 255 и меньше 24 — множитель 1)
+    out.add(st + "float tbs_scr1(" + pu + ", float x, float y, int sh) { unsigned int c = p[tbs_scri(io, x, y)]; unsigned int A = c >> 24; float m = (A >= 24u && A < 255u) ? 255.0f / (float)A : 1.0f; return (float)((c >> sh) & 255u) / 255.0f * m; }\n")
     // между точками — смесь четырёх соседей (размытие, свечение и сглаживание выходят мягче)
     out.add(st + "float tbs_scr(" + pu + ", float x, float y, int sh) { float x0 = tbs_floor(x), y0 = tbs_floor(y), fx = x - x0, fy = y - y0; float a = tbs_mix(tbs_scr1(p, io, x0, y0, sh), tbs_scr1(p, io, x0 + 1.0f, y0, sh), fx); float b = tbs_mix(tbs_scr1(p, io, x0, y0 + 1.0f, sh), tbs_scr1(p, io, x0 + 1.0f, y0 + 1.0f, sh), fx); return tbs_mix(a, b, fy); }\n")
     out.add(st + "float tbs_scrz(" + pz + ", float x, float y) { float d = p[tbs_scri(io, x, y)]; return d >= 1.0f ? 1000000.0f : 0.050048828125f / (1.0f - d); }\n")
@@ -874,6 +879,9 @@ func sh_ftext(fns: list ShFn, msl: bool, out: list text)
 func sh_msl_wrappers(fns: list ShFn, out: list text)
     out.add("struct TbsVin { float3 pos [[attribute(0)]]; float3 nrm [[attribute(1)]]; float4 col [[attribute(2)]]; float2 uv [[attribute(3)]]; float3 tan [[attribute(4)]]; float4 bi [[attribute(5)]]; float4 bw [[attribute(6)]]; };\n")
     out.add("struct TbsVout { float4 pos [[position]]; float3 w; float3 n; float4 c; float2 uv; float3 t; };\n")
+    // HDR: яркость больше 1 — цвет делится на m (до top), в альфу — 1 / m; прозрачность — во второй выход (смешивание по нему)
+    out.add("struct TbsHdr { float4 c [[color(0), index(0)]]; float4 o [[color(0), index(1)]]; };\n")
+    out.add("static TbsHdr tbs_hdr(float r, float g, float b, float a, float top) { r = metal::max(r, 0.0f); g = metal::max(g, 0.0f); b = metal::max(b, 0.0f); float m = metal::clamp(metal::max(r, metal::max(g, b)), 1.0f, top); TbsHdr o; o.c = float4(metal::min(r / m, 1.0f) * a, metal::min(g / m, 1.0f) * a, metal::min(b / m, 1.0f) * a, a / m); o.o = float4(0.0f, 0.0f, 0.0f, a); return o; }\n")
     each f in fns
         if f.stage == "corner"
             out.add("vertex TbsVout tbs_v_" + f.name + "(TbsVin in [[stage_in]], uint vid [[vertex_id]], device const float *rec [[buffer(10)]], constant uint &off [[buffer(11)]], device const uint *T [[buffer(12)]], device const uint *S [[buffer(13)]]) {\n")
@@ -896,7 +904,7 @@ func sh_msl_wrappers(fns: list ShFn, out: list text)
             out.add("    o.w = w; o.n = n; o.c = float4(io[8], io[9], io[10], io[11]); o.uv = float2(io[6], io[7]);\n")
             out.add("    o.t = float3(R[0] * st.x + R[1] * st.y + R[2] * st.z, R[3] * st.x + R[4] * st.y + R[5] * st.z, R[6] * st.x + R[7] * st.y + R[8] * st.z);\n    return o;\n}\n")
         else if f.stage == "pixel"
-            out.add("fragment float4 tbs_f_" + f.name + "(TbsVout in [[stage_in]], device const float *rec [[buffer(10)]], constant uint &off [[buffer(11)]], device const uint *T [[buffer(12)]], device const uint *S [[buffer(13)]]) {\n")
+            out.add("fragment TbsHdr tbs_f_" + f.name + "(TbsVout in [[stage_in]], device const float *rec [[buffer(10)]], constant uint &off [[buffer(11)]], device const uint *T [[buffer(12)]], device const uint *S [[buffer(13)]]) {\n")
             out.add("    device const float *R = rec + off;\n    float io[48];\n    for (int k = 0; k < 48; k++) io[k] = 0;\n")
             out.add("    float3 n = metal::normalize(in.n);\n")
             out.add("    io[0] = in.pos.x - 0.5f; io[1] = in.pos.y - 0.5f; io[2] = in.pos.z; io[3] = in.w.x; io[4] = in.w.y; io[5] = in.w.z;\n")
@@ -907,7 +915,7 @@ func sh_msl_wrappers(fns: list ShFn, out: list text)
             out.add("    for (int k = 0; k < 8; k++) io[26 + k] = R[32 + k];\n")
             out.add("    tbs_" + f.name + "(R, T, S, io);\n")
             out.add("    float a = metal::clamp(io[14], 0.0f, 1.0f);\n    if (a <= 0.0f) discard_fragment();\n")
-            out.add("    return float4(metal::clamp(io[11], 0.0f, 1.0f) * a, metal::clamp(io[12], 0.0f, 1.0f) * a, metal::clamp(io[13], 0.0f, 1.0f) * a, a);\n}\n")
+            out.add("    return tbs_hdr(io[11], io[12], io[13], a, 8.0f);\n}\n")
     // экран: один треугольник на всё окно, кадр — в буферах 12 (цвет) и 13 (глубина)
     has_screen = false
     each f in fns
@@ -919,15 +927,19 @@ func sh_msl_wrappers(fns: list ShFn, out: list text)
     out.add("vertex TbsSout tbs_sv(uint vid [[vertex_id]]) {\n    TbsSout o;\n    o.pos = float4(vid == 1 ? 3.0f : -1.0f, vid == 2 ? -3.0f : 1.0f, 0.0f, 1.0f);\n    return o;\n}\n")
     each f in fns
         if f.stage == "screen"
-            out.add("fragment float4 tbs_s_" + f.name + "(TbsSout in [[stage_in]], device const float *rec [[buffer(10)]], constant uint &off [[buffer(11)]], device const uint *scr [[buffer(12)]], device const float *scz [[buffer(13)]]) {\n")
+            out.add("fragment TbsHdr tbs_s_" + f.name + "(TbsSout in [[stage_in]], device const float *rec [[buffer(10)]], constant uint &off [[buffer(11)]], device const uint *scr [[buffer(12)]], device const float *scz [[buffer(13)]]) {\n")
             out.add("    device const float *R = rec + off;\n    float io[48];\n    for (int k = 0; k < 48; k++) io[k] = 0;\n")
             out.add("    io[0] = in.pos.x - 0.5f; io[1] = in.pos.y - 0.5f; io[2] = R[0]; io[3] = R[1];\n")
             out.add("    uint c = scr[tbs_scri(io, io[0], io[1])];\n")
-            out.add("    io[4] = (float)((c >> 16) & 255u) / 255.0f; io[5] = (float)((c >> 8) & 255u) / 255.0f; io[6] = (float)(c & 255u) / 255.0f; io[7] = 1.0f; io[8] = R[2];\n")
+            out.add("    uint A = c >> 24; float m = (A >= 24u && A < 255u) ? 255.0f / (float)A : 1.0f;\n")
+            out.add("    io[4] = (float)((c >> 16) & 255u) / 255.0f * m; io[5] = (float)((c >> 8) & 255u) / 255.0f * m; io[6] = (float)(c & 255u) / 255.0f * m; io[7] = 1.0f; io[8] = R[2];\n")
             out.add("    for (int k = 0; k < 8; k++) io[9 + k] = R[8 + k];\n")
             out.add("    tbs_" + f.name + "(R, scr, scr, io, scr, scz);\n")
             out.add("    float a = metal::clamp(io[7], 0.0f, 1.0f);\n    if (a <= 0.0f) discard_fragment();\n")
-            out.add("    return float4(metal::clamp(io[4], 0.0f, 1.0f) * a, metal::clamp(io[5], 0.0f, 1.0f) * a, metal::clamp(io[6], 0.0f, 1.0f) * a, a);\n}\n")
+            top = "8.0f"
+            if f.name == "tb_show"
+                top = "1.0f"
+            out.add("    return tbs_hdr(io[4], io[5], io[6], a, " + top + ");\n}\n")
 
 // ---------- SPIR-V ----------
 
@@ -1367,7 +1379,33 @@ func sv_scr_chan(s: Spv, word: int, sh: int)
     if sh > 0
         v = sv_op(s, 194, u, [v, sv_cuint(s, sh)])
     v = sv_op(s, 199, u, [v, sv_cuint(s, 255)])
-    return sv_fmul(s, sv_op(s, 112, sv_float(s), [v]), sv_cflt(s, 1.0 / 255.0))
+    return sv_fmul(s, sv_fmul(s, sv_op(s, 112, sv_float(s), [v]), sv_cflt(s, 1.0 / 255.0)), sv_scr_mul(s, word))
+
+// HDR: множитель яркости точки из альфы (A = 255 / m; 255 и меньше 24 — 1)
+func sv_scr_mul(s: Spv, word: int)
+    u = sv_uint(s)
+    fl = sv_float(s)
+    bt = sv_bool(s)
+    A = sv_op(s, 194, u, [word, sv_cuint(s, 24)])
+    ok = sv_op(s, 167, bt, [sv_op(s, 174, bt, [A, sv_cuint(s, 24)]), sv_op(s, 176, bt, [A, sv_cuint(s, 255)])])
+    m = sv_op(s, 136, fl, [sv_cflt(s, 255.0), sv_op(s, 112, fl, [A])])
+    return sv_op(s, 169, fl, [ok, m, sv_cflt(s, 1.0)])
+
+// HDR: точка в кадр — цвет / m (m = самый яркий канал, от 1 до top), альфа 1 / m; прозрачность — во второй выход
+func sv_hdr_out(s: Spv, outs: list int, r: int, g: int, b: int, a: int, top: dec)
+    fl = sv_float(s)
+    zero = sv_cflt(s, 0.0)
+    one = sv_cflt(s, 1.0)
+    c = [sv_ext(s, fl, 40, [r, zero]), sv_ext(s, fl, 40, [g, zero]), sv_ext(s, fl, 40, [b, zero])]
+    mx = sv_ext(s, fl, 40, [c[0], sv_ext(s, fl, 40, [c[1], c[2]])])
+    m = sv_ext(s, fl, 43, [mx, one, sv_cflt(s, top)])
+    inv = sv_op(s, 136, fl, [one, m])
+    e = list int
+    count k from 0 to 2
+        e.add(sv_fmul(s, sv_ext(s, fl, 37, [sv_fmul(s, c[k], inv), one]), a))
+    v4 = sv_vec(s, 4)
+    sv_store(s, outs[0], sv_op(s, 80, v4, [e[0], e[1], e[2], sv_fmul(s, inv, a)]))
+    sv_store(s, outs[1], sv_op(s, 80, v4, [zero, zero, zero, a]))
 
 // цвет между точками: смесь четырёх соседей
 func sv_scr_bil(s: Spv, x: int, y: int, sh: int)
@@ -1686,6 +1724,13 @@ func sv_out(s: Spv, ty: int, loc: int)
     sv_decor(s, id, [30, loc])
     return id
 
+// второй выход точки (location 0, index 1): прозрачность для смешивания (HDR)
+func sv_out2(s: Spv, ty: int)
+    id = sv_var(s, ty, 3)
+    sv_decor(s, id, [30, 0])
+    sv_decor(s, id, [32, 1])
+    return id
+
 func sv_parts(s: Spv, v: int, n: int) gives r: list int
     count i from 0 to n - 1
         r.add(sv_op(s, 81, sv_float(s), [v, i]))
@@ -1745,7 +1790,7 @@ modpub func shader_spirv(fns: list ShFn, f: ShFn) gives words: list int
         fc = sv_var(s, v4, 1)
         sv_decor(s, fc, [11, 15])
         ins.add(fc)
-        outs = [sv_out(s, v4, 0)]
+        outs = [sv_out(s, v4, 0), sv_out2(s, v4)]
         s.tex = s.scr
     else
         // точки всех картинок: buffer { uint px[]; } (binding 1)
@@ -1784,7 +1829,7 @@ modpub func shader_spirv(fns: list ShFn, f: ShFn) gives words: list int
         sv_decor(s, fc, [11, 15])
         ins.add(fc)
         ins.add(sv_in(s, v3, 4))
-        outs = [sv_out(s, v4, 0)]
+        outs = [sv_out(s, v4, 0), sv_out2(s, v4)]
     each x in ins
         iface.add(x)
     each x in outs
@@ -1876,10 +1921,10 @@ modpub func shader_spirv(fns: list ShFn, f: ShFn) gives words: list int
         sv_label(s, kill)
         sv_ins(s.code, 252, sv_none())
         sv_label(s, keep)
-        rgb = list int
-        count k from 0 to 2
-            rgb.add(sv_fmul(s, sv_ext(s, fl, 43, [sv_get_io(s, 4 + k), zero, one]), a))
-        sv_store(s, outs[0], sv_op(s, 80, v4, [rgb[0], rgb[1], rgb[2], a]))
+        top = 8.0
+        if f.name == "tb_show"
+            top = 1.0
+        sv_hdr_out(s, outs, sv_get_io(s, 4), sv_get_io(s, 5), sv_get_io(s, 6), a, top)
     else
         fcv = sv_parts(s, sv_load(s, v4, ins[4]), 3)
         wv = sv_parts(s, sv_load(s, v3, ins[0]), 3)
@@ -1920,10 +1965,7 @@ modpub func shader_spirv(fns: list ShFn, f: ShFn) gives words: list int
         sv_label(s, kill)
         sv_ins(s.code, 252, sv_none())
         sv_label(s, keep)
-        rgb = list int
-        count k from 0 to 2
-            rgb.add(sv_fmul(s, sv_ext(s, fl, 43, [sv_get_io(s, 11 + k), zero, one]), a))
-        sv_store(s, outs[0], sv_op(s, 80, v4, [rgb[0], rgb[1], rgb[2], a]))
+        sv_hdr_out(s, outs, sv_get_io(s, 11), sv_get_io(s, 12), sv_get_io(s, 13), a, 8.0)
     sv_ins(s.code, 253, sv_none())
     sv_ins(s.code, 56, sv_none())
     // сам шейдер и его помощники

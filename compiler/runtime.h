@@ -5474,6 +5474,13 @@ TB_API int tb_shm_sun = 0;            // в картах этой сцены е�
 TB_API long long tb_shm_batch = -1;
 TB_API uint32_t *tb_gpu_shm(void);    // своя у каждой системы: память карт, которую видит видеокарта (0 — нет)
 TB_API void tb_gpu_scr_add(int ps);
+// HDR (1.5): яркость больше 1 без новых форматов кадра. Кадр по-прежнему 8 бит на канал, а в альфе точки —
+// код множителя: A = 255 / m (m от 1 до 8), цвет в кадре — настоящий / m. A = 255 и A < 24 — множитель 1
+// (обычные фигуры так и пишут). Свои шейдеры (точки и экрана) пишут код, шейдеры экрана читают уже настоящую яркость,
+// а в конце кадра, если в нём были свои шейдеры, точки переводятся обратно (ярче 1 — обрезается).
+TB_API int tb_hdr_frame = 0;
+TB_INL float tb_hdr_m(uint32_t c) { uint32_t A = c >> 24; return A >= 24 && A < 255 ? 255.0f / (float)A : 1.0f; }
+TB_API void tb_hdr_present(void);
 // сверить кадр видеокарты с кадром процессора (видны только младшие 24 бита цвета)
 // TB_GPU_CHECK: как видеокарта смешивает букву с фоном — таблица из пробы (tb_gpu_blend_probe)
 TB_API int tb_blend_cal = 0;
@@ -7981,6 +7988,7 @@ TB_API int tb_vk_buffer_m(VkDeviceSize size, VkFlags usage, VkBuffer *buf, void 
     return tbvk_MapMemory(tb_vk.dev, mem, 0, size, 0, map) == 0;
 }
 // ---- gpu func (1.3) на Vulkan: свой набор (буфер записей), конвейер на каждую пару «углы + точка» ----
+TB_API int tb_vk_dual = 0;   // видеокарта умеет второй выход смешивания (dualSrcBlend) — HDR в альфе кадра
 TB_API struct { int tried, ok; VkDescriptorSetLayout dsl; VkPipelineLayout pl; VkDescriptorSet ds; VkBuffer rbuf, sbuf; float *rmap; uint32_t *smap;
     VkPipeline pipe[2 * TB_SH_MAX * TB_SH_MAX]; char bad[2 * TB_SH_MAX * TB_SH_MAX]; VkBuffer vb[TB_GSLOTS][TB_SHR_CAP]; } tb_vksh;
 typedef struct { VkBuffer b; VkDeviceMemory m; } tb_vkbm;
@@ -8073,7 +8081,7 @@ static VkPipeline tb_vk_shpipe(int cs, int ps, int nowrite) {
     VkPipelineViewportStateCreateInfo vps = { 22, 0, 0, 1, &vp, 1, &sci };
     VkPipelineRasterizationStateCreateInfo rs = { 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.0f };
     VkPipelineMultisampleStateCreateInfo ms = { 24, 0, 0, 1, 0, 0, 0, 0, 0 };
-    VkPipelineColorBlendAttachmentState cba = { 1, 1, 7, 0, 1, 0, 0, 0xF };
+    VkPipelineColorBlendAttachmentState cba = { 1, 1, tb_vk_dual ? 18 : 7, 0, 1, tb_vk_dual ? 18 : 7, 0, 0xF };   // HDR: второй выход — прозрачность (ONE_MINUS_SRC1_ALPHA)
     VkPipelineColorBlendStateCreateInfo cbs = { 26, 0, 0, 0, 0, 1, &cba, { 0, 0, 0, 0 } };
     VkPipelineDepthStencilStateCreateInfo z3 = { 25, 0, 0, 1, nowrite ? 0 : 1, 1, 0, 0, { 0 }, { 0 }, 0, 1 };
     VkGraphicsPipelineCreateInfo gci = { 28, 0, 0, 2, st, &vis, &ias, 0, &vps, &rs, &ms, &z3, &cbs, &dys, tb_vksh.pl, tb_vk.rp, 0, 0, -1 };
@@ -8164,7 +8172,7 @@ static VkPipeline tb_vk_scrpipe(int ps) {
     VkPipelineViewportStateCreateInfo vps = { 22, 0, 0, 1, &vp, 1, &sci };
     VkPipelineRasterizationStateCreateInfo rs = { 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.0f };
     VkPipelineMultisampleStateCreateInfo ms = { 24, 0, 0, 1, 0, 0, 0, 0, 0 };
-    VkPipelineColorBlendAttachmentState cba = { 1, 1, 7, 0, 1, 0, 0, 0xF };
+    VkPipelineColorBlendAttachmentState cba = { 1, 1, tb_vk_dual ? 18 : 7, 0, 1, tb_vk_dual ? 18 : 7, 0, 0xF };   // HDR: второй выход — прозрачность (ONE_MINUS_SRC1_ALPHA)
     VkPipelineColorBlendStateCreateInfo cbs = { 26, 0, 0, 0, 0, 1, &cba, { 0, 0, 0, 0 } };
     VkPipelineDepthStencilStateCreateInfo z0 = { 25, 0, 0, 0, 0, 7, 0, 0, { 0 }, { 0 }, 0, 1 };   // глубину не трогает
     VkGraphicsPipelineCreateInfo gci = { 28, 0, 0, 2, st, &vis, &ias, 0, &vps, &rs, &ms, &z0, &cbs, &dys, tb_vkscr.pl, tb_vk.rp, 0, 0, -1 };
@@ -8376,6 +8384,8 @@ TB_API int tb_vk_init(const char *surf_ext, int (*make_surface)(void)) {
     VkBool32 feat[55] = { 0 }, want[55] = { 0 };
     tbvk_GetPhysicalDeviceFeatures(tb_vk.pd, feat);
     want[40] = feat[40];
+    want[7] = feat[7];   // dualSrcBlend (место 7): HDR — у шейдера второй выход с прозрачностью
+    tb_vk_dual = feat[7] != 0;
     VkDeviceCreateInfo dci = { 3, 0, 0, 1, &qci, 0, 0, 1, dext, want };
     if (tbvk_CreateDevice(tb_vk.pd, &dci, 0, &tb_vk.dev)) return 0;
     tbvk_GetDeviceQueue(tb_vk.dev, tb_vk.qf, 0, &tb_vk.q);
@@ -8460,7 +8470,8 @@ TB_API int tb_vk_init(const char *surf_ext, int (*make_surface)(void)) {
     VkPipelineViewportStateCreateInfo vps = { 22, 0, 0, 1, &vp, 1, &sci };
     VkPipelineRasterizationStateCreateInfo rs = { 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.0f };
     VkPipelineMultisampleStateCreateInfo ms = { 24, 0, 0, 1, 0, 0, 0, 0, 0 };
-    VkPipelineColorBlendAttachmentState cba = { 1, 1, 7, 0, 1, 0, 0, 0xF };   // смешивание: ONE, ONE_MINUS_SRC_ALPHA (обычные фигуры дают a = 1 и просто кладут цвет)
+    VkPipelineColorBlendAttachmentState cba = { 1, 1, 7, 0, 1, 7, 0, 0xF };   // альфа кадра — код яркости HDR: фигура над ним возвращает его к 1;
+    // смешивание: ONE, ONE_MINUS_SRC_ALPHA (обычные фигуры дают a = 1 и просто кладут цвет)
     VkPipelineColorBlendStateCreateInfo cbs = { 26, 0, 0, 0, 0, 1, &cba, { 0, 0, 0, 0 } };
     // два конвейера: 2D — глубину не трогает и не проверяет; 3D (сетки) — ближе (LESS) рисуется и пишет глубину
     VkPipelineDepthStencilStateCreateInfo z2 = { 25, 0, 0, 0, 0, 7, 0, 0, { 0 }, { 0 }, 0, 1 };
@@ -8535,7 +8546,7 @@ TB_API void tb_gpu_flush(int present) {
         tb_gpu_first = 0;
         VkImageMemoryBarrier b = tb_vk_bar(tb_vk.img, 0, 0x1000, 0, 7);
         tbvk_CmdPipelineBarrier(cb, 1, 0x1000, 0, 0, 0, 0, 0, 1, &b);
-        VkClearColorValue zero = { { 0, 0, 0, 0 } };
+        VkClearColorValue zero = { { 0, 0, 0, 1 } };   // альфа 1: множитель яркости HDR = 1
         VkImageSubresourceRange rg = { 1, 0, 1, 0, 1 };
         tbvk_CmdClearColorImage(cb, tb_vk.img, 7, &zero, 1, &rg);
         b = tb_vk_bar(tb_vk.img, 0x1000, 0x80 | 0x100, 7, 2);
@@ -8708,7 +8719,7 @@ TB_API int tb_gpu_resize(int ow, int oh) {
     VkImageMemoryBarrier b[2] = { tb_vk_bar(tb_vk.img, 0, 0x1000, 0, 7), tb_vk_bar(oi, 0x100, 0x800, 2, 6) };
     tbvk_CmdPipelineBarrier(cb, 0x400 | 0x1000, 0x1000, 0, 0, 0, 0, 0, ow && oh ? 2 : 1, b);
     tb_gpu_first = 0;
-    VkClearColorValue zero = { { 0, 0, 0, 0 } };
+    VkClearColorValue zero = { { 0, 0, 0, 1 } };   // альфа 1: множитель яркости HDR = 1
     VkImageSubresourceRange rg = { 1, 0, 1, 0, 1 };
     tbvk_CmdClearColorImage(cb, tb_vk.img, 7, &zero, 1, &rg);
     b[0] = tb_vk_bar(tb_vk.img, 0x1000, 0x1000, 7, 7);
@@ -9268,7 +9279,8 @@ static id tb_mtl_shpipe(int cs, int ps) {
     TB_MSG1(void, ca, "setPixelFormat:", unsigned long, 80);
     TB_MSG1(void, ca, "setBlendingEnabled:", BOOL, YES);
     TB_MSG1(void, ca, "setSourceRGBBlendFactor:", unsigned long, 1);
-    TB_MSG1(void, ca, "setDestinationRGBBlendFactor:", unsigned long, 5);
+    TB_MSG1(void, ca, "setDestinationRGBBlendFactor:", unsigned long, 18);   // HDR: прозрачность — второй выход шейдера (OneMinusSource1Alpha)
+    TB_MSG1(void, ca, "setDestinationAlphaBlendFactor:", unsigned long, 18);
     TB_MSG1(void, pd, "setDepthAttachmentPixelFormat:", unsigned long, 252);
     id err = 0;
     id p = ((id (*)(id, SEL, id, id *))objc_msgSend)(tb_mtl.dev, sel_getUid("newRenderPipelineStateWithDescriptor:error:"), pd, &err);
@@ -9302,6 +9314,7 @@ TB_API int tb_mtl_init(id view) {
     TB_MSG1(void, ca, "setBlendingEnabled:", BOOL, YES);   // буквы шрифта: One, OneMinusSourceAlpha (своя часть цвета — в шейдере)
     TB_MSG1(void, ca, "setSourceRGBBlendFactor:", unsigned long, 1);
     TB_MSG1(void, ca, "setDestinationRGBBlendFactor:", unsigned long, 5);
+    TB_MSG1(void, ca, "setDestinationAlphaBlendFactor:", unsigned long, 5);   // альфа кадра — код яркости HDR: фигура над ним возвращает его к 1
     TB_MSG1(void, pd, "setDepthAttachmentPixelFormat:", unsigned long, 252);   // Depth32Float: глубина 3D
     tb_mtl.pso = ((id (*)(id, SEL, id, id *))objc_msgSend)(dev, sel_getUid("newRenderPipelineStateWithDescriptor:error:"), pd, &err);
     if (!tb_mtl.pso) return tb_mtl_fail("не собрался конвейер:", err);
@@ -9465,7 +9478,8 @@ static id tb_mtl_scrpipe(int ps) {
     TB_MSG1(void, ca, "setPixelFormat:", unsigned long, 80);
     TB_MSG1(void, ca, "setBlendingEnabled:", BOOL, YES);
     TB_MSG1(void, ca, "setSourceRGBBlendFactor:", unsigned long, 1);
-    TB_MSG1(void, ca, "setDestinationRGBBlendFactor:", unsigned long, 5);
+    TB_MSG1(void, ca, "setDestinationRGBBlendFactor:", unsigned long, 18);   // HDR: прозрачность — второй выход шейдера (OneMinusSource1Alpha)
+    TB_MSG1(void, ca, "setDestinationAlphaBlendFactor:", unsigned long, 18);
     TB_MSG1(void, pd, "setDepthAttachmentPixelFormat:", unsigned long, 252);
     id err = 0;
     id p = ((id (*)(id, SEL, id, id *))objc_msgSend)(tb_mtl.dev, sel_getUid("newRenderPipelineStateWithDescriptor:error:"), pd, &err);
@@ -9868,6 +9882,7 @@ TB_API void tb_gfx_reimage(void) {
 TB_API void tb_gfx_events(void) {
     // пул: временные объекты Cocoa (события, кадры) освобождаются каждый кадр
     void *pool = objc_autoreleasePoolPush();
+    tb_hdr_present();
     if (tb_gpu_on) tb_gpu_flush(1);
     else tb_gfx_show();
     int was = tb_wcur;
@@ -10214,6 +10229,7 @@ TB_API void tb_gfx_cursor(int k) {
     SetCursor(k == 7 ? 0 : LoadCursor(0, ids[k]));
 }
 TB_API void tb_gfx_events(void) {
+    tb_hdr_present();
     if (tb_gpu_on) tb_gpu_flush(1);
     else { HDC dc = GetDC(tb_hwnd); if (dc) { tb_win_blit(dc); ReleaseDC(tb_hwnd, dc); } }
     if (tb_mlock && GetForegroundWindow() == tb_hwnd) tb_win_clip();   // окно вернули из другой программы: запереть снова
@@ -10451,6 +10467,7 @@ TB_API void tb_gfx_cursor(int k) {
     XFlush(tb_dpy);
 }
 TB_API void tb_gfx_events(void) {
+    tb_hdr_present();
     if (tb_gpu_on) tb_gpu_flush(1);
     else XPutImage(tb_dpy, tb_xw, tb_xgc, tb_ximg, 0, 0, 0, 0, tb_gw, tb_gh);
     int was = tb_wcur;
@@ -13266,6 +13283,21 @@ static void tb_sh_record(tb_mesh *m, float *r, double x, double y, double z, dou
 // ---- процессор: те же шейдеры (функции C от компилятора), треугольники дробными числами ----
 typedef struct { double c[3]; float a[15]; } tb_shc_t;
 static int tb_sh_nowrite = 0;   // прозрачная сетка (mesh_alpha < 1): глубину не пишет   // угол перед камерой: место у камеры; мир 3, нормаль 3, цвет 4, uv 2, касательная 3
+// точка своего шейдера в кадр (как смешивает видеокарта): яркость > 1 — делим на множитель m (до 8), код m — в альфу
+static uint32_t tb_hdr_put(uint32_t old, const float *rgb, float al) {
+    float v[3], mx = 1;
+    for (int k = 0; k < 3; k++) { v[k] = rgb[k] > 0 ? rgb[k] : 0; if (v[k] > mx) mx = v[k]; }
+    float m = mx < 8 ? mx : 8, A0 = (old >> 24) >= 24 ? (float)(old >> 24) : 255.0f;
+    uint32_t out = 0;
+    for (int k = 0; k < 3; k++) {
+        float e = v[k] / m; if (e > 1) e = 1;
+        int sh = 16 - 8 * k;
+        float o = e * al * 255.0f + ((old >> sh) & 255) * (1 - al);
+        out |= (uint32_t)(int)(o + 0.5f) << sh;
+    }
+    float A = 255.0f / m * al + A0 * (1 - al);
+    return out | (uint32_t)(int)(A + 0.5f) << 24;
+}
 static void tb_sh_px(const tb_shc_t *q, int ps, const float *rec) {
     double f = tb_gh / 2.0 / tan(30 * 3.14159265358979323846 / 180), hw = tb_gw / 2.0, hh = tb_gh / 2.0, zn = 205.0 / 4096;
     double sx[3], sy[3], iz[3];
@@ -13312,14 +13344,7 @@ static void tb_sh_px(const tb_shc_t *q, int ps, const float *rec) {
         pf(rec, tb_imgpx, tb_shm, io);
         float al = io[14] > 0 ? (io[14] < 1 ? io[14] : 1) : 0;
         if (al <= 0) continue;   // p.a = 0: точки нет
-        uint32_t old = tb_px[at], out = 0;
-        for (int k = 0; k < 3; k++) {
-            float v = io[11 + k] > 0 ? (io[11 + k] < 1 ? io[11 + k] : 1) : 0;
-            int sh = 16 - 8 * k;
-            float o = v * al * 255.0f + ((old >> sh) & 255) * (1 - al);
-            out |= (uint32_t)(int)(o + 0.5f) << sh;
-        }
-        tb_px[at] = out;
+        tb_px[at] = tb_hdr_put(tb_px[at], io + 11, al);
         if (!tb_sh_nowrite) tb_zb[at] = d;
     }
 }
@@ -13430,6 +13455,7 @@ static void tb_sh_draw(long long id, double x, double y, double z, double R[3][3
     float rec[TB_SHR_N];
     tb_sh_record(m, rec, x, y, z, R);
     tb_sh_frame = 1;
+    tb_hdr_frame = 1;
     // кости: поза в дробных числах (12 на кость); видеокарте — в буфер записей, номер начала в 208, сколько — в 209
     long long nb = m->sb ? m->nb : 0;
     float *bf = 0;
@@ -13484,19 +13510,13 @@ static void tb_scr_cpu(int ps, const float *rec) {
         uint32_t c = src[at];
         memset(io, 0, sizeof io);
         io[0] = (float)x; io[1] = (float)y; io[2] = rec[0]; io[3] = rec[1];
-        io[4] = ((c >> 16) & 255) / 255.0f; io[5] = ((c >> 8) & 255) / 255.0f; io[6] = (c & 255) / 255.0f; io[7] = 1; io[8] = rec[2];
+        float m = tb_hdr_m(c);
+        io[4] = ((c >> 16) & 255) / 255.0f * m; io[5] = ((c >> 8) & 255) / 255.0f * m; io[6] = (c & 255) / 255.0f * m; io[7] = 1; io[8] = rec[2];
         for (int k = 0; k < 8; k++) io[9 + k] = rec[8 + k];
         fn(rec, src, 0, io, src, z);
         float a = io[7] < 0 ? 0 : io[7] > 1 ? 1 : io[7];
         if (a <= 0) continue;
-        uint32_t o = 0;
-        for (int k = 0; k < 3; k++) {
-            float v = io[4 + k] < 0 ? 0 : io[4 + k] > 1 ? 1 : io[4 + k];
-            float old = ((c >> (16 - 8 * k)) & 255) / 255.0f;
-            int b = (int)((v * a + old * (1 - a)) * 255.0f + 0.5f);
-            o |= (uint32_t)(b < 0 ? 0 : b > 255 ? 255 : b) << (16 - 8 * k);
-        }
-        tb_px[at] = (c & 0xFF000000u) | o;
+        tb_px[at] = tb_hdr_put(c, io + 4, a);
     }
     free(src);
     free(z);
@@ -13509,8 +13529,34 @@ TB_API void tb_screen_shader(const char *name) {
     float rec[TB_SHR_N];
     tb_scr_record(ps, rec);
     tb_sh_frame = 1;
+    tb_hdr_frame = 1;
     if (TB_CPU_DRAW) tb_scr_cpu(ps, rec);
     if (tb_gpu_on && tb_gpu_sh_ready() && tb_gpu_scr_ready()) {
+        if (tb_shrn == TB_SHR_CAP || tb_gin == TB_GI_CAP) tb_gpu_flush(0);
+        memcpy(tb_shrecs + (size_t)tb_shrn * TB_SHR_N, rec, sizeof rec);
+        tb_gpu_scr_add(ps);
+    }
+}
+// конец кадра со своими шейдерами: яркость из кода в альфе — обратно в обычные 0…255 (ярче — обрезается), альфа 255
+TB_API void tb_hdr_present(void) {
+    if (!tb_hdr_frame) return;
+    tb_hdr_frame = 0;
+    if (!tb_px) return;
+    if (TB_CPU_DRAW) {
+        long long n = (long long)tb_gw * tb_gh;
+        for (long long i = 0; i < n; i++) {
+            uint32_t c = tb_px[i];
+            float m = tb_hdr_m(c);
+            if (m == 1.0f) continue;
+            uint32_t o = 0;
+            for (int sh = 0; sh <= 16; sh += 8) { int v = (int)(((c >> sh) & 255) * m + 0.5f); o |= (uint32_t)(v > 255 ? 255 : v) << sh; }
+            tb_px[i] = o;
+        }
+    }
+    int ps = tb_sh_find("tb_show", 2);
+    if (ps >= 0 && tb_gpu_on && tb_gpu_sh_ready() && tb_gpu_scr_ready()) {
+        float rec[TB_SHR_N];
+        tb_scr_record(ps, rec);
         if (tb_shrn == TB_SHR_CAP || tb_gin == TB_GI_CAP) tb_gpu_flush(0);
         memcpy(tb_shrecs + (size_t)tb_shrn * TB_SHR_N, rec, sizeof rec);
         tb_gpu_scr_add(ps);
