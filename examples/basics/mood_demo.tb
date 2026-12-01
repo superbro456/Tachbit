@@ -1,0 +1,51 @@
+// Настроение сцены одной строкой (lib/mood.tb): небо, солнце, дымка, затенение в углах, bloom и кино-цвет.
+// Клавиши 1–5: день, закат, вечер, ночь, туман — переход плавный.
+use mood
+
+func box(m: int, x0: dec, y0: dec, z0: dec, x1: dec, y1: dec, z1: dec, c: int)
+    mesh_add(m, x0, y1, z0, x0, y1, z1, x1, y1, z1, c)
+    mesh_add(m, x0, y1, z0, x1, y1, z1, x1, y1, z0, c)
+    mesh_add(m, x0, y0, z0, x1, y0, z0, x1, y1, z0, c)
+    mesh_add(m, x0, y0, z0, x1, y1, z0, x0, y1, z0, c)
+    mesh_add(m, x0, y0, z1, x0, y1, z1, x1, y1, z1, c)
+    mesh_add(m, x0, y0, z1, x1, y1, z1, x1, y0, z1, c)
+    mesh_add(m, x0, y0, z0, x0, y1, z0, x0, y1, z1, c)
+    mesh_add(m, x0, y0, z0, x0, y1, z1, x0, y0, z1, c)
+    mesh_add(m, x1, y0, z0, x1, y0, z1, x1, y1, z1, c)
+    mesh_add(m, x1, y0, z0, x1, y1, z1, x1, y1, z0, c)
+
+func main()
+    try window_open(960, 600, "настроение сцены")
+    ground = mesh_new()
+    box(ground, -60.0, -0.1, -60.0, 60.0, 0.0, 60.0, rgb(150, 130, 100))
+    blocks = mesh_new()
+    count i from 0 to 11
+        x = sin(i * 2.1) * 9.0
+        z = 6.0 + cos(i * 1.3) * 7.0
+        h = 0.6 + (i % 4) * 0.7
+        box(blocks, x - 0.7, 0.0, z - 0.7, x + 0.7, h, z + 0.7, rgb(120 + i * 8, 120, 130))
+    lamp = mesh_new()
+    box(lamp, -0.15, 0.0, -0.15, 0.15, 0.3, 0.15, rgb(120, 230, 255))
+    mesh_glow(lamp, 1.0)
+    names = mood.names()
+    sc = mood.start("закат")
+    shadows(30)
+    t = 0.0
+    repeat while window_alive()
+        dt = frame_ms() / 1000.0
+        t += dt
+        count k from 1 to 5
+            if key_down("" + k)
+                mood.go(sc, names[k - 1])
+        mood.update(sc, dt)
+        cx = sin(t * 0.1) * 12.0
+        cz = -10.0 + cos(t * 0.1) * 2.0
+        camera(cx, 3.0, cz, 0.0, 1.0, 5.0)
+        clear_window(rgb(40, 40, 60))
+        mood.draw_sky(sc, cx, 3.0, cz)
+        draw_mesh(ground, 0.0, 0.0, 0.0, 0.0)
+        draw_mesh(blocks, 0.0, 0.0, 0.0, 0.0)
+        count i from 0 to 5
+            draw_mesh(lamp, -5.0 + i * 2.0, 0.0, 1.0, 0.0)
+        mood.post(sc)
+        draw_text(14, 12, "1 день  2 закат  3 вечер  4 ночь  5 туман   сейчас: " + sc.to.name, 1, rgb(255, 255, 255))

@@ -648,6 +648,185 @@ gpu func underwater(s: screen, wave: dec, tint: dec)
     s.g = screen_soft_g(x, y) * (1 - tint * 0.2)
     s.b = mix(screen_soft_b(x, y), 0.8, tint * 0.4)
 
+// ========== кино-картинка: тонмаппинг, bloom, затенение в углах (1.5) ==========
+// Порядок после 3D: screen_shader("ao"), потом "bloom", потом "filmic" (он последний: сжимает яркость под экран).
+// Готовые наборы всего сразу (солнце, небо, туман, эти эффекты) — lib/mood.tb: mood.go(sc, "закат").
+
+// тонмаппинг: цвет кадра → линейный свет × exposure → ACES → обратно на экран (гамма 2.2).
+// exposure — выдержка (1 — как есть, больше — светлее), warmth −1…1 (холоднее … теплее), saturation (1 — как есть)
+gpu func filmic(s: screen, exposure: dec, warmth: dec, saturation: dec)
+    e = exposure
+    if e <= 0
+        e = 1
+    sa = saturation
+    if sa <= 0
+        sa = 1
+    // 0.8: средний серый остаётся средним, а белое уходит в мягкий «киношный» потолок
+    k = e * 0.8
+    r = pow(max(s.r, 0), 2.2) * k * (1 + warmth * 0.12)
+    g = pow(max(s.g, 0), 2.2) * k
+    b = pow(max(s.b, 0), 2.2) * k * (1 - warmth * 0.12)
+    r = aces(r)
+    g = aces(g)
+    b = aces(b)
+    l = r * 0.2126 + g * 0.7152 + b * 0.0722
+    r = l + (r - l) * sa
+    g = l + (g - l) * sa
+    b = l + (b - l) * sa
+    s.r = pow(clamp(r, 0, 1), 0.4545)
+    s.g = pow(clamp(g, 0, 1), 0.4545)
+    s.b = pow(clamp(b, 0, 1), 0.4545)
+
+// сколько света «перелилось» за порог (мягкое колено, как в Unreal): 0 — темно, дальше растёт плавно
+gpu func over(r: dec, g: dec, b: dec, th: dec) gives e: dec
+    m = max(r, max(g, b))
+    kn = th * 0.5 + 0.0001
+    sft = clamp(m - th + kn, 0, 2 * kn)
+    sft = sft * sft / (4 * kn)
+    return max(sft, m - th) / max(m, 0.0001)
+
+// bloom: яркое (ствол, фары, огонь, солнце) расплывается широким мягким ореолом.
+// Шесть колец всё шире (как пирамида уменьшений в Unreal), в каждом 8 мягких точек, кольца повёрнуты —
+// ореол круглый, без «лесенки». power — сила (0.6), threshold — с какой яркости 0…1 (0.75), size — ширина в точках (40)
+gpu func bloom(s: screen, power: dec, threshold: dec, size: dec)
+    th = threshold
+    if th <= 0
+        th = 0.75
+    sz = size
+    if sz <= 0
+        sz = 40
+    pw = power
+    if pw <= 0
+        pw = 0.6
+    ar = 0.0
+    ag = 0.0
+    ab = 0.0
+    wsum = 0.0
+    jit = 0.0
+    count ring from 1 to 6
+        f = ring / 6.0
+        rad = sz * f * f + 1.5
+        wr = 1.0 / (0.6 + ring)
+        count k from 0 to 7
+            an = k * 0.7853982 + ring * 0.37 + jit
+            x = s.x + cos(an) * rad
+            y = s.y + sin(an) * rad
+            r = screen_soft_r(x, y)
+            g = screen_soft_g(x, y)
+            b = screen_soft_b(x, y)
+            e = over(r, g, b, th) * wr
+            ar += r * e
+            ag += g * e
+            ab += b * e
+        wsum += wr * 8
+    s.r += ar / wsum * pw * 3
+    s.g += ag / wsum * pw * 3
+    s.b += ab / wsum * pw * 3
+
+// затенение в углах в духе GTAO: по глубине кадра ищем «горизонт» в 8 сторонах и сравниваем его с наклоном
+// самой поверхности — темнеют стыки брони, низ под гусеницами, углы стен; ровная земля не темнеет.
+// power — сила (0.8), radius — на сколько единиц мира вокруг смотреть (0.6)
+gpu func ao(s: screen, power: dec, radius: dec)
+    d = screen_depth(s.x, s.y)
+    // небо и самое далёкое не затеняем
+    if d > 150
+        return
+    rw = radius
+    if rw <= 0
+        rw = 0.6
+    pw = power
+    if pw <= 0
+        pw = 0.8
+    // фокус камеры в точках (обзор 60°): единица мира на дали d — это fl / d точек
+    fl = s.h * 0.866
+    rp = clamp(rw * fl / d, 3, 60)
+    jit = 0.5
+    occ = 0.0
+    count k from 0 to 7
+        an = k * 0.7853982 + jit * 0.785
+        dx = cos(an)
+        dy = sin(an)
+        // наклон поверхности в этой стороне — по соседней точке (на 1.5 точки)
+        lat0 = 1.5 * d / fl
+        t0 = (d - screen_depth(s.x + dx * 1.5, s.y + dy * 1.5)) / lat0
+        t0 = clamp(t0, -6, 6)
+        best = t0
+        count st from 1 to 4
+            q = (st + jit) / 4.0
+            px = rp * q
+            ds = screen_depth(s.x + dx * px, s.y + dy * px)
+            dd = d - ds
+            lat = px * d / fl
+            // дальше радиуса не считаем (затухание), чтобы фон не темнел от близких предметов
+            if dd < rw * 1.5
+                best = max(best, dd / lat)
+        sb = best / sqrt(1 + best * best)
+        s0 = t0 / sqrt(1 + t0 * t0)
+        // 0.15 — запас: ровная поверхность из-за округления глубины не темнеет
+        occ += max(0, sb - s0 - 0.15)
+    a = clamp(occ / 8 * pw * 1.6, 0, 0.85)
+    s.r = s.r * (1 - a)
+    s.g = s.g * (1 - a)
+    s.b = s.b * (1 - a)
+
+// дымка по дали (для наборов настроения): с near до far всё уходит в цвет (r, g, b); дальше sky_from — это небо, его не трогаем
+// (screen_depth — даль вдоль взгляда: у края кадра шар неба ближе, поэтому sky_from берут с запасом, половина радиуса неба)
+gpu func haze(s: screen, near: dec, far: dec, r: dec, g: dec, b: dec, sky_from: dec)
+    d = screen_depth(s.x, s.y)
+    sf = sky_from
+    if sf <= 0
+        sf = 400
+    if d > sf
+        return
+    fr = far
+    if fr <= near
+        fr = near + 30
+    f = clamp((d - near) / (fr - near), 0, 1)
+    f = f * f * (3 - 2 * f) * 0.85
+    s.r = mix(s.r, r, f)
+    s.g = mix(s.g, g, f)
+    s.b = mix(s.b, b, f)
+
+// небо для наборов настроения: цвет вверху (top) и у горизонта (hor), солнце (sun_size) по солнцу sunlight,
+// clouds — сколько облаков (0…1). Ставится на большой шар вокруг камеры (lib/mood.tb делает сам)
+gpu func sky_mood(p: pixel, top_r: dec, top_g: dec, top_b: dec, hor_r: dec, hor_g: dec, hor_b: dec, sun_size: dec, clouds: dec)
+    vx = p.wx - p.cx
+    vy = p.wy - p.cy
+    vz = p.wz - p.cz
+    vl = sqrt(vx * vx + vy * vy + vz * vz) + 0.0001
+    up = clamp(vy / vl, 0, 1)
+    h = pow(1 - up, 4)
+    p.r = mix(top_r, hor_r, h)
+    p.g = mix(top_g, hor_g, h)
+    p.b = mix(top_b, hor_b, h)
+    // ниже горизонта — темнее (земля вдали)
+    if vy < 0
+        p.r = hor_r * 0.75
+        p.g = hor_g * 0.75
+        p.b = hor_b * 0.75
+    d = (vx * p.sx + vy * p.sy + vz * p.sz) / vl
+    ss = sun_size
+    if ss <= 0
+        ss = 0.0015
+    // солнце: диск и большой ореол цвета горизонта
+    halo = pow(clamp(d, 0, 1), 24) * 0.45 + pow(clamp(d, 0, 1), 400) * 0.9
+    p.r += halo * mix(1, hor_r, 0.3)
+    p.g += halo * mix(0.95, hor_g, 0.3)
+    p.b += halo * mix(0.85, hor_b, 0.3)
+    if d > 1 - ss
+        p.r = 1
+        p.g = 0.97
+        p.b = 0.88
+    if clouds > 0 and up > 0.01
+        cx = vx / vy * 1.5 + p.time * 0.01
+        cz = vz / vy * 1.5
+        c = smoothstep(1 - clouds * 0.6, 1.05 - clouds * 0.4, ripple(cx, cz, 0)) * clamp(up * 5, 0, 1)
+        // облака подсвечены со стороны солнца
+        lit = 0.55 + 0.45 * clamp(d, 0, 1)
+        p.r = mix(p.r, hor_r * lit + 0.15, c * 0.85)
+        p.g = mix(p.g, hor_g * lit * 0.85 + 0.1, c * 0.85)
+        p.b = mix(p.b, hor_b * lit * 0.8 + 0.12, c * 0.85)
+
 // ========== частицы на видеокарте: огонь, дым, искры, фонтан, снег ==========
 // Каждая частица живёт life секунд и рождается заново со своим случаем: где она сейчас, считает
 // вершинный шейдер по времени — процессор частицы не трогает, так что их могут быть десятки тысяч.

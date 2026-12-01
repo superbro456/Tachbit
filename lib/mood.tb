@@ -1,0 +1,176 @@
+// Настроение сцены одной строкой: солнце, небо, дымка, bloom, тонмаппинг и затенение в углах — всё сразу.
+//   use mood
+//   sc = mood.start("закат")              // после window_open: делает небо
+//   mood.go(sc, "ночь")                   // плавно перейти к другому набору (за 1.5 с)
+//   В каждом кадре:
+//     mood.update(sc, dt)                 // плавный переход, солнце
+//     camera(...)
+//     mood.draw_sky(sc, cam_x, cam_y, cam_z)   // небо вокруг камеры (первым)
+//     ... своя сцена ...
+//     mood.post(sc)                       // эффекты на весь кадр; подсказки и меню рисовать после
+// Наборы: "день", "закат", "вечер", "ночь", "туман". Свой набор: m = mood.preset("день"), поменять поля, mood.go_to(sc, m)
+use shaders
+
+obj Mood
+    name: text
+    sun_x: dec              // куда смотреть, чтобы увидеть солнце
+    sun_y: dec
+    sun_z: dec
+    amb: dec                // свет в тени (0…1)
+    top_r: dec              // небо вверху
+    top_g: dec
+    top_b: dec
+    hor_r: dec              // небо у горизонта (и цвет дымки)
+    hor_g: dec
+    hor_b: dec
+    clouds: dec             // облака 0…1
+    haze_near: dec          // дымка: с какой дали начинается и где сплошная
+    haze_far: dec
+    exposure: dec           // выдержка: 1 — как есть
+    warmth: dec             // −1 холоднее … 1 теплее
+    saturation: dec         // 1 — как есть
+    bloom: dec              // сила ореола у яркого
+    threshold: dec          // с какой яркости ореол (0…1)
+    bloom_size: dec         // ширина ореола в точках
+    ao: dec                 // затенение в углах (0 — нет)
+    ao_radius: dec          // в единицах мира
+
+obj Scene
+    now: Mood               // что сейчас на экране
+    from: Mood              // откуда идём
+    to: Mood                // куда идём
+    t: dec                  // 0 — только начали, 1 — пришли
+    time: dec               // сколько секунд идёт переход
+    sky: int                // шар неба
+    sky_r: dec
+
+// готовый набор по имени ("день", если имя не знакомо)
+modpub func preset(name: text) gives m: Mood
+    m = Mood(name: "день", sun_x: 0.5, sun_y: 1.0, sun_z: -0.4, amb: 0.45, top_r: 0.22, top_g: 0.42, top_b: 0.85, hor_r: 0.75, hor_g: 0.85, hor_b: 0.95, clouds: 0.5, haze_near: 40.0, haze_far: 125.0, exposure: 1.0, warmth: 0.0, saturation: 1.05, bloom: 0.35, threshold: 0.85, bloom_size: 36.0, ao: 0.7, ao_radius: 0.6)
+    if name == "закат"
+        m = Mood(name: name, sun_x: -0.35, sun_y: 0.1, sun_z: 1.0, amb: 0.45, top_r: 0.16, top_g: 0.14, top_b: 0.32, hor_r: 1.0, hor_g: 0.52, hor_b: 0.26, clouds: 0.7, haze_near: 20.0, haze_far: 110.0, exposure: 1.3, warmth: 0.6, saturation: 1.15, bloom: 0.7, threshold: 0.7, bloom_size: 48.0, ao: 0.9, ao_radius: 0.6)
+    if name == "вечер"
+        m = Mood(name: name, sun_x: -0.8, sun_y: 0.22, sun_z: 0.3, amb: 0.25, top_r: 0.07, top_g: 0.09, top_b: 0.24, hor_r: 0.55, hor_g: 0.38, hor_b: 0.52, clouds: 0.5, haze_near: 15.0, haze_far: 120.0, exposure: 1.15, warmth: 0.2, saturation: 1.1, bloom: 0.7, threshold: 0.62, bloom_size: 44.0, ao: 0.9, ao_radius: 0.6)
+    if name == "ночь"
+        m = Mood(name: name, sun_x: 0.3, sun_y: 0.8, sun_z: 0.2, amb: 0.12, top_r: 0.01, top_g: 0.02, top_b: 0.06, hor_r: 0.06, hor_g: 0.08, hor_b: 0.16, clouds: 0.2, haze_near: 10.0, haze_far: 90.0, exposure: 1.35, warmth: -0.4, saturation: 0.9, bloom: 0.9, threshold: 0.5, bloom_size: 40.0, ao: 0.8, ao_radius: 0.6)
+    if name == "туман"
+        m = Mood(name: name, sun_x: 0.3, sun_y: 1.0, sun_z: 0.2, amb: 0.55, top_r: 0.6, top_g: 0.63, top_b: 0.66, hor_r: 0.75, hor_g: 0.76, hor_b: 0.78, clouds: 0.0, haze_near: 4.0, haze_far: 60.0, exposure: 1.0, warmth: -0.1, saturation: 0.8, bloom: 0.3, threshold: 0.85, bloom_size: 30.0, ao: 0.6, ao_radius: 0.6)
+
+modpub func names() gives n: list text
+    n = ["день", "закат", "вечер", "ночь", "туман"]
+
+// начать: небо-шар и сразу набор name (без перехода). Окно уже должно быть открыто
+modpub func start(name: text) gives sc: Scene
+    m = preset(name)
+    sc = Scene(now: m, from: m, to: m, t: 1.0, time: 1.5, sky_r: 400.0)
+    sc.sky = mesh_new()
+    ball(sc.sky, sc.sky_r, 24)
+    mesh_shader(sc.sky, "sky_mood")
+    mesh_shadow(sc.sky, false)
+    apply(sc)
+
+// плавно перейти к набору name
+modpub func go(sc: Scene, name: text)
+    go_to(sc, preset(name))
+
+// плавно перейти к своему набору m
+modpub func go_to(sc: Scene, m: Mood)
+    sc.from = copy(sc.now)
+    sc.to = m
+    sc.t = 0.0
+
+// каждый кадр: продвинуть переход и поставить солнце
+modpub func update(sc: Scene, dt: dec)
+    if sc.t < 1.0
+        sc.t = min(1.0, sc.t + dt / max(0.01, sc.time))
+        k = sc.t * sc.t * (3.0 - 2.0 * sc.t)
+        sc.now = blend(sc.from, sc.to, k)
+    apply(sc)
+
+// небо вокруг камеры — рисовать первым после camera
+modpub func draw_sky(sc: Scene, x: dec, y: dec, z: dec)
+    draw_mesh(sc.sky, x, y, z, 0.0)
+
+// эффекты на весь кадр: затенение в углах, дымка, bloom, кино-цвет
+modpub func post(sc: Scene)
+    m = sc.now
+    if m.ao > 0.0
+        screen_shader("ao")
+    screen_shader("haze")
+    if m.bloom > 0.0
+        screen_shader("bloom")
+    screen_shader("filmic")
+
+// ---------- внутри ----------
+
+func apply(sc: Scene)
+    m = sc.now
+    sunlight(m.sun_x, m.sun_y, m.sun_z, m.amb)
+    shader_set(sc.sky, "top_r", m.top_r)
+    shader_set(sc.sky, "top_g", m.top_g)
+    shader_set(sc.sky, "top_b", m.top_b)
+    shader_set(sc.sky, "hor_r", m.hor_r)
+    shader_set(sc.sky, "hor_g", m.hor_g)
+    shader_set(sc.sky, "hor_b", m.hor_b)
+    shader_set(sc.sky, "clouds", m.clouds)
+    screen_set("ao", "power", m.ao)
+    screen_set("ao", "radius", m.ao_radius)
+    screen_set("haze", "near", m.haze_near)
+    screen_set("haze", "far", m.haze_far)
+    screen_set("haze", "r", m.hor_r)
+    screen_set("haze", "g", m.hor_g)
+    screen_set("haze", "b", m.hor_b)
+    screen_set("haze", "sky_from", sc.sky_r * 0.5)
+    screen_set("bloom", "power", m.bloom)
+    screen_set("bloom", "threshold", m.threshold)
+    screen_set("bloom", "size", m.bloom_size)
+    screen_set("filmic", "exposure", m.exposure)
+    screen_set("filmic", "warmth", m.warmth)
+    screen_set("filmic", "saturation", m.saturation)
+
+func mixd(a: dec, b: dec, k: dec)
+    return a + (b - a) * k
+
+func copy(m: Mood) gives c: Mood
+    c = blend(m, m, 0.0)
+    c.name = m.name
+
+func blend(a: Mood, b: Mood, k: dec) gives m: Mood
+    m = Mood(name: b.name)
+    m.sun_x = mixd(a.sun_x, b.sun_x, k)
+    m.sun_y = mixd(a.sun_y, b.sun_y, k)
+    m.sun_z = mixd(a.sun_z, b.sun_z, k)
+    m.amb = mixd(a.amb, b.amb, k)
+    m.top_r = mixd(a.top_r, b.top_r, k)
+    m.top_g = mixd(a.top_g, b.top_g, k)
+    m.top_b = mixd(a.top_b, b.top_b, k)
+    m.hor_r = mixd(a.hor_r, b.hor_r, k)
+    m.hor_g = mixd(a.hor_g, b.hor_g, k)
+    m.hor_b = mixd(a.hor_b, b.hor_b, k)
+    m.clouds = mixd(a.clouds, b.clouds, k)
+    m.haze_near = mixd(a.haze_near, b.haze_near, k)
+    m.haze_far = mixd(a.haze_far, b.haze_far, k)
+    m.exposure = mixd(a.exposure, b.exposure, k)
+    m.warmth = mixd(a.warmth, b.warmth, k)
+    m.saturation = mixd(a.saturation, b.saturation, k)
+    m.bloom = mixd(a.bloom, b.bloom, k)
+    m.threshold = mixd(a.threshold, b.threshold, k)
+    m.bloom_size = mixd(a.bloom_size, b.bloom_size, k)
+    m.ao = mixd(a.ao, b.ao, k)
+    m.ao_radius = mixd(a.ao_radius, b.ao_radius, k)
+
+// шар неба (камера внутри)
+func ball(m: int, r: dec, n: int)
+    c = rgb(120, 160, 220)
+    count i from 0 to n - 1
+        count j from 0 to 2 * n - 1
+            a0 = pi() * i / n
+            a1 = pi() * (i + 1) / n
+            b0 = pi() * j / n
+            b1 = pi() * (j + 1) / n
+            y0 = r * cos(a0)
+            y1 = r * cos(a1)
+            if i > 0
+                mesh_add(m, r * sin(a0) * cos(b0), y0, r * sin(a0) * sin(b0), r * sin(a0) * cos(b1), y0, r * sin(a0) * sin(b1), r * sin(a1) * cos(b1), y1, r * sin(a1) * sin(b1), c)
+            if i < n - 1
+                mesh_add(m, r * sin(a0) * cos(b0), y0, r * sin(a0) * sin(b0), r * sin(a1) * cos(b1), y1, r * sin(a1) * sin(b1), r * sin(a1) * cos(b0), y1, r * sin(a1) * sin(b0), c)
