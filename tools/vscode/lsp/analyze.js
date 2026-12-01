@@ -249,6 +249,14 @@ function guessType(info, fn, expr, line, vars) {
         if (t === 'text') return 'text';
         if (t.startsWith('dict')) return dictVal(t);
     }
+    // длинные цепочки: g.round.enemies[0].hp, held(p).ammo, maps.rows_of(1)
+    if (!guessType.busy && /^[A-Za-z_]/.test(e)) {
+        guessType.busy = true;
+        try {
+            const t = exprType({ info, fn, lineNo: line, vars: vars || new Map() }, e);
+            if (t) return t;
+        } finally { guessType.busy = false; }
+    }
     if (/["]/.test(expr) && /\+/.test(e)) return 'text';
     return '';
 }
@@ -262,6 +270,9 @@ const BUILTIN_TYPES = {
     time_ms: 'int', random: 'int', sqrt: 'dec', sin: 'dec', cos: 'dec', round: 'int', char: 'text', code: 'int',
     http_get: 'text', json_get: 'text', json_text: 'text', date_now: 'text', unix_time: 'int', mesh_new: 'int',
     load_sound: 'int', clipboard_get: 'text', window_scale: 'dec', frame_ms: 'int', fps: 'int',
+    tan: 'dec', asin: 'dec', acos: 'dec', atan: 'dec', atan2: 'dec', pi: 'dec', pow: 'dec', exp: 'dec', log: 'dec',
+    floor: 'dec', ceil: 'dec', mouse_dx: 'int', mouse_dy: 'int', text_w: 'int', time_s: 'dec',
+    mesh_count: 'int', mesh_drawn: 'int', has_gpu: 'bool',
 };
 
 // типы из «a, b = f()»
@@ -488,61 +499,529 @@ function objResult(o) {
 }
 
 // --- подсказки при наборе ---
-// [{label, kind, detail, doc, insert}]; kind: func, field, var, module, keyword, type, builtin, obj, enum, const
-function complete(info, lineNo, col) {
-    const before = clean(info.lines[lineNo] || '').slice(0, col);
+// [{label, kind, detail, doc, snippet, sort, retrigger, preselect}]
+// kind: func, field, var, module, keyword, type, builtin, obj, enum, const, value, snippet
+// sort — чем меньше, тем выше в списке. trigger — знак, который открыл подсказки ('' — Ctrl+Пробел или буква).
+// Подсказки смотрят, что стоит вокруг курсора: после точки — поля и методы, в Obj( — поля этого obj,
+// в f( — значения нужного типа для этого параметра, после «x =» — значения типа x, после «in» — списки.
+function complete(info, lineNo, col, trigger) {
+    const raw = info.lines[lineNo] || '';
+    const before = clean(raw).slice(0, col);
     const fn = funcAt(info, lineNo);
-    // после точки
-    const dot = before.match(/([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(\w*)$/);
-    if (dot) {
-        const chain = dot[1];
-        const res = [];
-        if (!chain.includes('.') && info.uses.some(u => u.name === chain)) {
-            const m = moduleInfo(info, chain);
-            if (m) {
-                for (const f of m.funcs) if (f.pub === 'modpub') res.push({ label: f.name, kind: 'func', detail: funcSig(f, chain), doc: f.doc, snippet: callSnippet(f) });
-                for (const c of m.consts) res.push({ label: c.name, kind: 'const', detail: 'const ' + c.name + ' = ' + c.value, doc: c.doc });
-            }
-            return res;
-        }
-        const en = !chain.includes('.') ? findEnum(info, chain) : null;
-        if (en) return en.values.map(v => ({ label: v.name, kind: 'enum', detail: en.name + '.' + v.name }));
-        const t = typeOfChain(info, fn, chain, lineNo);
-        const o = findObj(info, baseType(t));
-        if (o) {
-            for (const f of o.fields) res.push({ label: f.name, kind: 'field', detail: f.name + ': ' + f.type, doc: f.doc });
-            if (o.kind === 'shape') res.push({ label: 'size', kind: 'field', detail: 'размер в байтах' });
-        } else if (t.startsWith('list')) {
-            res.push({ label: 'add', kind: 'func', detail: 'add(x) — добавить в конец', snippet: 'add(${1})' });
-        } else if (t.startsWith('channel')) {
-            for (const w of ['send', 'receive', 'close']) res.push({ label: w, kind: 'func', detail: '.' + w + '()', snippet: w + (w === 'send' ? '(${1})' : '()') });
-        } else if (!t) {
-            res.push({ label: 'wait', kind: 'keyword', detail: 'дождаться фоновой работы' });
-        }
-        return res;
-    }
-    const res = [];
-    // в начале строки на верхнем уровне — заготовки
-    if (fn) {
-        for (const v of localsOf(info, fn, lineNo)) res.push({ label: v.name, kind: 'var', detail: v.name + (v.type ? ': ' + v.type : '') });
-    }
-    for (const f of info.funcs) res.push({ label: f.name, kind: 'func', detail: funcSig(f), doc: f.doc, snippet: callSnippet(f) });
-    for (const u of info.uses) res.push({ label: u.name, kind: 'module', detail: 'use ' + u.name });
-    for (const i of visible(info)) {
-        for (const o of i.objs) res.push({ label: o.name, kind: 'obj', detail: o.kind + ' ' + o.name, doc: o.doc });
-        for (const e of i.enums) res.push({ label: e.name, kind: 'enum', detail: 'enum ' + e.name });
-        for (const c of i.consts) res.push({ label: c.name, kind: 'const', detail: 'const ' + c.name + ' = ' + c.value });
-    }
-    for (const k of Object.keys(BUILTINS)) res.push({ label: k, kind: 'builtin', detail: BUILTINS[k].sig, doc: BUILTINS[k].doc, snippet: k + '(${1})' });
-    for (const k of KEYWORDS) res.push({ label: k, kind: 'keyword', detail: KEYWORD_DOCS[k] || '' });
-    for (const t of TYPES) res.push({ label: t, kind: 'type', detail: 'тип' });
-    // одно имя — одна подсказка (первая побеждает: переменная важнее встроенного слова)
+    const vars = new Map();
+    // переменные, объявленные выше этой строки (та, что пишется сейчас, ещё не готова)
+    if (fn) for (const v of localsOf(info, fn, lineNo)) if (v.line < lineNo) vars.set(v.name, v);
+    const cx = { info, fn, lineNo, vars };
+    // внутри текста в кавычках подсказок нет
+    if ((raw.slice(0, col).match(/"/g) || []).length % 2 === 1) return [];
+    const res = completeAt(cx, before, trigger || '');
+    if (res === null) return [];
+    // одно имя — одна подсказка (первая побеждает)
     const seen = new Set();
     return res.filter(r => (seen.has(r.label) ? false : (seen.add(r.label), true)));
 }
 
-function callSnippet(f) {
-    return f.name + '(' + f.params.map((p, i) => '${' + (i + 1) + ':' + p.name + '}').join(', ') + ')';
+function completeAt(cx, before, trigger) {
+    const { info, fn } = cx;
+    const t = before.trimStart();
+    let m;
+    // use |
+    if ((m = before.match(/^use\s+(\w*)$/))) return moduleNames(info);
+    // тело obj: «поле: |» — типы
+    const objHere = info.objs.find(o => o.line < cx.lineNo && (o.fields.length === 0 || cx.lineNo <= o.fields[o.fields.length - 1].line + 1));
+    if (objHere && fn === null && /^\s+\w+\s*:\s*[\w ]*$/.test(before)) return typeNames(info);
+    // заголовок функции: «(a: |», «gives r: |»
+    if (/^(modpub\s+|modpri\s+|gpu\s+)?func\b/.test(t) && /:\s*[\w ]*$/.test(before) && !/\)\s*$/.test(before)) return typeNames(info);
+    // после точки
+    if ((m = before.match(/\.(\w*)$/))) {
+        const base = exprBefore(before.slice(0, before.length - m[0].length));
+        if (!base) return [];
+        return members(cx, base);
+    }
+    const word = (before.match(/(\w*)$/) || ['', ''])[1];
+    const lead = before.slice(0, before.length - word.length);
+    // внутри скобок вызова
+    const call = openCall(lead);
+    if (call) {
+        const r = callContext(cx, call, word);
+        if (r) return r;
+    }
+    // «x = |», «p.hp += |»
+    if ((m = lead.match(/^\s*([A-Za-z_][\w.\[\]]*)\s*(=|\+=|-=|\*=|\/=)\s*$/))) {
+        const lt = exprType(cx, m[1]);
+        if (lt) return valuesFor(cx, lt, true).filter(r => r.label !== m[1]);
+        if (m[2] === '=') return generic(cx, '', true);
+    }
+    // each x in |
+    if (/^\s*each\s+\w+(\s*,\s*\w+)?\s+in\s+$/.test(lead)) return iterables(cx);
+    // if / while / and / or / not | — сначала то, что да или нет
+    if (/^\s*(if|else\s+if|repeat\s+while)\s+$/.test(lead) || /\b(and|or|not)\s+$/.test(lead)) return generic(cx, 'bool', true);
+    // return | — тип ответа функции
+    if (/^\s*return\s+$/.test(lead) && fn && fn.gives.length) return valuesFor(cx, fn.gives[0].type, true);
+    // начало строки
+    if (/^\s*$/.test(lead)) {
+        if (!fn && lead === '') return topLevel(cx);
+        if (trigger === ' ') return null;
+        return statements(cx).concat(generic(cx, '', false));
+    }
+    if (trigger === ' ' || trigger === ':' || trigger === '=') return null;
+    // после «+», «*», «>» и т.п.: что угодно, но сначала числа и тексты рядом
+    return generic(cx, '', false);
+}
+
+// выражение перед точкой: «g.round.enemies[0]», «held(p)», «maps.load»
+function exprBefore(s) {
+    let i = s.length;
+    while (i > 0) {
+        const ch = s[i - 1];
+        if (/\w/.test(ch) || ch === '.') { i--; continue; }
+        if (ch === ')' || ch === ']') {
+            const open = ch === ')' ? '(' : '[';
+            let depth = 0, j = i - 1;
+            for (; j >= 0; j--) {
+                if (s[j] === ch) depth++;
+                else if (s[j] === open) { depth--; if (depth === 0) break; }
+            }
+            if (j < 0) return '';
+            i = j;
+            continue;
+        }
+        break;
+    }
+    return s.slice(i).trim();
+}
+
+// незакрытая скобка вызова перед курсором: {name, mod, args: [тексты аргументов до курсора]}
+function openCall(s) {
+    let depth = 0;
+    for (let i = s.length - 1; i >= 0; i--) {
+        const ch = s[i];
+        if (ch === ')' || ch === ']') depth++;
+        else if (ch === '[') { if (depth === 0) return null; depth--; }
+        else if (ch === '(') {
+            if (depth > 0) { depth--; continue; }
+            const head = s.slice(0, i);
+            const m = head.match(/([A-Za-z_][\w.\[\]()]*?)\s*$/);
+            if (!m || !/\w$/.test(head.trimEnd())) return null;
+            const full = exprBefore(head.trimEnd());
+            const inner = s.slice(i + 1);
+            return { callee: full, args: splitTop(inner + '\u0000').map(a => a.replace('\u0000', '')) };
+        }
+    }
+    return null;
+}
+
+// подсказки внутри вызова: поля obj, значения параметра
+function callContext(cx, call, word) {
+    const { info } = cx;
+    const parts = call.callee.split('.');
+    const cur = call.args.length ? call.args[call.args.length - 1] : '';
+    const k = Math.max(0, call.args.length - 1);
+    // Obj( — именованные поля
+    const o = parts.length === 1 ? findObj(info, parts[0]) : null;
+    if (o) return objArgs(cx, o, call.args);
+    // список.add( — элемент списка
+    if (parts.length > 1 && parts[parts.length - 1] === 'add') {
+        const lt = exprType(cx, parts.slice(0, -1).join('.'));
+        if (lt.startsWith('list ')) return valuesFor(cx, lt.slice(5).trim(), true);
+    }
+    // f( или mod.f(
+    let f = null;
+    if (parts.length === 1) f = findFunc(info, parts[0]);
+    else if (parts.length === 2 && info.uses.some(u => u.name === parts[0])) f = findFunc(info, parts[1], parts[0]);
+    if (f) {
+        // именованный аргумент «x: |»
+        const nm = cur.match(/^\s*(\w+)\s*:\s*(\w*)$/);
+        if (nm) {
+            const p = f.params.find(q => q.name === nm[1]);
+            if (p) return valuesFor(cx, p.type, true);
+        }
+        const p = f.params[k];
+        if (p) return valuesFor(cx, p.type, true, p.name);
+        return generic(cx, '', true);
+    }
+    if (parts.length === 1 && BUILTINS[parts[0]]) {
+        const want = BUILTIN_ARGS[parts[0]] ? BUILTIN_ARGS[parts[0]][k] || '' : '';
+        return generic(cx, want, true);
+    }
+    return null;
+}
+
+// Obj(…): поля, которые ещё не написали; после «поле:» — значения его типа
+function objArgs(cx, o, args) {
+    const cur = args.length ? args[args.length - 1] : '';
+    const used = new Set();
+    for (const a of args.slice(0, -1)) { const m = a.match(/^\s*(\w+)\s*:/); if (m) used.add(m[1]); }
+    const nm = cur.match(/^\s*(\w+)\s*:\s*(.*)$/);
+    if (nm) {
+        const f = o.fields.find(x => x.name === nm[1]);
+        return f ? valuesFor(cx, f.type, true, f.name) : [];
+    }
+    const res = [];
+    const left = o.fields.filter(f => !used.has(f.name));
+    const fill = left.filter(f => !/^(list|dict|channel)\b/.test(f.type));
+    if (fill.length > 1) {
+        res.push({ label: 'все поля (' + fill.length + ')', kind: 'snippet', detail: o.name + '(' + fill.map(f => f.name).join(', ') + ')',
+            doc: 'заполнить все поля разом; Tab — к следующему', snippet: fieldsSnippet(cx, fill, 1), sort: 0, preselect: true, filter: fill.map(f => f.name).join(' ') });
+    }
+    left.forEach((f, i) => res.push({ label: f.name + ':', kind: 'field', detail: f.type, doc: f.doc,
+        snippet: f.name + ': ', retrigger: true, sort: key('a', i), filter: f.name }));
+    return res;
+}
+
+// «name: ${1:"Аня"}, hp: ${2:100}» — с угадыванием: переменная с тем же именем и типом идёт сама
+function fieldsSnippet(cx, fields, from) {
+    return fields.map((f, i) => f.name + ': ${' + (from + i) + ':' + esc(guessValue(cx, f.name, f.type)) + '}').join(', ');
+}
+
+function guessValue(cx, name, type) {
+    const v = cx.vars.get(name);
+    if (v && sameType(v.type, type)) return name;
+    return defaultOf(cx.info, type);
+}
+
+function defaultOf(info, type) {
+    const t = baseType(type);
+    if (t === 'int' || /^[ui]\d+$/.test(t)) return '0';
+    if (t === 'dec' || t === 'f32') return '0.0';
+    if (t === 'text') return '""';
+    if (t === 'bool') return 'false';
+    if (/^(list|dict|channel)\b/.test(t)) return t;
+    const en = findEnum(info, t);
+    if (en && en.values.length) return en.name + '.' + en.values[0].name;
+    const o = findObj(info, t);
+    if (o) return o.name + '()';
+    return '';
+}
+
+function esc(s) { return s.replace(/[$}\\]/g, '\\$&'); }
+
+function sameType(a, b) { return baseType(a).replace(/\s+/g, ' ') === baseType(b).replace(/\s+/g, ' '); }
+
+// значения нужного типа: переменные, их поля, функции, новые obj, варианты enum, готовые числа
+function valuesFor(cx, type, open, hintName) {
+    const { info } = cx;
+    const T = baseType(type);
+    const res = [];
+    if (!T) return generic(cx, '', open);
+    let s = 0;
+    const isNum = T === 'int' || T === 'dec';
+    // переменные этого типа: ближние (объявленные ниже всего) — выше
+    const vs = [...cx.vars.values()].sort((a, b) => b.line - a.line);
+    if (hintName) for (const v of vs) if (v.name === hintName && sameType(v.type, T)) res.push(val(v.name, 'var', T, key('s', s++), true));
+    for (const v of vs) if (sameType(v.type, T)) res.push(val(v.name, 'var', T, key('s', s++)));
+    // поля obj-переменных этого типа: p.hp, g.player.money
+    for (const path of fieldPaths(cx, T, 2)) res.push(val(path, 'field', T, key('t', s++)));
+    // варианты enum
+    const en = findEnum(info, T);
+    if (en) for (const v of en.values) res.push({ label: en.name + '.' + v.name, kind: 'enum', detail: T, sort: key('r', s++) });
+    // новый obj со всеми полями
+    const o = findObj(info, T);
+    if (o) {
+        const fill = o.fields.filter(f => !/^(list|dict|channel)\b/.test(f.type));
+        res.push({ label: o.name + '(…)', kind: 'obj', detail: 'новый ' + o.name + ' со всеми полями', snippet: o.name + '(' + fieldsSnippet(cx, fill, 1) + ')', sort: key('u', s++), filter: o.name });
+        res.push({ label: o.name + '()', kind: 'obj', detail: 'новый ' + o.name + ', поля пустые', snippet: o.name + '($1)', retrigger: true, sort: key('u', s++), filter: o.name });
+    }
+    // готовое значение
+    const d = defaultOf(info, T);
+    if (T === 'bool') { res.push(val('true', 'value', T, key('v', s++))); res.push(val('false', 'value', T, key('v', s++))); }
+    else if (/^(list|dict|channel)\b/.test(T)) res.push(val(T, 'value', 'пустой', key('v', s++)));
+    else if (d && !o && !en) res.push({ label: d, kind: 'value', detail: T, sort: key('v', s++), snippet: T === 'text' ? '"$1"' : undefined });
+    // функции, которые дают этот тип
+    for (const { f, mod } of allFuncs(info)) {
+        if (f.gives.length && sameType(f.gives[0].type, T) && (!cx.fn || f !== cx.fn))
+            res.push({ label: (mod ? mod + '.' : '') + f.name, kind: 'func', detail: funcSig(f, mod), doc: f.doc, snippet: callSnippet(f, mod), sort: key('w', s++) });
+    }
+    for (const k of Object.keys(BUILTIN_TYPES)) {
+        if (BUILTIN_TYPES[k] === T && BUILTINS[k]) res.push({ label: k, kind: 'builtin', detail: BUILTINS[k].sig, doc: BUILTINS[k].doc, snippet: k + '(${1})', sort: key('x', s++) });
+    }
+    // int годится там, где dec
+    if (T === 'dec') for (const v of vs) if (v.type === 'int') res.push(val(v.name, 'var', 'int', key('y', s++)));
+    if (open) for (const r of generic(cx, '', false)) { r.sort = 'z' + (r.sort || ''); res.push(r); }
+    void isNum;
+    return res;
+}
+
+function key(p, n) { return p + String(n).padStart(4, '0'); }
+
+function val(label, kind, detail, sort, preselect) {
+    return { label, kind, detail, sort, preselect: !!preselect };
+}
+
+// пути к полям нужного типа от переменных: p.hp, g.player.money (до depth точек)
+function fieldPaths(cx, T, depth) {
+    const out = [];
+    const walk = (path, type, d) => {
+        const o = findObj(cx.info, baseType(type));
+        if (!o) return;
+        for (const f of o.fields) {
+            const p = path + '.' + f.name;
+            if (sameType(f.type, T)) out.push(p);
+            if (d > 1 && out.length < 40) walk(p, f.type, d - 1);
+        }
+    };
+    for (const v of cx.vars.values()) if (v.type) walk(v.name, v.type, depth);
+    return out.slice(0, 40);
+}
+
+// все функции: этого файла и открытые (modpub) из подключённых модулей
+function allFuncs(info) {
+    const res = info.funcs.map(f => ({ f, mod: '' }));
+    for (const u of info.uses) {
+        const m = moduleInfo(info, u.name);
+        if (m) for (const f of m.funcs) if (f.pub === 'modpub') res.push({ f, mod: u.name });
+    }
+    return res;
+}
+
+// после точки: поля obj, функции модуля, варианты enum, методы списка и dict
+function members(cx, base) {
+    const { info } = cx;
+    const res = [];
+    if (/^\w+$/.test(base) && info.uses.some(u => u.name === base) && !cx.vars.has(base)) {
+        const m = moduleInfo(info, base);
+        if (m) {
+            for (const f of m.funcs) if (f.pub === 'modpub') res.push({ label: f.name, kind: 'func', detail: funcSig(f, base), doc: f.doc, snippet: callSnippet(f) });
+            for (const c of m.consts) res.push({ label: c.name, kind: 'const', detail: 'const ' + c.name + ' = ' + c.value, doc: c.doc });
+        }
+        return res;
+    }
+    if (/^\w+$/.test(base) && !cx.vars.has(base)) {
+        const en = findEnum(info, base);
+        if (en) return en.values.map(v => ({ label: v.name, kind: 'enum', detail: en.name + '.' + v.name }));
+    }
+    const t = baseType(exprType(cx, base));
+    const o = findObj(info, t);
+    if (o) {
+        o.fields.forEach((f, i) => res.push({ label: f.name, kind: 'field', detail: f.name + ': ' + f.type, doc: f.doc, sort: String(i).padStart(3, '0') }));
+        if (o.kind === 'shape') res.push({ label: 'size', kind: 'field', detail: 'размер в байтах' });
+    } else if (t.startsWith('list')) {
+        const el = t.slice(4).trim();
+        res.push({ label: 'add', kind: 'func', detail: 'add(x: ' + el + ') — положить в конец', snippet: 'add($1)', retrigger: true, sort: '0' });
+        res.push({ label: 'pop', kind: 'func', detail: 'pop() gives ' + el + ' — снять последний', snippet: 'pop()', sort: '1' });
+        res.push({ label: 'clear', kind: 'func', detail: 'clear() — сделать пустым', snippet: 'clear()', sort: '2' });
+    } else if (t.startsWith('dict')) {
+        res.push({ label: 'has', kind: 'func', detail: 'has(ключ: ' + dictKey(t) + ') gives bool', snippet: 'has($1)', retrigger: true });
+        res.push({ label: 'remove', kind: 'func', detail: 'remove(ключ) — убрать', snippet: 'remove($1)', retrigger: true });
+        res.push({ label: 'keys', kind: 'func', detail: 'keys() gives list ' + dictKey(t), snippet: 'keys()' });
+        res.push({ label: 'values', kind: 'func', detail: 'values() gives list ' + dictVal(t), snippet: 'values()' });
+        res.push({ label: 'clear', kind: 'func', detail: 'clear() — сделать пустым', snippet: 'clear()' });
+    } else if (t.startsWith('channel')) {
+        for (const w of ['send', 'receive', 'ready', 'close']) res.push({ label: w, kind: 'func', detail: '.' + w + '()', snippet: w + (w === 'send' ? '($1)' : '()') });
+    } else if (!t) {
+        res.push({ label: 'wait', kind: 'keyword', detail: 'дождаться фоновой работы' });
+    }
+    return res;
+}
+
+// тип любого выражения: a, a.b[0].c, f(x).y, mod.f(x), Obj(...), "..." + x
+function exprType(cx, expr) {
+    const e = clean(expr).trim().replace(/^(try|move)\s+/, '');
+    if (!e) return '';
+    let i = 0;
+    const name = () => { const m = e.slice(i).match(/^[A-Za-z_]\w*/); if (!m) return ''; i += m[0].length; return m[0]; };
+    const skipGroup = (open, close) => {
+        let depth = 0;
+        for (; i < e.length; i++) {
+            if (e[i] === open) depth++;
+            else if (e[i] === close) { depth--; if (depth === 0) { i++; return true; } }
+        }
+        return false;
+    };
+    const first = name();
+    if (!first) return guessType(cx.info, cx.fn, expr, cx.lineNo, cx.vars);
+    let t = '';
+    const { info } = cx;
+    if (e[i] === '(') {
+        skipGroup('(', ')');
+        const o = findObj(info, first);
+        if (o) t = o.name;
+        else {
+            const f = findFunc(info, first);
+            if (f && f.gives.length) t = f.gives[0].type;
+            else t = BUILTIN_TYPES[first] || '';
+        }
+    } else if (cx.vars.has(first)) {
+        t = cx.vars.get(first).type;
+    } else if (e[i] === '.' && info.uses.some(u => u.name === first)) {
+        i++;
+        const fname = name();
+        if (e[i] === '(') {
+            skipGroup('(', ')');
+            const f = findFunc(info, fname, first);
+            t = f && f.gives.length ? f.gives[0].type : '';
+        } else return '';
+    } else if (e[i] === '.' && findEnum(info, first)) {
+        return findEnum(info, first).name;
+    } else {
+        const c = visible(info).map(x => x.consts.find(k => k.name === first)).find(Boolean);
+        if (c) t = guessType(info, null, c.value, 0, new Map());
+    }
+    while (i < e.length && t) {
+        if (e[i] === '.') {
+            i++;
+            const nm = name();
+            if (!nm) return t;
+            if (e[i] === '(') {
+                skipGroup('(', ')');
+                const b = baseType(t);
+                if (nm === 'pop' && b.startsWith('list')) t = b.slice(4).trim();
+                else if (nm === 'keys' && b.startsWith('dict')) t = 'list ' + dictKey(b);
+                else if (nm === 'values' && b.startsWith('dict')) t = 'list ' + dictVal(b);
+                else if (nm === 'has') t = 'bool';
+                else if (nm === 'receive' && b.startsWith('channel')) t = b.slice(7).trim();
+                else return '';
+                continue;
+            }
+            const o = findObj(info, baseType(t));
+            if (!o) return '';
+            const f = o.fields.find(x => x.name === nm);
+            if (!f) return '';
+            t = f.type;
+        } else if (e[i] === '[') {
+            skipGroup('[', ']');
+            const b = baseType(t);
+            if (b.startsWith('list ')) t = b.slice(5).trim();
+            else if (b === 'text') t = 'text';
+            else if (b.startsWith('dict')) t = dictVal(b);
+            else return '';
+        } else break;
+    }
+    if (i < e.length) {
+        // дальше идёт знак: «a + 1» — простое правило
+        const rest = e.slice(i).trim();
+        if (/^(==|!=|<=|>=|<|>)/.test(rest)) return 'bool';
+        if (t === 'text' && /^\+/.test(rest)) return 'text';
+        if ((t === 'int' || t === 'dec') && /^[-+*\/%]/.test(rest)) return /\d\.\d/.test(rest) ? 'dec' : t;
+        return guessType(info, cx.fn, expr, cx.lineNo, cx.vars) || '';
+    }
+    return t;
+}
+
+// по чему можно пройти each: списки, dict, тексты
+function iterables(cx) {
+    const res = [];
+    let s = 0;
+    for (const v of [...cx.vars.values()].sort((a, b) => b.line - a.line)) {
+        const t = baseType(v.type);
+        if (/^(list|dict)\b/.test(t) || t === 'text') res.push(val(v.name, 'var', t, key('a', s++)));
+    }
+    for (const v of cx.vars.values()) {
+        const walk = (path, type, d) => {
+            const o = findObj(cx.info, baseType(type));
+            if (!o) return;
+            for (const f of o.fields) {
+                if (/^(list|dict)\b/.test(f.type)) res.push(val(path + '.' + f.name, 'field', f.type, key('b', s++)));
+                if (d > 1) walk(path + '.' + f.name, f.type, d - 1);
+            }
+        };
+        if (v.type) walk(v.name, v.type, 2);
+    }
+    for (const { f, mod } of allFuncs(cx.info)) {
+        if (f.gives.length && /^(list|dict)\b/.test(f.gives[0].type)) res.push({ label: (mod ? mod + '.' : '') + f.name, kind: 'func', detail: funcSig(f, mod), snippet: callSnippet(f, mod), sort: key('c', s++) });
+    }
+    return res;
+}
+
+// общий список: переменные (сначала нужного типа), функции, obj, модули, встроенные, слова языка
+function generic(cx, boost, open) {
+    const { info } = cx;
+    const res = [];
+    const vs = [...cx.vars.values()].sort((a, b) => b.line - a.line);
+    vs.forEach((v, i) => res.push({ label: v.name, kind: 'var', detail: v.name + (v.type ? ': ' + v.type : ''),
+        sort: (boost && sameType(v.type, boost) ? '0' : '1') + String(i).padStart(3, '0') }));
+    info.funcs.forEach((f, i) => res.push({ label: f.name, kind: 'func', detail: funcSig(f), doc: f.doc, snippet: callSnippet(f),
+        sort: (boost && f.gives.length && sameType(f.gives[0].type, boost) ? '0' : '2') + String(i).padStart(3, '0') }));
+    for (const u of info.uses) res.push({ label: u.name, kind: 'module', detail: 'use ' + u.name, sort: '3', retrigger: false });
+    for (const i of visible(info)) {
+        for (const o of i.objs) res.push({ label: o.name, kind: 'obj', detail: o.kind + ' ' + o.name + ' — Tab: со всеми полями', doc: o.doc,
+            snippet: o.name + '(' + fieldsSnippet(cx, o.fields.filter(f => !/^(list|dict|channel)\b/.test(f.type)), 1) + ')', sort: '3' });
+        for (const e of i.enums) res.push({ label: e.name, kind: 'enum', detail: 'enum ' + e.name, sort: '3' });
+        for (const c of i.consts) res.push({ label: c.name, kind: 'const', detail: 'const ' + c.name + ' = ' + c.value, sort: '2' });
+    }
+    for (const k of Object.keys(BUILTINS)) res.push({ label: k, kind: 'builtin', detail: BUILTINS[k].sig, doc: BUILTINS[k].doc,
+        snippet: k + '(${1})', sort: (boost && BUILTIN_TYPES[k] === boost ? '0' : '4') + k });
+    if (boost === 'bool') { res.push(val('true', 'value', 'bool', '05')); res.push(val('false', 'value', 'bool', '05')); }
+    for (const k of KEYWORDS) res.push({ label: k, kind: 'keyword', detail: KEYWORD_DOCS[k] || '', sort: '5' });
+    if (!open) for (const t of TYPES) res.push({ label: t, kind: 'type', detail: 'тип', sort: '6' });
+    return res;
+}
+
+// заготовки строк внутри функции
+function statements(cx) {
+    const res = [];
+    const lists = [...cx.vars.values()].filter(v => /^list\b/.test(baseType(v.type)));
+    const lastList = lists.sort((a, b) => b.line - a.line)[0];
+    const it = lastList ? lastList.name : 'список';
+    const one = it.endsWith('s') && it.length > 2 ? it.slice(0, -1) : 'x';
+    const add = (label, snippet, detail, sort) => res.push({ label, kind: 'snippet', snippet, detail, sort, filter: label.split(' ')[0] });
+    add('each … in', 'each ${1:' + one + '} in ${2:' + it + '}\n\t$0', 'по каждому элементу', '07');
+    add('count … from … to', 'count ${1:i} from ${2:0} to ${3:9}\n\t$0', 'счёт', '07');
+    add('if …', 'if ${1}\n\t$0', 'условие', '07');
+    add('else if …', 'else if ${1}\n\t$0', 'ещё условие', '08');
+    add('else', 'else\n\t$0', 'иначе', '08');
+    add('repeat while …', 'repeat while ${1}\n\t$0', 'пока условие', '08');
+    add('repeat … times', 'repeat ${1:3} times\n\t$0', 'несколько раз', '08');
+    add('print(…)', 'print(${1})', 'напечатать', '08');
+    return res;
+}
+
+// начало строки вне функций
+function topLevel(cx) {
+    const res = [];
+    const add = (label, snippet, detail) => res.push({ label, kind: 'snippet', snippet, detail, filter: label.split(' ')[0], sort: '0' + label });
+    add('func …', 'func ${1:name}(${2})\n\t$0', 'функция');
+    add('func … gives', 'func ${1:name}(${2}) gives ${3:r}: ${4:int}\n\t$0', 'функция с ответом');
+    add('modpub func …', 'modpub func ${1:name}(${2})\n\t$0', 'функция, видная из других файлов');
+    add('obj …', 'obj ${1:Name}\n\t${2:name}: ${3:text}\n\t$0', 'объект');
+    add('enum …', 'enum ${1:Name}\n\t${2:a}, ${3:b}', 'варианты');
+    add('use …', 'use $1', 'подключить модуль');
+    add('const …', 'const ${1:NAME} = ${2:0}', 'постоянное значение');
+    add('shared …', 'shared ${1:name} = ${2:int} ${3:0}', 'общая переменная файла');
+    res.forEach(r => { if (r.label === 'use …') r.retrigger = true; });
+    return res;
+}
+
+// типы для «поле: |» и параметров
+function typeNames(info) {
+    const res = [];
+    TYPES.forEach((t, i) => res.push({ label: t, kind: 'type', detail: 'тип', sort: '0' + String(i).padStart(2, '0'),
+        snippet: (t === 'list' || t === 'dict') ? t + ' ' : undefined, retrigger: t === 'list' || t === 'dict' }));
+    for (const i of visible(info)) {
+        for (const o of i.objs) res.push({ label: o.name, kind: 'obj', detail: o.kind + ' ' + o.name, sort: '1' });
+        for (const e of i.enums) res.push({ label: e.name, kind: 'enum', detail: 'enum ' + e.name, sort: '1' });
+    }
+    res.push({ label: 'link', kind: 'keyword', detail: 'ярлык на объект', snippet: 'link ', retrigger: true, sort: '2' });
+    return res;
+}
+
+// модули для «use |»: файлы рядом и в библиотеке
+function moduleNames(info) {
+    const res = [];
+    const seen = new Set(info.uses.map(u => u.name));
+    const dirs = info.file ? [path.dirname(info.file), ...libDirs(info.file)] : [];
+    dirs.forEach((d, di) => {
+        let names = [];
+        try { names = fs.readdirSync(d); } catch (_) { return; }
+        for (const n of names) {
+            if (!n.endsWith('.tb')) continue;
+            const nm = n.slice(0, -3);
+            if (!/^[A-Za-z_]\w*$/.test(nm) || seen.has(nm) || (info.file && path.basename(info.file) === n)) continue;
+            seen.add(nm);
+            res.push({ label: nm, kind: 'module', detail: di === 0 ? 'файл рядом' : 'библиотека', sort: String(di === 0 ? 0 : 1) + nm });
+        }
+    });
+    return res;
+}
+
+const BUILTIN_ARGS = {
+    rgb: ['int', 'int', 'int'], rgba: ['int', 'int', 'int', 'int'], draw_rect: ['int', 'int', 'int', 'int', 'int'],
+    draw_text: ['int', 'int', 'text', 'int', 'int'], key_down: ['text'], print: [''], len: [''], split: ['text', 'text'],
+    write_file: ['text', 'text'], read_file: ['text'], random: ['int', 'int'], wait_ms: ['int'],
+};
+
+function callSnippet(f, mod) {
+    return (mod ? mod + '.' : '') + f.name + '(' + f.params.map((p, i) => '${' + (i + 1) + ':' + p.name + '}').join(', ') + ')';
 }
 
 // --- подсказка параметров: внутри «f(a, |» ---

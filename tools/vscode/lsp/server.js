@@ -20,7 +20,7 @@ function fileOf(uri) { try { return url.fileURLToPath(uri); } catch (_) { return
 function uriOf(file) { return url.pathToFileURL(file).href; }
 function infoOf(uri) { return A.parse(docs.get(uri) || '', fileOf(uri)); }
 
-const KIND = { func: 3, field: 5, var: 6, module: 9, keyword: 14, type: 7, builtin: 3, obj: 7, enum: 20, const: 21 };
+const KIND = { func: 3, field: 5, var: 6, module: 9, keyword: 14, type: 7, builtin: 3, obj: 7, enum: 20, const: 21, value: 12, snippet: 15 };
 const SYM = { func: 12, obj: 23, field: 8, enum: 10, const: 14 };
 
 function range(line, s, e) { return { start: { line, character: s }, end: { line, character: e } }; }
@@ -41,10 +41,14 @@ function definition(p) {
 
 function completion(p) {
     const info = infoOf(p.textDocument.uri);
-    return A.complete(info, p.position.line, p.position.character).map(c => ({
+    const trig = p.context && p.context.triggerCharacter ? p.context.triggerCharacter : '';
+    return A.complete(info, p.position.line, p.position.character, trig).map((c, i) => ({
         label: c.label, kind: KIND[c.kind] || 1, detail: c.detail,
         documentation: c.doc ? { kind: 'markdown', value: c.doc } : undefined,
         insertText: c.snippet || c.label, insertTextFormat: c.snippet ? 2 : 1,
+        sortText: c.sort !== undefined ? String(c.sort) + String(i).padStart(4, '0') : '5' + String(i).padStart(4, '0'),
+        filterText: c.filter, preselect: c.preselect || undefined,
+        command: c.retrigger ? { title: 'ещё подсказки', command: 'editor.action.triggerSuggest' } : undefined,
     }));
 }
 
@@ -110,7 +114,7 @@ function handle(msg) {
                         textDocumentSync: { openClose: true, change: 1, save: true },
                         hoverProvider: true, definitionProvider: true, referencesProvider: true, renameProvider: true,
                         documentSymbolProvider: true,
-                        completionProvider: { triggerCharacters: ['.'] },
+                        completionProvider: { triggerCharacters: ['.', '(', ',', ':', ' ', '='] },
                         signatureHelpProvider: { triggerCharacters: ['(', ','] },
                     },
                     serverInfo: { name: 'tachbit-lsp', version: '1.0.0' },

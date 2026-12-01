@@ -71,7 +71,8 @@ function infoOf(doc) { return A.parse(doc.getText(), doc.isUntitled ? '' : doc.f
 
 const CK = vscode.CompletionItemKind;
 const KIND = { func: CK.Function, field: CK.Field, var: CK.Variable, module: CK.Module, keyword: CK.Keyword,
-    type: CK.TypeParameter, builtin: CK.Function, obj: CK.Class, enum: CK.EnumMember, const: CK.Constant };
+    type: CK.TypeParameter, builtin: CK.Function, obj: CK.Class, enum: CK.EnumMember, const: CK.Constant,
+    value: CK.Value, snippet: CK.Snippet };
 const SK = vscode.SymbolKind;
 const SYM = { func: SK.Function, obj: SK.Class, field: SK.Field, enum: SK.Enum, const: SK.Constant };
 
@@ -92,15 +93,21 @@ const helper = {
         if (!r || !r.file) return null;
         return new vscode.Location(vscode.Uri.file(r.file), new vscode.Position(r.line, Math.max(0, r.col)));
     },
-    provideCompletionItems(doc, pos) {
-        return A.complete(infoOf(doc), pos.line, pos.character).map((c, i) => {
+    provideCompletionItems(doc, pos, _tok, ctx) {
+        const trig = ctx && ctx.triggerCharacter ? ctx.triggerCharacter : '';
+        const list = A.complete(infoOf(doc), pos.line, pos.character, trig);
+        // свои имена выше встроенных слов; у умных подсказок свой порядок (sort)
+        const order = { var: 0, field: 0, func: 1, const: 1, enum: 1, obj: 2, module: 2, builtin: 3, keyword: 4, type: 4 };
+        return list.map((c, i) => {
             const it = new vscode.CompletionItem(c.label, KIND[c.kind] || CK.Text);
             it.detail = c.detail;
             if (c.doc) it.documentation = new vscode.MarkdownString(c.doc);
             if (c.snippet) it.insertText = new vscode.SnippetString(c.snippet);
-            // свои имена выше встроенных слов
-            const order = { var: 0, field: 0, func: 1, const: 1, enum: 1, obj: 2, module: 2, builtin: 3, keyword: 4, type: 4 };
-            it.sortText = String(order[c.kind] !== undefined ? order[c.kind] : 5) + String(i).padStart(4, '0');
+            if (c.filter) it.filterText = c.filter;
+            if (c.preselect) it.preselect = true;
+            if (c.retrigger) it.command = { command: 'editor.action.triggerSuggest', title: 'ещё подсказки' };
+            it.sortText = c.sort !== undefined ? String(c.sort) + String(i).padStart(4, '0')
+                : String(order[c.kind] !== undefined ? order[c.kind] : 5) + String(i).padStart(4, '0');
             return it;
         });
     },
@@ -174,7 +181,7 @@ function activate(context) {
     context.subscriptions.push(
         vscode.languages.registerHoverProvider(sel, helper),
         vscode.languages.registerDefinitionProvider(sel, helper),
-        vscode.languages.registerCompletionItemProvider(sel, helper, '.'),
+        vscode.languages.registerCompletionItemProvider(sel, helper, '.', '(', ',', ':', ' ', '='),
         vscode.languages.registerSignatureHelpProvider(sel, helper, '(', ','),
         vscode.languages.registerReferenceProvider(sel, helper),
         vscode.languages.registerRenameProvider(sel, helper),

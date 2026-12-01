@@ -5,7 +5,7 @@ Support for the [Tachbit](https://github.com/superbro456/Tachbit) language (`.tb
 - syntax colors and two themes: **Tachbit Dark** and **Tachbit Light**
 - run the current file with **▶** above the code, **F5**, **Cmd/Ctrl+Enter** or the green Run button (also on the Touch Bar)
 - errors are underlined right in the code when you save
-- language helper: completion (variables, functions, obj fields after `.`, module functions after `ui.`, built-in words),
+- language helper: completion that guesses what fits (obj fields inside `Player(` and «все поля» at once, values of the right type after `x =`, `hp:` and in function calls, long chains like `g.round.enemies[0].`, lists after `each x in`), variables, functions, module functions after `ui.`, built-in words,
   hover with signature and description, go to definition (**F12**), parameter hints, file outline,
   all references (**Shift+F12**), rename (**F2**)
 - snippets for `func`, `obj`, `each`, `if` and more

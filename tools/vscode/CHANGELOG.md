@@ -1,5 +1,15 @@
 # Changes
 
+## 0.11.0
+- Smarter completion that guesses what fits where:
+  - inside `Player(`: the fields you have not written yet, and «все поля» fills them all at once
+    (a variable with the same name and type goes in by itself, the rest get `0`, `0.0`, `""`, `false`);
+  - after `hp:`, after `p.hp =`, inside `f(a, ` and `list.add(`: values of the right type first —
+    your variables, their fields (`g.player.money`), functions that give this type, a new obj with all fields, enum values;
+  - after `.` on long chains: `g.round.enemies[0].`, `held(p).`, `maps.rows_of(1)`; list methods `add pop clear`, dict methods;
+  - `each x in ` offers lists (also fields like `g.walls`), `if ` puts yes/no values first, `use ` lists modules;
+  - line starters inside functions (`each … in` with your last list, `count`, `if`, `repeat while`) and at the top of a file.
+- Completion opens by itself after `(`, `,`, `:`, `=` and a space where it can help.
 ## 0.10.0
 - Language helper: completion while typing (your variables, functions, obj fields after `.`,
   `ui.` functions from `use` modules, built-in words), hover with signature and description,
