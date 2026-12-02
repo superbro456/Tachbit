@@ -691,8 +691,10 @@ gpu func over(r: dec, g: dec, b: dec, th: dec) gives e: dec
     return max(sft, m - th) / max(m, 0.0001)
 
 // bloom: яркое (ствол, фары, огонь, солнце) расплывается широким мягким ореолом.
-// Шесть колец всё шире (как пирамида уменьшений в Unreal), в каждом 8 мягких точек, кольца повёрнуты —
-// ореол круглый, без «лесенки». power — сила (0.6), threshold — с какой яркости 0…1 (0.75), size — ширина в точках (40)
+// Точки берём «подсолнухом» (диск Фогеля): точка i повёрнута на золотой угол 137,5° от прошлой, даль растёт плавно —
+// точки ложатся ровно, без колец и пустот, поэтому хватает 24 мягких точек (было 48 по 6 кольцам).
+// Узор у каждой точки экрана свой, но постоянный (R2 по золотому сечению, без случайности) — кадр не мерцает.
+// power — сила (0.6), threshold — с какой яркости 0…1 (0.75), size — ширина в точках (40)
 gpu func bloom(s: screen, power: dec, threshold: dec, size: dec)
     th = threshold
     if th <= 0
@@ -707,23 +709,23 @@ gpu func bloom(s: screen, power: dec, threshold: dec, size: dec)
     ag = 0.0
     ab = 0.0
     wsum = 0.0
-    jit = 0.0
-    count ring from 1 to 6
-        f = ring / 6.0
-        rad = sz * f * f + 1.5
-        wr = 1.0 / (0.6 + ring)
-        count k from 0 to 7
-            an = k * 0.7853982 + ring * 0.37 + jit
-            x = s.x + cos(an) * rad
-            y = s.y + sin(an) * rad
-            r = screen_soft_r(x, y)
-            g = screen_soft_g(x, y)
-            b = screen_soft_b(x, y)
-            e = over(r, g, b, th) * wr
-            ar += r * e
-            ag += g * e
-            ab += b * e
-        wsum += wr * 8
+    // поворот узора для этой точки экрана: R2 (0.7549, 0.5698 — из «пластического числа», родня золотого сечения)
+    rot = (s.x * 0.7548777 + s.y * 0.5698403) * 6.2831853
+    count i from 0 to 23
+        t = (i + 0.5) / 24.0
+        rad = sz * t * t + 1.5
+        wr = 1.0 / (0.6 + t * 6.0)
+        an = i * 2.3999632 + rot
+        x = s.x + cos(an) * rad
+        y = s.y + sin(an) * rad
+        r = screen_soft_r(x, y)
+        g = screen_soft_g(x, y)
+        b = screen_soft_b(x, y)
+        e = over(r, g, b, th) * wr
+        ar += r * e
+        ag += g * e
+        ab += b * e
+        wsum += wr
     s.r += ar / wsum * pw * 3
     s.g += ag / wsum * pw * 3
     s.b += ab / wsum * pw * 3
