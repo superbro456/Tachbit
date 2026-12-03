@@ -12600,24 +12600,30 @@ static int tb_lit_tri_calc(const tb_srec *r, long long t, int cull, tb_lv *p) {
     return n < 3 ? 0 : n;
 }
 // тени: угол далеко за картой нельзя просто обрезать — значения внутри треугольника поедут (пол наполовину чёрный).
-// Такой треугольник делим пополам по самой длинной стороне (значения углов линейны — середина точная), пока все
-// углы не лягут в карту; треугольник целиком за одним краем карты рисуем сразу — он весь на свету
+// Такой треугольник делим по середине стороны (значения углов линейны — середина точная), пока все углы не лягут в карту.
+// Делить сторону или нет, решает только сама сторона (её концы и длина), а не треугольник: у двух соседей общая сторона
+// делится в одних и тех же точках — без щелей (раньше в щели между кусками пола было видно небо)
+TB_INL int tb_sm_edge_cut(const tb_lv *u, const tb_lv *v, double *len) {
+    double lim = TB_SM_N * 16.0 + 1024;
+    double dx = u->a[8] - v->a[8], dy = u->a[9] - v->a[9], dz = (u->a[10] - v->a[10]) / 4;
+    *len = dx * dx + dy * dy + dz * dz;
+    if (tb_sm_ok(u->a) && tb_sm_ok(v->a)) return 0;
+    // сторона целиком за одним краем карты — она вся на свету, делить незачем
+    for (int k = 8; k <= 9; k++)
+        if ((u->a[k] <= -1024 && v->a[k] <= -1024) || (u->a[k] >= lim && v->a[k] >= lim)) return 0;
+    // короткая (меньше 32 точек карты) — обрезка у неё почти незаметна
+    return *len > 512.0 * 512.0;
+}
 static void tb_lit_split(const tb_lv *A, const tb_lv *B, const tb_lv *C, const tb_lctx *cx, int depth) {
     const tb_lv *P[3] = { A, B, C };
     if ((cx->flags & 1) && !(tb_sm_ok(A->a) && tb_sm_ok(B->a) && tb_sm_ok(C->a))) {
         double lim = TB_SM_N * 16.0 + 1024;
-        int off = 1;   // весь за одним краем?
-        for (int k = 8; k <= 9 && off; k++)
-            off = (A->a[k] <= -1024 && B->a[k] <= -1024 && C->a[k] <= -1024) || (A->a[k] >= lim && B->a[k] >= lim && C->a[k] >= lim);
-        int e = 0; double best = -1;
+        int e = -1; double best = -1;
         for (int i = 0; i < 3; i++) {
-            const tb_lv *u = P[i], *v = P[(i + 1) % 3];
-            double dx = u->a[8] - v->a[8], dy = u->a[9] - v->a[9], dz = (u->a[10] - v->a[10]) / 4;
-            double l = dx * dx + dy * dy + dz * dz;
-            if (l > best) { best = l; e = i; }
+            double l;
+            if (tb_sm_edge_cut(P[i], P[(i + 1) % 3], &l) && l > best) { best = l; e = i; }
         }
-        // маленький треугольник у края карты (меньше 32 точек карты) не делим: обрезка у него почти незаметна
-        if (!off && depth < 12 && best > 512.0 * 512.0) {
+        if (e >= 0 && depth < 24) {
             const tb_lv *u = P[e], *v = P[(e + 1) % 3], *o = P[(e + 2) % 3];
             tb_lv M;
             for (int k = 0; k < 3; k++) M.c[k] = (u->c[k] + v->c[k]) * 0.5;

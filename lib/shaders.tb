@@ -732,8 +732,10 @@ gpu func bloom(s: screen, power: dec, threshold: dec, size: dec)
     s.g += ag / wsum * pw * 3
     s.b += ab / wsum * pw * 3
 
-// затенение в углах в духе GTAO: по глубине кадра ищем «горизонт» в 8 сторонах и сравниваем его с наклоном
-// самой поверхности — темнеют стыки брони, низ под гусеницами, углы стен; ровная земля не темнеет.
+// затенение в углах: по глубине кадра восстанавливаем точки в 3D (перед камерой), у точки — нормаль, и в 8 сторонах
+// ищем, насколько соседние точки поднимаются над её плоскостью. Ровная земля не темнеет ни под каким углом
+// (точки лежат в её плоскости), темнеют стыки брони, низ ящиков, углы стен. Нормаль берётся по той соседке,
+// что ближе по глубине: у края предмета она не «перепрыгивает» на фон — без светлой каймы и рваных краёв.
 // power — сила (0.8), radius — на сколько единиц мира вокруг смотреть (0.6)
 gpu func ao(s: screen, power: dec, radius: dec)
     d = screen_depth(s.x, s.y)
@@ -748,36 +750,69 @@ gpu func ao(s: screen, power: dec, radius: dec)
         pw = 0.8
     // фокус камеры в точках (обзор 60°): единица мира на дали d — это fl / d точек
     fl = s.h * 0.866
+    hw = s.w * 0.5
+    hh = s.h * 0.5
+    // точка в 3D: (x − середина) · d / fl
+    px0 = (s.x - hw) * d / fl
+    py0 = (s.y - hh) * d / fl
+    // соседки слева / справа и сверху / снизу: берём ту, что ближе по глубине
+    dr = screen_depth(s.x + 1, s.y)
+    dl = screen_depth(s.x - 1, s.y)
+    du = screen_depth(s.x, s.y + 1)
+    dn = screen_depth(s.x, s.y - 1)
+    ax = (s.x + 1 - hw) * dr / fl - px0
+    ay = (s.y - hh) * dr / fl - py0
+    az = dr - d
+    if abs(dl - d) < abs(dr - d)
+        ax = px0 - (s.x - 1 - hw) * dl / fl
+        ay = py0 - (s.y - hh) * dl / fl
+        az = d - dl
+    bx = (s.x - hw) * du / fl - px0
+    by = (s.y + 1 - hh) * du / fl - py0
+    bz = du - d
+    if abs(dn - d) < abs(du - d)
+        bx = px0 - (s.x - hw) * dn / fl
+        by = py0 - (s.y - 1 - hh) * dn / fl
+        bz = d - dn
+    nx = ay * bz - az * by
+    ny = az * bx - ax * bz
+    nz = ax * by - ay * bx
+    nl = sqrt(nx * nx + ny * ny + nz * nz) + 0.0000001
+    nx = nx / nl
+    ny = ny / nl
+    nz = nz / nl
+    // к камере
+    if nx * px0 + ny * py0 + nz * d > 0
+        nx = -nx
+        ny = -ny
+        nz = -nz
     rp = clamp(rw * fl / d, 3, 60)
-    jit = 0.5
+    // поворот сторон по клетке 2 × 2: соседние точки щупают между сторонами друг друга — вместо полос мелкая
+    // ровная сетка, которую глаз сливает (на Retina её не видно)
+    cell = (s.x - 2 * floor(s.x / 2)) * 2 + (s.y - 2 * floor(s.y / 2))
     occ = 0.0
     count k from 0 to 7
-        an = k * 0.7853982 + jit * 0.785
+        an = k * 0.7853982 + (cell + 0.5) * 0.19634954
         dx = cos(an)
         dy = sin(an)
-        // наклон поверхности в этой стороне — по соседней точке (на 1.5 точки)
-        lat0 = 1.5 * d / fl
-        t0 = (d - screen_depth(s.x + dx * 1.5, s.y + dy * 1.5)) / lat0
-        t0 = clamp(t0, -6, 6)
-        best = t0
+        best = 0.0
         // золотой сдвиг шагов: каждая сторона щупает свои расстояния (k·0,618…), вместе — ровно по всей длине, без колец
-        g = k * 0.618034 + 0.5
+        g = k * 0.618034 + cell * 0.25 + 0.125
         g = g - floor(g)
         count st from 1 to 4
-            q = (st - 1 + g) / 4.0 * 1.25
-            px = rp * q
-            ds = screen_depth(s.x + dx * px, s.y + dy * px)
-            dd = d - ds
-            lat = px * d / fl
-            // затухание по расстоянию плавное (не «попал / не попал»): у высокой стены соседние точки
-            // больше не прыгают между «стена есть» и «стены нет» — без зубцов
-            far = sqrt(dd * dd + lat * lat)
-            wf = clamp((rw * 1.5 - far) / rw, 0, 1)
-            best = max(best, mix(t0, dd / lat, wf))
-        sb = best / sqrt(1 + best * best)
-        s0 = t0 / sqrt(1 + t0 * t0)
-        // 0.15 — запас: ровная поверхность из-за округления глубины не темнеет
-        occ += max(0, sb - s0 - 0.15)
+            q = (st - 1 + g) / 4.0 * 1.25 + 0.08
+            sx = s.x + dx * rp * q
+            sy = s.y + dy * rp * q
+            ds = screen_depth(sx, sy)
+            vx = (sx - hw) * ds / fl - px0
+            vy = (sy - hh) * ds / fl - py0
+            vz = ds - d
+            vl = sqrt(vx * vx + vy * vy + vz * vz) + 0.0001
+            // насколько точка над плоскостью (синус угла), дальние — слабее, плавно
+            h = (vx * nx + vy * ny + vz * nz) / vl - 0.1
+            wf = clamp((rw * 1.5 - vl) / rw, 0, 1)
+            best = max(best, h * wf * wf)
+        occ += best
     a = clamp(occ / 8 * pw * 1.6, 0, 0.85)
     s.r = s.r * (1 - a)
     s.g = s.g * (1 - a)
