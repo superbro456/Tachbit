@@ -129,14 +129,17 @@ fragment TbOut tb_fragl(TbV v [[stage_in]], const device uint *img [[buffer(1)]]
         val[k] = tb_fdiv(e0 * long(lit[R + 4 + k]) + e1 * long(lit[R + 16 + k]) + e2 * long(lit[R + 28 + k]), dn);
     long sh = 256;
     if ((flags & 1) != 0) {
-        long N = long(lit[R + 44]), lx = val[8] - 8, ly = val[9] - 8, ld = val[10];
+        long N = long(lit[R + 44]), lx = val[8] - 8, ly = val[9] - 8, ld = val[10], mb = long(lit[R + 45]);
+        long nx = (val[8] - long(lit[R + 46])) * 4 - 8, ny = (val[9] - long(lit[R + 47])) * 4 - 8;
+        if ((nx >> 4) >= 1 && (nx >> 4) + 2 < N && (ny >> 4) >= 1 && (ny >> 4) + 2 < N) { lx = nx; ly = ny; mb += N * N; }
         long ix = lx >> 4, fx = lx & 15, iy = ly >> 4, fy = ly & 15;
         sh = 0;
-        for (int k = 0; k < 4; k++) {
-            long i = ix + long(k & 1), j = iy + long(k >> 1);
-            long w = ((k & 1) != 0 ? fx : 16 - fx) * ((k >> 1) != 0 ? fy : 16 - fy);
-            if (i < 0 || j < 0 || i >= N || j >= N || ld <= long(sm[uint(long(lit[R + 45]) + j * N + i)])) sh += w;
+        for (int k = 0; k < 16; k++) {
+            long a = long(k & 3), b = long(k >> 2), i = ix - 1 + a, j = iy - 1 + b;
+            long w = (a == 0 ? 16 - fx : a == 3 ? fx : 16) * (b == 0 ? 16 - fy : b == 3 ? fy : 16);
+            if (i < 0 || j < 0 || i >= N || j >= N || ld <= long(sm[uint(mb + j * N + i)])) sh += w;
         }
+        sh = (sh * 256 + 1152) / 2304;
     }
     long ft = 0;
     if ((flags & 2) != 0) {

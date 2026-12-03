@@ -63,14 +63,17 @@ void main() {
         v[k] = fdiv(e0 * int64_t(lit.r[R + 4 + k]) + e1 * int64_t(lit.r[R + 16 + k]) + e2 * int64_t(lit.r[R + 28 + k]), dn);
     int64_t sh = 256l;
     if ((flags & 1) != 0) {
-        int64_t N = int64_t(lit.r[R + 44]), lx = v[8] - 8l, ly = v[9] - 8l, ld = v[10];
+        int64_t N = int64_t(lit.r[R + 44]), lx = v[8] - 8l, ly = v[9] - 8l, ld = v[10], mb = int64_t(lit.r[R + 45]);
+        int64_t nx = (v[8] - int64_t(lit.r[R + 46])) * 4l - 8l, ny = (v[9] - int64_t(lit.r[R + 47])) * 4l - 8l;
+        if ((nx >> 4) >= 1l && (nx >> 4) + 2l < N && (ny >> 4) >= 1l && (ny >> 4) + 2l < N) { lx = nx; ly = ny; mb += N * N; }
         int64_t ix = lx >> 4, fx = lx & 15l, iy = ly >> 4, fy = ly & 15l;
         sh = 0l;
-        for (int k = 0; k < 4; k++) {
-            int64_t i = ix + int64_t(k & 1), j = iy + int64_t(k >> 1);
-            int64_t w = ((k & 1) != 0 ? fx : 16l - fx) * ((k >> 1) != 0 ? fy : 16l - fy);
-            if (i < 0l || j < 0l || i >= N || j >= N || ld <= int64_t(sm.d[uint(int64_t(lit.r[R + 45]) + j * N + i)])) sh += w;
+        for (int k = 0; k < 16; k++) {
+            int64_t a = int64_t(k & 3), b = int64_t(k >> 2), i = ix - 1l + a, j = iy - 1l + b;
+            int64_t w = (a == 0l ? 16l - fx : a == 3l ? fx : 16l) * (b == 0l ? 16l - fy : b == 3l ? fy : 16l);
+            if (i < 0l || j < 0l || i >= N || j >= N || ld <= int64_t(sm.d[uint(mb + j * N + i)])) sh += w;
         }
+        sh = (sh * 256l + 1152l) / 2304l;
     }
     int64_t ft = 0l;
     if ((flags & 2) != 0) {
