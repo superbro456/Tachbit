@@ -12600,14 +12600,15 @@ static void tb_lit_split(const tb_lv *A, const tb_lv *B, const tb_lv *C, const t
         int off = 1;   // весь за одним краем?
         for (int k = 8; k <= 9 && off; k++)
             off = (A->a[k] <= -1024 && B->a[k] <= -1024 && C->a[k] <= -1024) || (A->a[k] >= lim && B->a[k] >= lim && C->a[k] >= lim);
-        if (!off && depth < 12) {
-            int e = 0; double best = -1;
-            for (int i = 0; i < 3; i++) {
-                const tb_lv *u = P[i], *v = P[(i + 1) % 3];
-                double dx = u->a[8] - v->a[8], dy = u->a[9] - v->a[9], dz = (u->a[10] - v->a[10]) / 4;
-                double l = dx * dx + dy * dy + dz * dz;
-                if (l > best) { best = l; e = i; }
-            }
+        int e = 0; double best = -1;
+        for (int i = 0; i < 3; i++) {
+            const tb_lv *u = P[i], *v = P[(i + 1) % 3];
+            double dx = u->a[8] - v->a[8], dy = u->a[9] - v->a[9], dz = (u->a[10] - v->a[10]) / 4;
+            double l = dx * dx + dy * dy + dz * dz;
+            if (l > best) { best = l; e = i; }
+        }
+        // маленький треугольник у края карты (меньше 32 точек карты) не делим: обрезка у него почти незаметна
+        if (!off && depth < 12 && best > 512.0 * 512.0) {
             const tb_lv *u = P[e], *v = P[(e + 1) % 3], *o = P[(e + 2) % 3];
             tb_lv M;
             for (int k = 0; k < 3; k++) M.c[k] = (u->c[k] + v->c[k]) * 0.5;

@@ -767,9 +767,11 @@ gpu func ao(s: screen, power: dec, radius: dec)
             ds = screen_depth(s.x + dx * px, s.y + dy * px)
             dd = d - ds
             lat = px * d / fl
-            // дальше радиуса не считаем (затухание), чтобы фон не темнел от близких предметов
-            if dd < rw * 1.5
-                best = max(best, dd / lat)
+            // затухание по расстоянию плавное (не «попал / не попал»): у высокой стены соседние точки
+            // больше не прыгают между «стена есть» и «стены нет» — без зубцов
+            far = sqrt(dd * dd + lat * lat)
+            wf = clamp((rw * 1.5 - far) / rw, 0, 1)
+            best = max(best, mix(t0, dd / lat, wf))
         sb = best / sqrt(1 + best * best)
         s0 = t0 / sqrt(1 + t0 * t0)
         // 0.15 — запас: ровная поверхность из-за округления глубины не темнеет
