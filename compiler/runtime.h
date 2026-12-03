@@ -12378,18 +12378,21 @@ static void tb_lit_corner(const double *P, const double *N, double shine, double
 }
 // место угла в карте теней: точки карты × 16 (x, y) и глубина от солнца 0…65535; угол чуть сдвинут
 // по нормали к солнцу (иначе поверхность сама себя затеняет полосками)
-static void tb_sm_corner(const double *P, const double *N, long long *o) {
+static void tb_sm_corner(const double *P, const double *N, double *o) {
     double s = N[0] * tb_lt[0] + N[1] * tb_lt[1] + N[2] * tb_lt[2] >= 0 ? 1.5 * tb_smT : -1.5 * tb_smT;
     double q[3] = { P[0] + N[0] * s - tb_smC[0], P[1] + N[1] * s - tb_smC[1], P[2] + N[2] * s - tb_smC[2] };
     double x = (q[0] * tb_smR[0] + q[1] * tb_smR[1] + q[2] * tb_smR[2]) / tb_smT + TB_SM_N / 2.0;
     double y = -(q[0] * tb_smU[0] + q[1] * tb_smU[1] + q[2] * tb_smU[2]) / tb_smT + TB_SM_N / 2.0;
     double d = ((q[0] * tb_smF[0] + q[1] * tb_smF[1] + q[2] * tb_smF[2]) / (4 * tb_sh_size) + 0.5) * 65535 - 24;
-    double lim = TB_SM_N * 16.0 + 1024;
-    x *= 16; y *= 16;
-    o[0] = x > -1024 ? (x < lim ? tb_rnd(x) : (long long)lim) : -1024;
-    o[1] = y > -1024 ? (y < lim ? tb_rnd(y) : (long long)lim) : -1024;
-    o[2] = d > 0 ? (d < 65535 ? tb_rnd(d) : 65535) : 0;
+    // без обрезки: большой треугольник (пол 120 × 120 при тенях 30 × 30) делит tb_lit_split, пока углы не лягут в карту
+    o[0] = x * 16; o[1] = y * 16; o[2] = d;
 }
+// угол годится для целой формулы: внутри карты теней с запасом и в пределах глубины
+TB_INL int tb_sm_ok(const double *a) {
+    double lim = TB_SM_N * 16.0 + 1024;
+    return a[8] > -1024 && a[8] < lim && a[9] > -1024 && a[9] < lim && a[10] > 0 && a[10] < 65535;
+}
+TB_INL double tb_sm_cl(double v, double lo, double hi) { return v > lo ? (v < hi ? v : hi) : lo; }
 
 // ---- точка «нового» треугольника: та же формула в tbl.frag и tb_fragl ----
 TB_INL long long tb_ledge(long long ax, long long ay, long long bx, long long by, long long x, long long y) {
@@ -12580,18 +12583,54 @@ static int tb_lit_tri_calc(const tb_srec *r, long long t, int cull, tb_lv *p) {
         long long o[8];
         tb_lit_corner(w, n, r->shine, r->glow, o);
         for (int k = 0; k < 8; k++) p[i].a[k] = (double)o[k];
-        if (shadow) { long long s3[3]; tb_sm_corner(w, n, s3); p[i].a[8] = (double)s3[0]; p[i].a[9] = (double)s3[1]; p[i].a[10] = (double)s3[2]; }
+        if (shadow) tb_sm_corner(w, n, p[i].a + 8);
         else p[i].a[8] = p[i].a[9] = p[i].a[10] = 0;
         p[i].a[11] = tex ? m->uv[6 * t + 2 * i] : 0; p[i].a[12] = tex ? m->uv[6 * t + 2 * i + 1] : 0;
     }
     int n = tb_lit_clip(p, 3, tmp);
     return n < 3 ? 0 : n;
 }
+// тени: угол далеко за картой нельзя просто обрезать — значения внутри треугольника поедут (пол наполовину чёрный).
+// Такой треугольник делим пополам по самой длинной стороне (значения углов линейны — середина точная), пока все
+// углы не лягут в карту; треугольник целиком за одним краем карты рисуем сразу — он весь на свету
+static void tb_lit_split(const tb_lv *A, const tb_lv *B, const tb_lv *C, const tb_lctx *cx, int depth) {
+    const tb_lv *P[3] = { A, B, C };
+    if ((cx->flags & 1) && !(tb_sm_ok(A->a) && tb_sm_ok(B->a) && tb_sm_ok(C->a))) {
+        double lim = TB_SM_N * 16.0 + 1024;
+        int off = 1;   // весь за одним краем?
+        for (int k = 8; k <= 9 && off; k++)
+            off = (A->a[k] <= -1024 && B->a[k] <= -1024 && C->a[k] <= -1024) || (A->a[k] >= lim && B->a[k] >= lim && C->a[k] >= lim);
+        if (!off && depth < 12) {
+            int e = 0; double best = -1;
+            for (int i = 0; i < 3; i++) {
+                const tb_lv *u = P[i], *v = P[(i + 1) % 3];
+                double dx = u->a[8] - v->a[8], dy = u->a[9] - v->a[9], dz = (u->a[10] - v->a[10]) / 4;
+                double l = dx * dx + dy * dy + dz * dz;
+                if (l > best) { best = l; e = i; }
+            }
+            const tb_lv *u = P[e], *v = P[(e + 1) % 3], *o = P[(e + 2) % 3];
+            tb_lv M;
+            for (int k = 0; k < 3; k++) M.c[k] = (u->c[k] + v->c[k]) * 0.5;
+            for (int k = 0; k < 13; k++) M.a[k] = (u->a[k] + v->a[k]) * 0.5;
+            tb_lit_split(u, &M, o, cx, depth + 1);
+            tb_lit_split(&M, v, o, cx, depth + 1);
+            return;
+        }
+        tb_lv Q[3];
+        for (int i = 0; i < 3; i++) {
+            Q[i] = *P[i];
+            Q[i].a[8] = tb_sm_cl(Q[i].a[8], -1024, lim); Q[i].a[9] = tb_sm_cl(Q[i].a[9], -1024, lim); Q[i].a[10] = tb_sm_cl(Q[i].a[10], 0, 65535);
+        }
+        tb_lit_emit(&Q[0], &Q[1], &Q[2], cx);
+        return;
+    }
+    tb_lit_emit(A, B, C, cx);
+}
 // многоугольник веером на «новые» треугольники (рисует: только по порядку, на одном ядре)
 static void tb_lit_tri_put(const tb_srec *r, long long t, const tb_lv *p, int n) {
     const tb_mesh *m = &tb_meshes[r->id];
     tb_lctx cx = { m, t, m->c[t] & 0xFFFFFF, r->alpha, tb_tex_on(m, t), (tb_sm_live ? 1 : 0) | (tb_fog_on ? 2 : 0) };
-    for (int i = 1; i + 1 < n; i++) tb_lit_emit(&p[0], &p[i], &p[i + 1], &cx);
+    for (int i = 1; i + 1 < n; i++) tb_lit_split(&p[0], &p[i], &p[i + 1], &cx, 0);
 }
 static void tb_lit_tri(const tb_srec *r, long long t, int cull) {
     tb_lv p[12];
