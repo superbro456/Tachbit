@@ -758,8 +758,11 @@ gpu func ao(s: screen, power: dec, radius: dec)
         t0 = (d - screen_depth(s.x + dx * 1.5, s.y + dy * 1.5)) / lat0
         t0 = clamp(t0, -6, 6)
         best = t0
+        // золотой сдвиг шагов: каждая сторона щупает свои расстояния (k·0,618…), вместе — ровно по всей длине, без колец
+        g = k * 0.618034 + 0.5
+        g = g - floor(g)
         count st from 1 to 4
-            q = (st + jit) / 4.0
+            q = (st - 1 + g) / 4.0 * 1.25
             px = rp * q
             ds = screen_depth(s.x + dx * px, s.y + dy * px)
             dd = d - ds
