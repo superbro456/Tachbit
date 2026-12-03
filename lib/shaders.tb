@@ -26,14 +26,16 @@ gpu func spec_light(nx: dec, ny: dec, nz: dec, sx: dec, sy: dec, sz: dec, wx: de
     vy = ey - wy
     vz = ez - wz
     vl = sqrt(vx * vx + vy * vy + vz * vz) + 0.0001
-    hx = sx + vx / vl
-    hy = sy + vy / vl
-    hz = sz + vz / vl
+    // длина (sx, sy, sz) — сила солнца (sun_power): направление отдельно, блик слабее вместе с солнцем
+    sl = sqrt(sx * sx + sy * sy + sz * sz) + 0.0001
+    hx = sx / sl + vx / vl
+    hy = sy / sl + vy / vl
+    hz = sz / sl + vz / vl
     hl = sqrt(hx * hx + hy * hy + hz * hz) + 0.0001
     d = (nx * hx + ny * hy + nz * hz) / hl
     if d < 0
         return 0
-    return pow(d, power)
+    return pow(d, power) * min(sl, 1.0)
 
 // рябь: сумма шума на трёх масштабах (0…1)
 gpu func ripple(x: dec, y: dec, z: dec) gives r: dec
@@ -209,7 +211,7 @@ gpu func pbr(p: pixel, metal: dec, rough: dec, bump: dec, tile: dec, reflect: de
         if nl > 0
             s = pbr_spec(nx, ny, nz, vx, vy, vz, lx, ly, lz, rough)
             c = pbr_vh(vx, vy, vz, lx, ly, lz)
-            sun = (1 - p.amb) * 1.6 * sun_shadow(p.wx, p.wy, p.wz, p.nx, p.ny, p.nz)
+            sun = (1 - p.amb) * 1.6 * min(sl, 1.0) * sun_shadow(p.wx, p.wy, p.wz, p.nx, p.ny, p.nz)
             f = fresnel(fr, c)
             cr = cr + ((1 - f) * kd * ar * nl + f * s) * sun
             f = fresnel(fg, c)
@@ -405,7 +407,7 @@ gpu func sky(p: pixel, zenith_r: dec, zenith_g: dec, zenith_b: dec, sun_size: de
     p.r = mix(zr, 0.85, h)
     p.g = mix(zg, 0.9, h)
     p.b = mix(zb, 0.95, h)
-    d = (vx * p.sx + vy * p.sy + vz * p.sz) / vl
+    d = (vx * p.sx + vy * p.sy + vz * p.sz) / (vl * (sqrt(p.sx * p.sx + p.sy * p.sy + p.sz * p.sz) + 0.0001))
     ss = sun_size
     if ss <= 0
         ss = 0.02
@@ -816,7 +818,7 @@ gpu func sky_mood(p: pixel, top_r: dec, top_g: dec, top_b: dec, hor_r: dec, hor_
         p.r = hor_r * 0.75
         p.g = hor_g * 0.75
         p.b = hor_b * 0.75
-    d = (vx * p.sx + vy * p.sy + vz * p.sz) / vl
+    d = (vx * p.sx + vy * p.sy + vz * p.sz) / (vl * (sqrt(p.sx * p.sx + p.sy * p.sy + p.sz * p.sz) + 0.0001))
     ss = sun_size
     if ss <= 0
         ss = 0.0015

@@ -1,0 +1,43 @@
+// Этап 1 движка: вещи из материалов. Два одинаковых ящика — из дерева и из стали.
+// Вес каждый считает сам (объём × плотность), падают и стоят по своей физике.
+// Мяч из резины прыгает, каменный шар падает и стоит. Пробел — подбросить всех ещё раз.
+use world
+use mood
+
+func main()
+    try window_open(960, 600, "мир: материалы")
+    w = world.new()
+    ground = try world.add_floor(w, 40.0, "камень")
+    a = try world.add_box(w, "ящик", 1.0, 1.0, 1.0, "дерево", -2.5, 3.0, 2.0)
+    b = try world.add_box(w, "ящик", 1.0, 1.0, 1.0, "сталь", -0.8, 3.0, 2.0)
+    c = try world.add_box(w, "кубик", 0.6, 0.6, 0.6, "резина", 0.8, 4.0, 2.0)
+    d = try world.add_box(w, "кубик", 0.6, 0.6, 0.6, "камень", 2.5, 4.0, 2.0)
+    world.set_family(w, a, "ящики")
+    world.set_family(w, b, "ящики")
+    world.set_family(w, c, "кубики")
+    world.set_family(w, d, "кубики")
+    sc = mood.start("день")
+    shadows(20)
+    was = false
+    t = 0.0
+    repeat while window_alive()
+        dt = frame_ms() / 1000.0
+        t += dt
+        space = key_down("space")
+        if space and not was
+            each f in world.families(w)
+                each id in world.family(w, f)
+                    world.push(w, id, 0.0, 6.0, 0.0)
+        was = space
+        world.step(w, dt)
+        mood.update(sc, dt)
+        camera(0.0, 2.5, -6.0, 0.0, 0.8, 2.0)
+        clear_window(rgb(40, 40, 60))
+        mood.draw_sky(sc, 0.0, 2.5, -6.0)
+        world.draw(w)
+        mood.post(sc)
+        y = 12
+        each th in w.things
+            if th.name != "пол"
+                draw_text(12, y, th.name + " (" + th.material + ", " + th.family + "): " + round(th.mass) + " кг", 1, rgb(255, 255, 255))
+                y += 20

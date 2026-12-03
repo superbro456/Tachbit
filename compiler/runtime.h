@@ -220,6 +220,7 @@ typedef struct { char *data; long long len; long long cap; long long size; } tb_
 // ---- TB_LANG_TAB (сделано tools/embed_lang.py, не правь руками) ----
 static const char *const tb_lang_tab[] = {
     "net_ready(связь)  →  yes, если есть что прочитать (не ждёт)", "net_ready(connection)  →  yes if there is something to read (does not wait)",
+    "sun_power(сила 0…1) — сила солнца: 1 — день, 0.15 — лунная ночь, 0 — только фон", "sun_power(strength 0…1) — sun strength: 1 — day, 0.15 — moonlit night, 0 — ambient only",
     "udp_open(5000)  →  гнездо для быстрых сообщений (0 — любой порт)", "udp_open(5000)  →  a socket for fast messages (0 — any port)",
     "udp_send(гнездо, \"127.0.0.1\", 5000, текст)", "udp_send(socket, \"127.0.0.1\", 5000, text)",
     "udp_receive(гнездо)  →  сообщение или \"\" (не ждёт)", "udp_receive(socket)  →  a message or \"\" (does not wait)",
@@ -11478,6 +11479,14 @@ TB_API void tb_light(double dx, double dy, double dz, double amb) {
     if (amb > 1) amb = 1;
     tb_lamb = (int)tb_rnd(amb * 256);
 }
+// сила солнца 0…1 (sun_power): 1 — день, ~0.15 — луна, 0 — только фон. Направление теней не меняется
+TB_API double tb_lpow = 1;
+TB_API void tb_sun_power(double p) {
+    TB_SCENE();
+    if (!(p > 0)) p = 0;
+    if (p > 1) p = 1;
+    tb_lpow = p;
+}
 // нормали треугольников: (b - a) × (c - a), длина 2^14. У куба, где грани по кругу против часовой
 // стрелки снаружи, нормаль смотрит наружу
 static void tb_mesh_normals(tb_mesh *m) {
@@ -11991,7 +12000,7 @@ static void tb_draw_mesh_r(long long id, double x, double y, double z, double R[
         go.rec.r[4 * k + 3] = fabs(T[k]) < 400000 ? (int32_t)tb_rnd(T[k] * 4096) : 0;   // дальше — только старый путь
     }
     // солнце в осях сетки: R^T · L
-    for (int k = 0; k < 3; k++) go.rec.r[12 + k] = (int32_t)tb_rnd((R[0][k] * tb_lt[0] + R[1][k] * tb_lt[1] + R[2][k] * tb_lt[2]) * 16384);
+    for (int k = 0; k < 3; k++) go.rec.r[12 + k] = (int32_t)tb_rnd((R[0][k] * tb_lt[0] + R[1][k] * tb_lt[1] + R[2][k] * tb_lt[2]) * 16384 * tb_lpow);
     go.rec.r[15] = tb_lamb;
     const int32_t *L = go.rec.r + 12;
     if (st == 1) { tb_m3_draw(&go, 0, m->n); return; }
@@ -12337,11 +12346,11 @@ static void tb_lit_corner(const double *P, const double *N, double shine, double
         if (tb_lamb >= 0) {
             double ndl = N[0] * tb_lt[0] + N[1] * tb_lt[1] + N[2] * tb_lt[2];
             if (ndl > 0) {
-                Ds = (1 - amb) * ndl;
+                Ds = (1 - amb) * ndl * tb_lpow;
                 if (shine > 0) {
                     double H[3] = { tb_lt[0] + V[0], tb_lt[1] + V[1], tb_lt[2] + V[2] }, lh = sqrt(H[0] * H[0] + H[1] * H[1] + H[2] * H[2]);
                     double nh = lh > 1e-12 ? (N[0] * H[0] + N[1] * H[1] + N[2] * H[2]) / lh : 0;
-                    if (nh > 0) Ss = shine * pow(nh, hard);
+                    if (nh > 0) Ss = shine * pow(nh, hard) * tb_lpow;
                 }
             }
         }
@@ -13316,7 +13325,7 @@ static void tb_sh_record(tb_mesh *m, float *r, double x, double y, double z, dou
     if (tb_sh_t0 < 0) tb_sh_t0 = (double)tb_time_ms();
     r[27] = (float)(((double)tb_time_ms() - tb_sh_t0) / 1000.0);
     if (tb_lamb < 0) { r[28] = r[29] = r[30] = 0; r[31] = tb_nlamps > 0 ? (float)tb_amb0 : 1; }   // солнца нет: с лампами — фон ночи, без ламп — цвета как есть
-    else { for (int k = 0; k < 3; k++) r[28 + k] = (float)tb_lt[k]; r[31] = tb_lamb / 256.0f; }
+    else { for (int k = 0; k < 3; k++) r[28 + k] = (float)(tb_lt[k] * tb_lpow); r[31] = tb_lamb / 256.0f; }
     for (int k = 0; k < 16; k++) r[32 + k] = m->shv[k];
     tb_sh_world(m, r);
 }
@@ -14732,6 +14741,7 @@ TB_BV(draw_mesh, (long long m, double x, double y, double z, double t, int line)
 TB_BV(mesh_image, (long long m, long long i, int line), tb_mesh_image(m, i))
 TB_BV(mesh_add_uv, (long long m, double x1, double y1, double z1, double u1, double v1, double x2, double y2, double z2, double u2, double v2, double x3, double y3, double z3, double u3, double v3, int line), tb_mesh_add_uv(m, x1, y1, z1, u1, v1, x2, y2, z2, u2, v2, x3, y3, z3, u3, v3))
 TB_BV(sunlight, (double x, double y, double z, double a, int line), tb_light(x, y, z, a))
+TB_BV(sun_power, (double p, int line), tb_sun_power(p))
 TB_BV(draw_mesh_rot, (long long m, double x, double y, double z, double a, double b, double c, int line), tb_draw_mesh_rot(m, x, y, z, a, b, c))
 TB_BV(camera, (double x, double y, double z, double lx, double ly, double lz, int line), tb_camera(x, y, z, lx, ly, lz))
 TB_BV(point_light, (long long n, double x, double y, double z, long long c, double r, int line), tb_point_light(n, x, y, z, c, r))

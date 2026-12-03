@@ -1,0 +1,27 @@
+// мир: вес из объёма и материала, семейства, падение и отскок по материалу
+use world
+
+func main()
+    w = world.new()
+    ground = try world.add_floor(w, 20.0, "камень")
+    a = try world.add_box(w, "ящик", 1.0, 1.0, 1.0, "дерево", -2.0, 2.0, 0.0)
+    b = try world.add_box(w, "ящик", 1.0, 1.0, 1.0, "сталь", 0.0, 2.0, 0.0)
+    c = try world.add_box(w, "мяч", 0.5, 0.5, 0.5, "резина", 2.0, 2.0, 0.0)
+    world.set_family(w, a, "ящики")
+    world.set_family(w, b, "ящики")
+    each t in w.things
+        print(t.name + " " + t.material + ": " + round(t.volume * 1000) + " л, " + round(t.mass) + " кг")
+    print("ящики: " + len(world.family(w, "ящики")) + ", семейства: " + join(world.families(w), ","))
+    try world.set_material(w, a, "камень")
+    print("ящик из камня: " + round(w.things[a].mass) + " кг")
+    x = world.material(w, "золото") else err
+        print("нет: " + err)
+    top = 0.0
+    count i from 1 to 240
+        world.step(w, 1.0 / 60)
+        if i > 60
+            x2, y2, z2 = world.where(w, c)
+            top = max(top, y2)
+    x1, y1, z1 = world.where(w, b)
+    print("сталь стоит на полу: " + (abs(y1) < 0.05))
+    print("резина подпрыгнула выше 0.1 м: " + (top > 0.1))

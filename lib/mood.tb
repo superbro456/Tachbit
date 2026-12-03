@@ -17,6 +17,7 @@ obj Mood
     sun_y: dec
     sun_z: dec
     amb: dec                // свет в тени (0…1)
+    power: dec              // сила солнца (0…1): ночью луна слабая
     top_r: dec              // небо вверху
     top_g: dec
     top_b: dec
@@ -46,15 +47,15 @@ obj Scene
 
 // готовый набор по имени ("день", если имя не знакомо)
 modpub func preset(name: text) gives m: Mood
-    m = Mood(name: "день", sun_x: 0.5, sun_y: 1.0, sun_z: -0.4, amb: 0.45, top_r: 0.22, top_g: 0.42, top_b: 0.85, hor_r: 0.75, hor_g: 0.85, hor_b: 0.95, clouds: 0.5, haze_near: 40.0, haze_far: 125.0, exposure: 1.0, warmth: 0.0, saturation: 1.05, bloom: 0.35, threshold: 0.85, bloom_size: 36.0, ao: 0.7, ao_radius: 0.6)
+    m = Mood(name: "день", sun_x: 0.5, sun_y: 1.0, sun_z: -0.4, amb: 0.45, power: 1.0, top_r: 0.22, top_g: 0.42, top_b: 0.85, hor_r: 0.75, hor_g: 0.85, hor_b: 0.95, clouds: 0.5, haze_near: 40.0, haze_far: 125.0, exposure: 1.0, warmth: 0.0, saturation: 1.05, bloom: 0.35, threshold: 0.85, bloom_size: 36.0, ao: 0.7, ao_radius: 0.6)
     if name == "закат"
-        m = Mood(name: name, sun_x: -0.35, sun_y: 0.1, sun_z: 1.0, amb: 0.45, top_r: 0.16, top_g: 0.14, top_b: 0.32, hor_r: 1.0, hor_g: 0.52, hor_b: 0.26, clouds: 0.7, haze_near: 20.0, haze_far: 110.0, exposure: 1.3, warmth: 0.6, saturation: 1.15, bloom: 0.7, threshold: 0.7, bloom_size: 48.0, ao: 0.9, ao_radius: 0.6)
+        m = Mood(name: name, sun_x: -0.35, sun_y: 0.1, sun_z: 1.0, amb: 0.45, power: 1.0, top_r: 0.16, top_g: 0.14, top_b: 0.32, hor_r: 1.0, hor_g: 0.52, hor_b: 0.26, clouds: 0.7, haze_near: 20.0, haze_far: 110.0, exposure: 1.3, warmth: 0.6, saturation: 1.15, bloom: 0.7, threshold: 0.7, bloom_size: 48.0, ao: 0.9, ao_radius: 0.6)
     if name == "вечер"
-        m = Mood(name: name, sun_x: -0.8, sun_y: 0.22, sun_z: 0.3, amb: 0.25, top_r: 0.07, top_g: 0.09, top_b: 0.24, hor_r: 0.55, hor_g: 0.38, hor_b: 0.52, clouds: 0.5, haze_near: 15.0, haze_far: 120.0, exposure: 1.15, warmth: 0.2, saturation: 1.1, bloom: 0.7, threshold: 0.62, bloom_size: 44.0, ao: 0.9, ao_radius: 0.6)
+        m = Mood(name: name, sun_x: -0.8, sun_y: 0.22, sun_z: 0.3, amb: 0.25, power: 0.75, top_r: 0.07, top_g: 0.09, top_b: 0.24, hor_r: 0.55, hor_g: 0.38, hor_b: 0.52, clouds: 0.5, haze_near: 15.0, haze_far: 120.0, exposure: 1.15, warmth: 0.2, saturation: 1.1, bloom: 0.7, threshold: 0.62, bloom_size: 44.0, ao: 0.9, ao_radius: 0.6)
     if name == "ночь"
-        m = Mood(name: name, sun_x: 0.3, sun_y: 0.8, sun_z: 0.2, amb: 0.12, top_r: 0.01, top_g: 0.02, top_b: 0.06, hor_r: 0.06, hor_g: 0.08, hor_b: 0.16, clouds: 0.2, haze_near: 10.0, haze_far: 90.0, exposure: 1.35, warmth: -0.4, saturation: 0.9, bloom: 0.9, threshold: 0.5, bloom_size: 40.0, ao: 0.8, ao_radius: 0.6)
+        m = Mood(name: name, sun_x: 0.3, sun_y: 0.8, sun_z: 0.2, amb: 0.12, power: 0.2, top_r: 0.01, top_g: 0.02, top_b: 0.06, hor_r: 0.06, hor_g: 0.08, hor_b: 0.16, clouds: 0.2, haze_near: 10.0, haze_far: 90.0, exposure: 1.35, warmth: -0.4, saturation: 0.9, bloom: 0.9, threshold: 0.5, bloom_size: 40.0, ao: 0.8, ao_radius: 0.6)
     if name == "туман"
-        m = Mood(name: name, sun_x: 0.3, sun_y: 1.0, sun_z: 0.2, amb: 0.55, top_r: 0.6, top_g: 0.63, top_b: 0.66, hor_r: 0.75, hor_g: 0.76, hor_b: 0.78, clouds: 0.0, haze_near: 4.0, haze_far: 60.0, exposure: 1.0, warmth: -0.1, saturation: 0.8, bloom: 0.3, threshold: 0.85, bloom_size: 30.0, ao: 0.6, ao_radius: 0.6)
+        m = Mood(name: name, sun_x: 0.3, sun_y: 1.0, sun_z: 0.2, amb: 0.55, power: 1.0, top_r: 0.6, top_g: 0.63, top_b: 0.66, hor_r: 0.75, hor_g: 0.76, hor_b: 0.78, clouds: 0.0, haze_near: 4.0, haze_far: 60.0, exposure: 1.0, warmth: -0.1, saturation: 0.8, bloom: 0.3, threshold: 0.85, bloom_size: 30.0, ao: 0.6, ao_radius: 0.6)
 
 modpub func names() gives n: list text
     n = ["день", "закат", "вечер", "ночь", "туман"]
@@ -106,6 +107,7 @@ modpub func post(sc: Scene)
 func apply(sc: Scene)
     m = sc.now
     sunlight(m.sun_x, m.sun_y, m.sun_z, m.amb)
+    sun_power(m.power)
     shader_set(sc.sky, "top_r", m.top_r)
     shader_set(sc.sky, "top_g", m.top_g)
     shader_set(sc.sky, "top_b", m.top_b)
@@ -141,6 +143,7 @@ func blend(a: Mood, b: Mood, k: dec) gives m: Mood
     m.sun_y = mixd(a.sun_y, b.sun_y, k)
     m.sun_z = mixd(a.sun_z, b.sun_z, k)
     m.amb = mixd(a.amb, b.amb, k)
+    m.power = mixd(a.power, b.power, k)
     m.top_r = mixd(a.top_r, b.top_r, k)
     m.top_g = mixd(a.top_g, b.top_g, k)
     m.top_b = mixd(a.top_b, b.top_b, k)

@@ -1,0 +1,227 @@
+// world — мир движка: вещи, материалы, семейства. Обычная библиотека на Tachbit, без новых слов.
+// Вещь = модель + материал. Вес вещь считает сама: объём модели × плотность материала.
+// Физика (тяжесть, удары, трение, отскок) берётся из материала, а не задаётся руками.
+//
+//   use world
+//   func main()
+//       try window_open(960, 600, "мир")
+//       w = world.new()
+//       world.add_floor(w, 40.0, "камень")
+//       a = world.add_box(w, "ящик", 1.0, 1.0, 1.0, "дерево", -1.5, 3.0, 0.0)
+//       b = world.add_box(w, "ящик", 1.0, 1.0, 1.0, "сталь", 1.5, 3.0, 0.0)
+//       world.set_family(w, a, "ящики")
+//       world.set_family(w, b, "ящики")
+//       repeat while window_alive()
+//           world.step(w, frame_ms() / 1000.0)
+//           world.draw(w)
+//
+// Своя модель: md = try model.load("бочка.glb"), model.fit(md, 1.2),
+// id = world.add_model(w, "бочка", md, "дерево", x, y, z). Сетки делаются при первом world.draw.
+// Единицы: 1 = 1 метр, вес в килограммах.
+// Материалы: "сталь", "дерево", "камень", "резина" (их поля можно менять: world.material(w, "сталь")).
+// Свой материал: world.add_material(w, Material(name: "лёд", density: 917.0, ...)).
+
+use physics
+use model
+
+obj Material
+    name: text
+    density: dec        // плотность, кг на кубометр
+    strength: dec       // прочность 0…1: как трудно сломать (1 — не ломается)
+    friction: dec       // трение 0…1 (0 — лёд)
+    bounce: dec         // отскок 0…1 (1 — резиновый мяч)
+    burns: bool         // горит ли
+    color: int          // цвет вещи, если у модели нет своего
+    shine: dec          // блеск 0…1
+
+obj Thing
+    name: text
+    family: text        // "" — без семейства
+    material: text
+    md: Model
+    w: dec              // размеры модели (ширина, высота, глубина)
+    h: dec
+    d: dec
+    volume: dec         // объём, кубометры
+    mass: dec           // вес, кг (0 — неподвижная: пол, стена)
+    body: int           // тело в физике
+    yaw: dec            // поворот вокруг вертикали, градусы
+    alive: bool
+    built: bool         // сетки уже сделаны (при первом draw)
+
+obj Realm
+    phys: World
+    things: list Thing
+    materials: list Material
+
+// новый мир: тяжесть вниз, четыре материала
+modpub func new() gives r: Realm
+    r = Realm(phys: physics.world())
+    // плотности настоящие: сосна ~500, дуб ~700, сталь 7850, гранит 2700, резина ~1100
+    r.materials.add(Material(name: "сталь", density: 7850.0, strength: 1.0, friction: 0.4, bounce: 0.2, burns: false, color: rgb(150, 156, 166), shine: 0.8))
+    r.materials.add(Material(name: "дерево", density: 600.0, strength: 0.4, friction: 0.5, bounce: 0.3, burns: true, color: rgb(156, 108, 62), shine: 0.1))
+    r.materials.add(Material(name: "камень", density: 2700.0, strength: 0.7, friction: 0.6, bounce: 0.1, burns: false, color: rgb(128, 123, 116), shine: 0.15))
+    r.materials.add(Material(name: "резина", density: 1100.0, strength: 1.0, friction: 0.9, bounce: 0.8, burns: false, color: rgb(46, 46, 52), shine: 0.25))
+
+// материал по имени (поля можно менять до добавления вещей); нет такого — ошибка
+modpub func material(r: Realm, name: text) gives m: Material
+    each x in r.materials
+        if x.name == name
+            m = x
+            return
+    fail "world: нет материала «" + name + "» (есть: " + join(material_names(r), ", ") + ")"
+
+modpub func material_names(r: Realm) gives n: list text
+    each x in r.materials
+        n.add(x.name)
+
+// свой материал (или заменить с тем же именем)
+modpub func add_material(r: Realm, m: Material)
+    count i from 0 to len(r.materials) - 1
+        if r.materials[i].name == m.name
+            r.materials[i] = m
+            return
+    r.materials.add(m)
+
+// вещь из готовой модели (после model.load и model.fit). Низ модели — на y, середина — x, z.
+// Вес — сам: объём × плотность. Возвращает номер вещи
+modpub func add_model(r: Realm, name: text, md: Model, mat: text, x: dec, y: dec, z: dec) gives id: int
+    m = try material(r, mat)
+    t = Thing(name: name, material: mat, md: md, alive: true)
+    t.w, t.h, t.d = model.size(md)
+    t.volume = volume_of(md)
+    t.mass = t.volume * m.density
+    cx = (md.min_x + md.max_x) / 2
+    cz = (md.min_z + md.max_z) / 2
+    t.body = physics.add_box(r.phys, x + cx, y + t.h / 2, z + cz, t.w / 2, t.h / 2, t.d / 2, t.mass)
+    put_material(r, t.body, m)
+    id = len(r.things)
+    r.things.add(t)
+
+// вещь-коробка без файла: ширина, высота, глубина; цвет — от материала
+modpub func add_box(r: Realm, name: text, w: dec, h: dec, d: dec, mat: text, x: dec, y: dec, z: dec) gives id: int
+    m = try material(r, mat)
+    md = try model.parse_obj(box_obj(w, h, d), "")
+    model.paint(md, m.color)
+    id = try add_model(r, name, md, mat, x, y, z)
+
+// пол: неподвижная плита size × size, верх на y = 0
+modpub func add_floor(r: Realm, size: dec, mat: text) gives id: int
+    id = try add_box(r, "пол", size, 0.2, size, mat, 0.0, -0.2, 0.0)
+    make_fixed(r, id)
+
+// вещь больше не двигается (пол, стена, дом); вес остаётся для справки
+modpub func make_fixed(r: Realm, id: int)
+    r.phys.bodies[r.things[id].body].mass = 0.0
+
+// поменять материал: вес, трение, отскок, блеск — всё следом
+modpub func set_material(r: Realm, id: int, mat: text)
+    m = try material(r, mat)
+    t = r.things[id]
+    t.material = mat
+    b = r.phys.bodies[t.body]
+    if b.mass > 0.0
+        b.mass = t.volume * m.density
+    t.mass = t.volume * m.density
+    put_material(r, t.body, m)
+    put_look(t, m)
+
+// ---------- семейства: общее имя для похожих вещей ----------
+
+modpub func set_family(r: Realm, id: int, fam: text)
+    r.things[id].family = fam
+
+// все вещи семейства (номера)
+modpub func family(r: Realm, fam: text) gives ids: list int
+    count i from 0 to len(r.things) - 1
+        if r.things[i].family == fam and r.things[i].alive
+            ids.add(i)
+
+// все имена семейств, без повторов
+modpub func families(r: Realm) gives names: list text
+    each t in r.things
+        if t.family != "" and not has(names, t.family)
+            names.add(t.family)
+
+// ---------- каждый кадр ----------
+
+modpub func step(r: Realm, dt: dec)
+    if dt > 0.1
+        dt = 0.1
+    physics.step(r.phys, dt)
+
+modpub func draw(r: Realm)
+    each t in r.things
+        if t.alive
+            if not t.built
+                // сетки для видеокарты — при первом рисовании (окно уже открыто)
+                model.build(t.md)
+                t.built = true
+                put_look(t, material(r, t.material) or r.materials[0])
+            b = r.phys.bodies[t.body]
+            model.draw(t.md, b.x - (t.md.min_x + t.md.max_x) / 2, b.y - t.h / 2, b.z - (t.md.min_z + t.md.max_z) / 2, t.yaw, 0.0, 0.0)
+
+// толкнуть вещь: прибавить скорость (прыжок, удар); неподвижные не двигаются
+modpub func push(r: Realm, id: int, vx: dec, vy: dec, vz: dec)
+    physics.push(r.phys, r.things[id].body, vx, vy, vz)
+
+// где вещь сейчас: середина низа (там, куда её ставили)
+modpub func where(r: Realm, id: int) gives x: dec, y: dec, z: dec
+    t = r.things[id]
+    b = r.phys.bodies[t.body]
+    x = b.x - (t.md.min_x + t.md.max_x) / 2
+    y = b.y - t.h / 2
+    z = b.z - (t.md.min_z + t.md.max_z) / 2
+
+// ---------- внутри ----------
+
+func put_look(t: Thing, m: Material)
+    if not t.built
+        return
+    each p in t.md.parts
+        if p.mesh >= 0
+            mesh_shine(p.mesh, m.shine)
+
+func put_material(r: Realm, body: int, m: Material)
+    b = r.phys.bodies[body]
+    b.friction = m.friction
+    b.bounce = m.bounce
+
+// объём замкнутой модели: сумма пирамид от начала координат до каждого треугольника.
+// Модель с дырками (не замкнутая) даёт ерунду — тогда берём коробку вокруг неё × 0.6
+func volume_of(md: Model) gives v: dec
+    v = 0.0
+    each p in md.parts
+        i = 0
+        repeat while i + 8 < len(p.pos)
+            ax = p.pos[i]
+            ay = p.pos[i + 1]
+            az = p.pos[i + 2]
+            bx = p.pos[i + 3]
+            by = p.pos[i + 4]
+            bz = p.pos[i + 5]
+            cx = p.pos[i + 6]
+            cy = p.pos[i + 7]
+            cz = p.pos[i + 8]
+            v += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)
+            i += 9
+    v = abs(v) / 6
+    w, h, d = model.size(md)
+    boxv = w * h * d
+    if v < boxv * 0.02 or v > boxv * 1.001
+        v = boxv * 0.6
+
+func box_obj(w: dec, h: dec, d: dec) gives s: text
+    x = w / 2
+    z = d / 2
+    s = ""
+    each c in [[-x, 0.0, -z], [x, 0.0, -z], [x, 0.0, z], [-x, 0.0, z], [-x, h, -z], [x, h, -z], [x, h, z], [-x, h, z]]
+        s += "v " + c[0] + " " + c[1] + " " + c[2] + "\n"
+    // грани против часовой стрелки, если смотреть снаружи (в осях OBJ, z к зрителю)
+    s += "f 1 2 3 4\nf 5 8 7 6\nf 1 5 6 2\nf 3 7 8 4\nf 2 6 7 3\nf 4 8 5 1\n"
+
+func has(xs: list text, s: text) gives yes: bool
+    yes = false
+    each x in xs
+        if x == s
+            yes = true

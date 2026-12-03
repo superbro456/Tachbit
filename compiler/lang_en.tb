@@ -4,6 +4,8 @@ modpub func en_pairs()
     p = list text
     p.add("net_ready(связь)  →  yes, если есть что прочитать (не ждёт)")
     p.add("net_ready(connection)  →  yes if there is something to read (does not wait)")
+    p.add("sun_power(сила 0…1) — сила солнца: 1 — день, 0.15 — лунная ночь, 0 — только фон")
+    p.add("sun_power(strength 0…1) — sun strength: 1 — day, 0.15 — moonlit night, 0 — ambient only")
     p.add("udp_open(5000)  →  гнездо для быстрых сообщений (0 — любой порт)")
     p.add("udp_open(5000)  →  a socket for fast messages (0 — any port)")
     p.add("udp_send(гнездо, \"127.0.0.1\", 5000, текст)")
