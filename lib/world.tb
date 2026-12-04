@@ -15,6 +15,14 @@
 //           world.step(w, frame_ms() / 1000.0)
 //           world.draw(w)
 //
+// Умения (этап 2): напиши в главном файле функции с готовыми именами — движок сам их зовёт:
+//   func on_start(w: Realm, id: int)                         — вещь появилась (перед первым шагом)
+//   func on_frame(w: Realm, id: int, dt: dec)                — каждый кадр
+//   func on_click(w: Realm, id: int)                         — по вещи кликнули мышью
+//   func on_hit(w: Realm, id: int, other: int, speed: dec)   — вещь ударилась (other — во что, −1 — не вещь)
+// Одна функция на всех; для семейства пиши  if world.is(w, id, "ящики")  — код один раз на всё семейство.
+// Чтобы работал клик, ставь камеру через world.view(w, ...) (как camera, но мир её запоминает).
+//
 // Своя модель: md = try model.load("бочка.glb"), model.fit(md, 1.2),
 // id = world.add_model(w, "бочка", md, "дерево", x, y, z). Сетки делаются при первом world.draw.
 // Единицы: 1 = 1 метр, вес в килограммах.
@@ -48,15 +56,27 @@ obj Thing
     yaw: dec            // поворот вокруг вертикали, градусы
     alive: bool
     built: bool         // сетки уже сделаны (при первом draw)
+    started: bool       // on_start уже позвали
 
 obj Realm
     phys: World
     things: list Thing
     materials: list Material
+    // камера (world.view) — для клика мышью
+    cx: dec
+    cy: dec
+    cz: dec
+    lx: dec
+    ly: dec
+    lz: dec
+    has_cam: bool
+    was_down: bool
+    clicked: int        // по какой вещи кликнули в этом кадре (−1 — ни по какой)
+    time: dec           // сколько секунд идёт мир
 
 // новый мир: тяжесть вниз, четыре материала
 modpub func new() gives r: Realm
-    r = Realm(phys: physics.world())
+    r = Realm(phys: physics.world(), clicked: -1)
     // плотности настоящие: сосна ~500, дуб ~700, сталь 7850, гранит 2700, резина ~1100
     r.materials.add(Material(name: "сталь", density: 7850.0, strength: 1.0, friction: 0.4, bounce: 0.2, burns: false, color: rgb(150, 156, 166), shine: 0.8))
     r.materials.add(Material(name: "дерево", density: 600.0, strength: 0.4, friction: 0.5, bounce: 0.3, burns: true, color: rgb(156, 108, 62), shine: 0.1))
@@ -145,10 +165,107 @@ modpub func families(r: Realm) gives names: list text
 
 // ---------- каждый кадр ----------
 
+// шаг мира: умения (on_start, on_click, on_frame), физика, удары (on_hit)
 modpub func step(r: Realm, dt: dec)
     if dt > 0.1
         dt = 0.1
+    r.time += dt
+    count i from 0 to len(r.things) - 1
+        if r.things[i].alive and not r.things[i].started
+            r.things[i].started = true
+            on_start(r, i)
+    // клик: кнопку только что нажали — луч из камеры через мышь, ближайшая вещь
+    down = mouse_down()
+    r.clicked = -1
+    if down and not r.was_down and r.has_cam
+        r.clicked = pick(r, mouse_x(), mouse_y())
+        if r.clicked >= 0
+            on_click(r, r.clicked)
+    r.was_down = down
+    count i from 0 to len(r.things) - 1
+        if r.things[i].alive
+            on_frame(r, i, dt)
     physics.step(r.phys, dt)
+    // удары: каждая вещь узнаёт, обо что ударилась и как сильно (скорость сближения, м/с)
+    each h in r.phys.hits
+        a = thing_of(r, h.a)
+        b = thing_of(r, h.b)
+        if a >= 0
+            on_hit(r, a, b, h.speed)
+        if b >= 0
+            on_hit(r, b, a, h.speed)
+
+// ---------- умения по умолчанию: ничего не делают. Свои — в главном файле с теми же именами ----------
+
+func on_start(r: Realm, id: int)
+    return
+
+func on_frame(r: Realm, id: int, dt: dec)
+    return
+
+func on_click(r: Realm, id: int)
+    return
+
+func on_hit(r: Realm, id: int, other: int, speed: dec)
+    return
+
+// вещь из этого семейства?
+modpub func is(r: Realm, id: int, fam: text) gives yes: bool
+    yes = id >= 0 and id < len(r.things) and r.things[id].family == fam
+
+// камера, которую мир запоминает (для клика): те же числа, что у camera(x, y, z, куда x, y, z)
+modpub func view(r: Realm, x: dec, y: dec, z: dec, lx: dec, ly: dec, lz: dec)
+    r.cx = x
+    r.cy = y
+    r.cz = z
+    r.lx = lx
+    r.ly = ly
+    r.lz = lz
+    r.has_cam = true
+    camera(x, y, z, lx, ly, lz)
+
+// какая вещь под точкой экрана (mx, my): ближайшая по лучу из камеры; −1 — никакая (пол тоже вещь)
+modpub func pick(r: Realm, mx: int, my: int) gives id: int
+    id = -1
+    fx = r.lx - r.cx
+    fy = r.ly - r.cy
+    fz = r.lz - r.cz
+    fl = sqrt(fx * fx + fy * fy + fz * fz)
+    if fl < 0.000001
+        return
+    fx = fx / fl
+    fy = fy / fl
+    fz = fz / fl
+    // вправо = вверх × вперёд, вверх = вперёд × вправо (обзор 60° по высоте)
+    rx = fz
+    rz = -fx
+    rl = sqrt(rx * rx + rz * rz)
+    if rl < 0.000001
+        rx = 1.0
+        rz = 0.0
+        rl = 1.0
+    rx = rx / rl
+    rz = rz / rl
+    ux = -fy * rz
+    uy = fz * rx - fx * rz
+    uz = fy * rx
+    ww = window_w() * 1.0
+    hh = window_h() * 1.0
+    f = hh * 0.866
+    sx = mx - ww / 2
+    sy = hh / 2 - my
+    dx = fx * f + rx * sx + ux * sy
+    dy = fy * f + uy * sy
+    dz = fz * f + rz * sx + uz * sy
+    best = 1000000.0
+    count i from 0 to len(r.things) - 1
+        t = r.things[i]
+        if t.alive
+            b = r.phys.bodies[t.body]
+            d = ray_box(r.cx, r.cy, r.cz, dx, dy, dz, b.x, b.y, b.z, t.w / 2, t.h / 2, t.d / 2)
+            if d >= 0 and d < best
+                best = d
+                id = i
 
 modpub func draw(r: Realm)
     each t in r.things
@@ -165,6 +282,15 @@ modpub func draw(r: Realm)
 modpub func push(r: Realm, id: int, vx: dec, vy: dec, vz: dec)
     physics.push(r.phys, r.things[id].body, vx, vy, vz)
 
+// поставить вещь в точку (середина низа) и остановить
+modpub func place(r: Realm, id: int, x: dec, y: dec, z: dec)
+    t = r.things[id]
+    physics.place(r.phys, t.body, x + (t.md.min_x + t.md.max_x) / 2, y + t.h / 2, z + (t.md.min_z + t.md.max_z) / 2)
+    b = r.phys.bodies[t.body]
+    b.vx = 0.0
+    b.vy = 0.0
+    b.vz = 0.0
+
 // где вещь сейчас: середина низа (там, куда её ставили)
 modpub func where(r: Realm, id: int) gives x: dec, y: dec, z: dec
     t = r.things[id]
@@ -174,6 +300,43 @@ modpub func where(r: Realm, id: int) gives x: dec, y: dec, z: dec
     z = b.z - (t.md.min_z + t.md.max_z) / 2
 
 // ---------- внутри ----------
+
+// номер вещи по телу физики (−1 — тело не вещь)
+func thing_of(r: Realm, body: int) gives id: int
+    id = -1
+    count i from 0 to len(r.things) - 1
+        if r.things[i].body == body
+            id = i
+            return
+
+// луч (o + t·d) и коробка с серединой c и половинами h: t входа или −1
+func ray_box(ox: dec, oy: dec, oz: dec, dx: dec, dy: dec, dz: dec, cx: dec, cy: dec, cz: dec, hx: dec, hy: dec, hz: dec) gives t: dec
+    t0 = -1000000.0
+    t1 = 1000000.0
+    ok = true
+    count k from 0 to 2
+        o = ox - cx
+        d = dx
+        h = hx
+        if k == 1
+            o = oy - cy
+            d = dy
+            h = hy
+        if k == 2
+            o = oz - cz
+            d = dz
+            h = hz
+        if abs(d) < 0.0000001
+            if abs(o) > h
+                ok = false
+        else
+            a = (-h - o) / d
+            b = (h - o) / d
+            t0 = max(t0, min(a, b))
+            t1 = min(t1, max(a, b))
+    t = -1.0
+    if ok and t0 <= t1 and t1 > 0
+        t = max(t0, 0.0)
 
 func put_look(t: Thing, m: Material)
     if not t.built

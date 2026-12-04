@@ -1,0 +1,79 @@
+// Этап 2 движка: умения вещей. Код написан один раз на семейство, движок сам зовёт его.
+// Клик по ящику — он прыгает; клик по кубику — прыгает вбок и крутится. От сильного удара вещь поворачивается.
+// Упавшие с пола возвращаются сами. Мышь — клик, R — бросить всех заново.
+use world
+use mood
+
+shared hits = int 0
+shared clicks = int 0
+
+// вещь появилась: кубики стоят под случайным углом
+func on_start(w: Realm, id: int)
+    if world.is(w, id, "кубики")
+        w.things[id].yaw = random(0, 89) * 1.0
+
+// клик мышью: одно правило на всё семейство
+func on_click(w: Realm, id: int)
+    clicks += 1
+    if world.is(w, id, "ящики")
+        world.push(w, id, 0.0, 6.0, 0.0)
+    if world.is(w, id, "кубики")
+        world.push(w, id, 1.5, 5.0, 0.0)
+        w.things[id].yaw += 30.0
+
+// удар: сильный (быстрее 2 м/с) — вещь чуть поворачивается
+func on_hit(w: Realm, id: int, other: int, speed: dec)
+    if speed > 2.0 and other >= 0
+        hits += 1
+        if not world.is(w, id, "")
+            w.things[id].yaw += speed * 4.0
+
+// каждый кадр: упавшую с пола вернуть наверх
+func on_frame(w: Realm, id: int, dt: dec)
+    x, y, z = world.where(w, id)
+    if y < -5.0
+        world.place(w, id, 0.0, 4.0, 2.0)
+
+func main()
+    window_sharp()
+    try window_open(960, 600, "умения вещей")
+    w = world.new()
+    ground = try world.add_floor(w, 12.0, "камень")
+    a = try world.add_box(w, "ящик", 1.0, 1.0, 1.0, "дерево", -2.5, 3.0, 2.0)
+    b = try world.add_box(w, "ящик", 1.0, 1.0, 1.0, "сталь", -0.8, 3.0, 2.0)
+    c = try world.add_box(w, "кубик", 0.6, 0.6, 0.6, "резина", 0.8, 4.0, 2.0)
+    d = try world.add_box(w, "кубик", 0.6, 0.6, 0.6, "камень", 2.5, 4.0, 2.0)
+    world.set_family(w, a, "ящики")
+    world.set_family(w, b, "ящики")
+    world.set_family(w, c, "кубики")
+    world.set_family(w, d, "кубики")
+    sc = mood.start("день")
+    shadows(20)
+    // shot — для проверки без мыши: на 30-м кадре «кликнуть» по стальному ящику, на 90-м сохранить кадр
+    shot = len(args()) > 0 and args()[0] == "shot"
+    frames = 0
+    repeat while window_alive()
+        dt = frame_ms() / 1000.0
+        if shot
+            dt = 1.0 / 60
+        if key_down("r")
+            each f in world.families(w)
+                each id in world.family(w, f)
+                    world.push(w, id, 0.0, 7.0, 0.0)
+        world.step(w, dt)
+        if shot and frames == 30
+            on_click(w, b)
+        mood.update(sc, dt)
+        world.view(w, 0.0, 2.5, -6.0, 0.0, 0.8, 2.0)
+        clear_window(rgb(40, 40, 60))
+        mood.draw_sky(sc, 0.0, 2.5, -6.0)
+        world.draw(w)
+        mood.post(sc)
+        z = round(window_scale())
+        draw_text(12 * z, 12 * z, "клик по ящику или кубику; R — подбросить всех", z, rgb(255, 255, 255))
+        draw_text(12 * z, 32 * z, "кликов: " + clicks + "   сильных ударов: " + hits, z, rgb(255, 255, 255))
+        frames += 1
+        if shot and frames == 42
+            save_frame("abilities_demo.png")
+        if shot and frames > 42
+            stop

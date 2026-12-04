@@ -1,0 +1,8 @@
+// on_tick есть в главном файле — движок зовёт её; on_done нет — остаётся своя из движка
+use engine
+
+func on_tick(i: int)
+    print("программа: тик " + i)
+
+func main()
+    engine.go(2)

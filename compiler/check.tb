@@ -219,6 +219,12 @@ func find_func_in(c: Comp, name: text, mod: text)
 func find_func(c: Comp, name: text)
     own = find_func_in(c, name, c.cur_mod)
     if own >= 0
+        // умение: библиотека зовёт свою пустую on_click (on_start, on_hit ...), а если в главном файле
+        // программы есть функция с тем же именем — зовётся она (код вещей пишет программист, движок его вызывает)
+        if starts_with(name, "on_") and c.cur_mod != c.main_mod and c.main_mod != ""
+            mine = find_func_in(c, name, c.main_mod)
+            if mine >= 0
+                return mine
         return own
     found = -1
     count i from 0 to len(c.funcs) - 1
@@ -2981,6 +2987,7 @@ modpub func check(c: Comp, program: Node)
     main_mod = ""
     if len(program.kids) > 0
         main_mod = program.kids[0].mod
+    c.main_mod = main_mod
     each top in program.kids
         if not is_module(c, top.mod)
             c.all_mods.add(top.mod)

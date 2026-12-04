@@ -1,0 +1,11 @@
+// движок зовёт умения: свои пустые, если программа их не написала
+modpub func go(n: int)
+    count i from 1 to n
+        on_tick(i)
+    on_done(n)
+
+func on_tick(i: int)
+    print("движок: тик " + i)
+
+func on_done(n: int)
+    print("движок: готово")

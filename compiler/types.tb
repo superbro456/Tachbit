@@ -137,6 +137,7 @@ obj Comp
     uses: list Use
     all_mods: list text
     cur_mod: text
+    main_mod: text       // главный файл программы: его функции on_... заменяют умения библиотек
     vars: list Var
     depth: int
     var_base: int
