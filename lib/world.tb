@@ -57,6 +57,9 @@ obj Thing
     alive: bool
     built: bool         // сетки уже сделаны (при первом draw)
     started: bool       // on_start уже позвали
+    ball: bool          // шар: катится (pitch, roll крутятся от скорости)
+    pitch: dec
+    roll: dec
 
 obj Realm
     phys: World
@@ -106,14 +109,27 @@ modpub func add_material(r: Realm, m: Material)
 // вещь из готовой модели (после model.load и model.fit). Низ модели — на y, середина — x, z.
 // Вес — сам: объём × плотность. Возвращает номер вещи
 modpub func add_model(r: Realm, name: text, md: Model, mat: text, x: dec, y: dec, z: dec) gives id: int
+    id = try make_thing(r, name, md, mat, x, y, z, false)
+
+// шар радиуса rad: катится; резиновый прыгает, каменный падает и лежит (отскок и трение — от материала)
+modpub func add_ball(r: Realm, name: text, rad: dec, mat: text, x: dec, y: dec, z: dec) gives id: int
     m = try material(r, mat)
-    t = Thing(name: name, material: mat, md: md, alive: true)
+    md = try model.parse_obj(ball_obj(rad, 24), "")
+    model.paint(md, m.color)
+    id = try make_thing(r, name, md, mat, x, y, z, true)
+
+func make_thing(r: Realm, name: text, md: Model, mat: text, x: dec, y: dec, z: dec, ball: bool) gives id: int
+    m = try material(r, mat)
+    t = Thing(name: name, material: mat, md: md, alive: true, ball: ball)
     t.w, t.h, t.d = model.size(md)
     t.volume = volume_of(md)
     t.mass = t.volume * m.density
     cx = (md.min_x + md.max_x) / 2
     cz = (md.min_z + md.max_z) / 2
-    t.body = physics.add_box(r.phys, x + cx, y + t.h / 2, z + cz, t.w / 2, t.h / 2, t.d / 2, t.mass)
+    if ball
+        t.body = physics.add_sphere(r.phys, x + cx, y + t.h / 2, z + cz, t.h / 2, t.mass)
+    else
+        t.body = physics.add_box(r.phys, x + cx, y + t.h / 2, z + cz, t.w / 2, t.h / 2, t.d / 2, t.mass)
     put_material(r, t.body, m)
     id = len(r.things)
     r.things.add(t)
@@ -186,6 +202,12 @@ modpub func step(r: Realm, dt: dec)
         if r.things[i].alive
             on_frame(r, i, dt)
     physics.step(r.phys, dt)
+    // шары крутятся от скорости: путь / радиус = угол (в градусах)
+    each t in r.things
+        if t.ball and t.alive
+            b = r.phys.bodies[t.body]
+            t.pitch += b.vz / (t.h / 2) * dt * 57.29578
+            t.roll -= b.vx / (t.h / 2) * dt * 57.29578
     // удары: каждая вещь узнаёт, обо что ударилась и как сильно (скорость сближения, м/с)
     each h in r.phys.hits
         a = thing_of(r, h.a)
@@ -276,7 +298,7 @@ modpub func draw(r: Realm)
                 t.built = true
                 put_look(t, material(r, t.material) or r.materials[0])
             b = r.phys.bodies[t.body]
-            model.draw(t.md, b.x - (t.md.min_x + t.md.max_x) / 2, b.y - t.h / 2, b.z - (t.md.min_z + t.md.max_z) / 2, t.yaw, 0.0, 0.0)
+            model.draw(t.md, b.x - (t.md.min_x + t.md.max_x) / 2, b.y - (t.md.min_y + t.md.max_y) / 2, b.z - (t.md.min_z + t.md.max_z) / 2, t.yaw, t.pitch, t.roll)
 
 // толкнуть вещь: прибавить скорость (прыжок, удар); неподвижные не двигаются
 modpub func push(r: Realm, id: int, vx: dec, vy: dec, vz: dec)
@@ -344,6 +366,8 @@ func put_look(t: Thing, m: Material)
     each p in t.md.parts
         if p.mesh >= 0
             mesh_shine(p.mesh, m.shine)
+            if t.ball
+                mesh_smooth(p.mesh, true)
 
 func put_material(r: Realm, body: int, m: Material)
     b = r.phys.bodies[body]
@@ -382,6 +406,31 @@ func box_obj(w: dec, h: dec, d: dec) gives s: text
         s += "v " + c[0] + " " + c[1] + " " + c[2] + "\n"
     // грани против часовой стрелки, если смотреть снаружи (в осях OBJ, z к зрителю)
     s += "f 1 2 3 4\nf 5 8 7 6\nf 1 5 6 2\nf 3 7 8 4\nf 2 6 7 3\nf 4 8 5 1\n"
+
+// шар с серединой в нуле: n полос по высоте, 2n по кругу; грани наружу (как у box_obj)
+func ball_obj(rad: dec, n: int) gives s: text
+    s = ""
+    s += "v 0 " + rad + " 0\n"
+    count i from 1 to n - 1
+        a = pi() * i / n
+        count j from 0 to 2 * n - 1
+            b = pi() * j / n
+            s += "v " + rad * sin(a) * cos(b) + " " + rad * cos(a) + " " + rad * sin(a) * sin(b) + "\n"
+    s += "v 0 " + (-rad) + " 0\n"
+    k = 2 * n
+    last = 2 + (n - 1) * k
+    count j from 0 to k - 1
+        j2 = (j + 1) % k
+        s += "f 1 " + (2 + j2) + " " + (2 + j) + "\n"
+        s += "f " + last + " " + (2 + (n - 2) * k + j) + " " + (2 + (n - 2) * k + j2) + "\n"
+    count i from 0 to n - 3
+        count j from 0 to k - 1
+            j2 = (j + 1) % k
+            a = 2 + i * k + j
+            b = 2 + i * k + j2
+            c = 2 + (i + 1) * k + j
+            d = 2 + (i + 1) * k + j2
+            s += "f " + a + " " + b + " " + d + " " + c + "\n"
 
 func has(xs: list text, s: text) gives yes: bool
     yes = false

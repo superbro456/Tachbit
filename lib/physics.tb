@@ -299,6 +299,9 @@ func collide(w: World, ia: int, ib: int)
     ty /= tl
     tz /= tl
     mu = sqrt(a.friction * b.friction)
+    // шар катится, а не скользит: держит его только сопротивление качению (малая доля трения)
+    if a.ball or b.ball
+        mu = mu * 0.04
     jt = min(tl / ws, j * mu)
     a.vx += jt * tx * wa
     a.vy += jt * ty * wa

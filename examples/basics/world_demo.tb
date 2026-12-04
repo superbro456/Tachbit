@@ -1,6 +1,6 @@
 // Этап 1 движка: вещи из материалов. Два одинаковых ящика — из дерева и из стали.
 // Вес каждый считает сам (объём × плотность), падают и стоят по своей физике.
-// Мяч из резины прыгает, каменный шар падает и стоит. Пробел — подбросить всех ещё раз.
+// Мяч из резины прыгает, каменный шар падает и стоит. Пробел — подбросить всех ещё раз, K — катнуть шары.
 use world
 use mood
 
@@ -11,12 +11,12 @@ func main()
     ground = try world.add_floor(w, 40.0, "камень")
     a = try world.add_box(w, "ящик", 1.0, 1.0, 1.0, "дерево", -2.5, 3.0, 2.0)
     b = try world.add_box(w, "ящик", 1.0, 1.0, 1.0, "сталь", -0.8, 3.0, 2.0)
-    c = try world.add_box(w, "кубик", 0.6, 0.6, 0.6, "резина", 0.8, 4.0, 2.0)
-    d = try world.add_box(w, "кубик", 0.6, 0.6, 0.6, "камень", 2.5, 4.0, 2.0)
+    c = try world.add_ball(w, "мяч", 0.35, "резина", 0.8, 4.0, 2.0)
+    d = try world.add_ball(w, "шар", 0.35, "камень", 2.5, 4.0, 2.0)
     world.set_family(w, a, "ящики")
     world.set_family(w, b, "ящики")
-    world.set_family(w, c, "кубики")
-    world.set_family(w, d, "кубики")
+    world.set_family(w, c, "шары")
+    world.set_family(w, d, "шары")
     sc = mood.start("день")
     shadows(20)
     was = false
@@ -30,6 +30,9 @@ func main()
                 each id in world.family(w, f)
                     world.push(w, id, 0.0, 6.0, 0.0)
         was = space
+        if key_down("k")
+            each id in world.family(w, "шары")
+                world.push(w, id, 0.0, 0.0, 0.2)
         world.step(w, dt)
         mood.update(sc, dt)
         camera(0.0, 2.5, -6.0, 0.0, 0.8, 2.0)
