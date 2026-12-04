@@ -1,0 +1,606 @@
+// lib/sdf.tb — картины и 3D-сцены формулами (SDF: «расстояние до поверхности»), как на Shadertoy.
+// Предмет задаётся не треугольниками, а функцией: сколько от точки (x, y, z) до его поверхности
+// (снаружи — плюс, внутри — минус). Формы складываются, плавно сливаются, вычитаются, мнутся шумом —
+// так из пары сотен строк выходят детальные сцены. Луч из камеры шагает по этим расстояниям (ray marching),
+// дальше свет солнца, мягкие тени, затенение в углах, блик, отражение, дымка и небо — всё здесь.
+//
+// В своей программе напиши две gpu func:
+//   gpu func scene(x: dec, y: dec, z: dec) gives d: dec          // расстояние до ближайшей поверхности
+//   gpu func look(x: dec, y: dec, z: dec, k: int) gives v: dec   // материал в точке поверхности:
+//        k = 0, 1, 2 — цвет r, g, b (0…1); 3 — блеск (0 матовый … 1 зеркало); 4 — свечение (0 — нет)
+// и рисуй:
+//   use sdf
+//   try window_open(1280, 720, "картина")
+//   art = sdf.start()
+//   sunlight(-0.5, 0.6, 0.4, 0.4)          // солнце и свет неба, как везде
+//   каждый кадр: camera(...)  sdf.draw(art, cam_x, cam_y, cam_z)
+//   save_frame("картина.png")              // сохранить кадр
+// Настройки: sdf.set(art, "steps", 200) — шагов луча; "far" — дальность; "soft" — мягкость теней (8 мягко … 64 резко);
+// "ao" — сила затенения в углах; "fog" — густота дымки; "exposure" — выдержка; "sun_size" — размер солнца на небе;
+// "clouds" — облака (0 — чистое небо, 1 — пасмурно).
+//
+// Готовые кирпичи (gpu func, зови их из scene):
+//   формы:  sd_sphere, sd_box, sd_round_box, sd_ellipsoid, sd_capsule, sd_torus, sd_cylinder, sd_cone, sd_plane
+//   сложить: min(a, b); пересечь: max(a, b); вычесть b из a: sd_cut(a, b); плавно: sd_blend(a, b, k), sd_carve(a, b, k)
+//   деталь: fbm(x, y, z, слоёв) — шум со слоями 0…1 (кора, камень, облака), ridged(x, y, z, слоёв) — острые хребты
+//   материал: pick(k, r, g, b, блеск, свечение) — ответ look одной строкой
+//   повтор: rep(x, шаг) — бесконечный ряд копий; повороты: turn_x / turn_z (поворот точки на угол в радианах)
+// Размеры в единицах мира, как у camera.
+
+obj Art
+    ball: int
+    r: dec
+
+// начать: шар вокруг камеры, на нём рисует шейдер sdf_paint. Окно уже должно быть открыто
+modpub func start() gives a: Art
+    a = Art(r: 300.0)
+    a.ball = mesh_new()
+    ball(a.ball, a.r, 32)
+    mesh_shader(a.ball, "sdf_paint")
+    mesh_shadow(a.ball, false)
+    set(a, "steps", 160.0)
+    set(a, "far", 80.0)
+    set(a, "soft", 16.0)
+    set(a, "ao", 1.0)
+    set(a, "fog", 0.01)
+    set(a, "exposure", 1.0)
+    set(a, "sun_size", 1.0)
+    set(a, "clouds", 0.5)
+
+// настройка картины (steps, far, soft, ao, fog, exposure, sun_size, clouds)
+modpub func set(a: Art, name: text, v: dec)
+    shader_set(a.ball, name, v)
+
+// нарисовать картину; x, y, z — где камера (те же, что в camera)
+modpub func draw(a: Art, x: dec, y: dec, z: dec)
+    draw_mesh(a.ball, x, y, z, 0.0)
+
+// ---------- модель: формулы → треугольники (для Blender и для игр) ----------
+// Сетка «surface nets»: коробку (x0, y0, z0)…(x1, y1, z1) режем на n клеток по каждой оси; в каждой клетке,
+// где поверхность проходит, ставим одну точку (среднее пересечений рёбер), соседние точки соединяем.
+// Формулы считает процессор (gpu_value) — видеокарта и окно не нужны.
+
+obj Model
+    px: list dec
+    py: list dec
+    pz: list dec
+    tri: list int       // по три номера точки на треугольник (порядок как у сеток Tachbit)
+    cr: list dec
+    cg: list dec
+    cb: list dec
+
+modpub func build(x0: dec, y0: dec, z0: dec, x1: dec, y1: dec, z1: dec, n: int) gives md: Model
+    md = Model()
+    m = n + 1
+    sx = (x1 - x0) / n
+    sy = (y1 - y0) / n
+    sz = (z1 - z0) / n
+    v = list dec
+    count k from 0 to n
+        count j from 0 to n
+            count i from 0 to n
+                v.add(gpu_value("scene", x0 + i * sx, y0 + j * sy, z0 + k * sz))
+    cell = list int
+    count q from 0 to n * n * n - 1
+        cell.add(-1)
+    // точки в клетках
+    count k from 0 to n - 1
+        count j from 0 to n - 1
+            count i from 0 to n - 1
+                ax = 0.0
+                ay = 0.0
+                az = 0.0
+                cnt = 0
+                // 12 рёбер клетки: пары углов (номер угла: бит 1 — x, 2 — y, 4 — z)
+                count ed from 0 to 11
+                    a = 0
+                    b = 0
+                    if ed < 4
+                        a = [0, 2, 4, 6][ed]
+                        b = a + 1
+                    else if ed < 8
+                        a = [0, 1, 4, 5][ed - 4]
+                        b = a + 2
+                    else
+                        a = [0, 1, 2, 3][ed - 8]
+                        b = a + 4
+                    da = v[(i + a % 2) + m * ((j + a / 2 % 2) + m * (k + a / 4))]
+                    db = v[(i + b % 2) + m * ((j + b / 2 % 2) + m * (k + b / 4))]
+                    if (da < 0) != (db < 0)
+                        f = da / (da - db)
+                        ax += (a % 2) + (b % 2 - a % 2) * f
+                        ay += (a / 2 % 2) + (b / 2 % 2 - a / 2 % 2) * f
+                        az += (a / 4) + (b / 4 - a / 4) * f
+                        cnt += 1
+                if cnt > 0
+                    cell[i + n * (j + n * k)] = len(md.px)
+                    x = x0 + (i + ax / cnt) * sx
+                    y = y0 + (j + ay / cnt) * sy
+                    z = z0 + (k + az / cnt) * sz
+                    md.px.add(x)
+                    md.py.add(y)
+                    md.pz.add(z)
+                    md.cr.add(gpu_value("sdf_r", x, y, z))
+                    md.cg.add(gpu_value("sdf_g", x, y, z))
+                    md.cb.add(gpu_value("sdf_b", x, y, z))
+    // по каждому ребру сетки, где знак меняется, — четырёхугольник из четырёх клеток вокруг ребра;
+    // сторона лица — по знаку: внутри (минус) → снаружи (плюс), лицо смотрит наружу
+    count k from 0 to n
+        count j from 0 to n
+            count i from 0 to n
+                d0 = v[i + m * (j + m * k)]
+                if i < n and j > 0 and k > 0 and j < n and k < n
+                    if (d0 < 0) != (v[i + 1 + m * (j + m * k)] < 0)
+                        quad(md, cell[i + n * (j - 1 + n * (k - 1))], cell[i + n * (j + n * (k - 1))], cell[i + n * (j + n * k)], cell[i + n * (j - 1 + n * k)], d0 < 0)
+                if j < n and i > 0 and k > 0 and i < n and k < n
+                    if (d0 < 0) != (v[i + m * (j + 1 + m * k)] < 0)
+                        quad(md, cell[i - 1 + n * (j + n * (k - 1))], cell[i + n * (j + n * (k - 1))], cell[i + n * (j + n * k)], cell[i - 1 + n * (j + n * k)], d0 >= 0)
+                if k < n and i > 0 and j > 0 and i < n and j < n
+                    if (d0 < 0) != (v[i + m * (j + m * (k + 1))] < 0)
+                        quad(md, cell[i - 1 + n * (j - 1 + n * k)], cell[i + n * (j - 1 + n * k)], cell[i + n * (j + n * k)], cell[i - 1 + n * (j + n * k)], d0 < 0)
+
+// два треугольника лицом наружу (порядок углов как у сеток Tachbit; keep — порядок a b c d уже такой)
+func quad(md: Model, a: int, b: int, c: int, d: int, keep: bool)
+    if a < 0 or b < 0 or c < 0 or d < 0
+        return
+    if not keep
+        md.tri.add(a)
+        md.tri.add(b)
+        md.tri.add(c)
+        md.tri.add(a)
+        md.tri.add(c)
+        md.tri.add(d)
+    else
+        md.tri.add(a)
+        md.tri.add(c)
+        md.tri.add(b)
+        md.tri.add(a)
+        md.tri.add(d)
+        md.tri.add(c)
+
+// сколько треугольников
+modpub func triangles(md: Model) gives n: int
+    n = len(md.tri) / 3
+
+// сохранить в OBJ (Blender: File → Import → Wavefront .obj); цвета из look — в точках (v x y z r g b)
+modpub func save_obj(md: Model, path: text)
+    s = "# Tachbit lib/sdf.tb: " + len(md.px) + " точек, " + len(md.tri) / 3 + " треугольников\n"
+    count i from 0 to len(md.px) - 1
+        s += "v " + md.px[i] + " " + md.py[i] + " " + md.pz[i] + " " + clamp01(md.cr[i]) + " " + clamp01(md.cg[i]) + " " + clamp01(md.cb[i]) + "\n"
+    count t from 0 to len(md.tri) / 3 - 1
+        s += "f " + (md.tri[3 * t] + 1) + " " + (md.tri[3 * t + 2] + 1) + " " + (md.tri[3 * t + 1] + 1) + "\n"
+    try write_file(path, s)
+
+func clamp01(x: dec)
+    return min(1.0, max(0.0, x))
+
+// сетка Tachbit из модели (draw_mesh как обычно); цвет треугольника — среднее его точек
+modpub func to_mesh(md: Model) gives m: int
+    m = mesh_new()
+    count t from 0 to len(md.tri) / 3 - 1
+        a = md.tri[3 * t]
+        b = md.tri[3 * t + 2]
+        c = md.tri[3 * t + 1]
+        // у OBJ лицо — против часовой стрелки в правой системе; save_obj пишет углы в обратном порядке
+        r = (md.cr[a] + md.cr[b] + md.cr[c]) / 3
+        g = (md.cg[a] + md.cg[b] + md.cg[c]) / 3
+        bl = (md.cb[a] + md.cb[b] + md.cb[c]) / 3
+        col = rgb(round(clamp01(r) * 255), round(clamp01(g) * 255), round(clamp01(bl) * 255))
+        mesh_add(m, md.px[a], md.py[a], md.pz[a], md.px[b], md.py[b], md.pz[b], md.px[c], md.py[c], md.pz[c], col)
+    mesh_smooth(m, true)
+
+// цвет материала для модели (их зовёт процессор через gpu_value)
+gpu func sdf_r(x: dec, y: dec, z: dec) gives v: dec
+    return look(x, y, z, 0)
+
+gpu func sdf_g(x: dec, y: dec, z: dec) gives v: dec
+    return look(x, y, z, 1)
+
+gpu func sdf_b(x: dec, y: dec, z: dec) gives v: dec
+    return look(x, y, z, 2)
+
+// шар (камера внутри)
+func ball(m: int, r: dec, n: int)
+    c = rgb(0, 0, 0)
+    count i from 0 to n - 1
+        count j from 0 to 2 * n - 1
+            a0 = pi() * i / n
+            a1 = pi() * (i + 1) / n
+            b0 = pi() * j / n
+            b1 = pi() * (j + 1) / n
+            y0 = r * cos(a0)
+            y1 = r * cos(a1)
+            if i > 0
+                mesh_add(m, r * sin(a0) * cos(b0), y0, r * sin(a0) * sin(b0), r * sin(a0) * cos(b1), y0, r * sin(a0) * sin(b1), r * sin(a1) * cos(b1), y1, r * sin(a1) * sin(b1), c)
+            if i < n - 1
+                mesh_add(m, r * sin(a0) * cos(b0), y0, r * sin(a0) * sin(b0), r * sin(a1) * cos(b1), y1, r * sin(a1) * sin(b1), r * sin(a1) * cos(b0), y1, r * sin(a1) * sin(b0), c)
+
+// ---------- формы: точка (x, y, z) уже сдвинута так, что центр формы в нуле ----------
+
+gpu func sd_sphere(x: dec, y: dec, z: dec, r: dec) gives d: dec
+    return sqrt(x * x + y * y + z * z) - r
+
+// ящик с половинами сторон bx, by, bz
+gpu func sd_box(x: dec, y: dec, z: dec, bx: dec, by: dec, bz: dec) gives d: dec
+    qx = abs(x) - bx
+    qy = abs(y) - by
+    qz = abs(z) - bz
+    ox = max(qx, 0)
+    oy = max(qy, 0)
+    oz = max(qz, 0)
+    return sqrt(ox * ox + oy * oy + oz * oz) + min(max(qx, max(qy, qz)), 0)
+
+// ящик со скруглёнными рёбрами радиуса r (полные размеры остаются bx, by, bz)
+gpu func sd_round_box(x: dec, y: dec, z: dec, bx: dec, by: dec, bz: dec, r: dec) gives d: dec
+    return sd_box(x, y, z, bx - r, by - r, bz - r) - r
+
+// сплюснутый шар с радиусами rx, ry, rz (почти точное расстояние)
+gpu func sd_ellipsoid(x: dec, y: dec, z: dec, rx: dec, ry: dec, rz: dec) gives d: dec
+    ax = x / rx
+    ay = y / ry
+    az = z / rz
+    k0 = sqrt(ax * ax + ay * ay + az * az)
+    bx = x / (rx * rx)
+    by = y / (ry * ry)
+    bz = z / (rz * rz)
+    k1 = sqrt(bx * bx + by * by + bz * bz) + 0.000001
+    return k0 * (k0 - 1) / k1
+
+// палка с круглыми концами от (ax, ay, az) до (bx, by, bz), толщина r
+gpu func sd_capsule(x: dec, y: dec, z: dec, ax: dec, ay: dec, az: dec, bx: dec, by: dec, bz: dec, r: dec) gives d: dec
+    px = x - ax
+    py = y - ay
+    pz = z - az
+    dx = bx - ax
+    dy = by - ay
+    dz = bz - az
+    h = clamp((px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz + 0.000001), 0, 1)
+    qx = px - dx * h
+    qy = py - dy * h
+    qz = pz - dz * h
+    return sqrt(qx * qx + qy * qy + qz * qz) - r
+
+// бублик лёжа: большой радиус big, толщина small
+gpu func sd_torus(x: dec, y: dec, z: dec, big: dec, small: dec) gives d: dec
+    q = sqrt(x * x + z * z) - big
+    return sqrt(q * q + y * y) - small
+
+// стоячий цилиндр: радиус r, половина высоты h
+gpu func sd_cylinder(x: dec, y: dec, z: dec, r: dec, h: dec) gives d: dec
+    dx = sqrt(x * x + z * z) - r
+    dy = abs(y) - h
+    ox = max(dx, 0)
+    oy = max(dy, 0)
+    return min(max(dx, dy), 0) + sqrt(ox * ox + oy * oy)
+
+// конус-усечённый: низ радиуса r0 на y = −h, верх радиуса r1 на y = h
+gpu func sd_cone(x: dec, y: dec, z: dec, r0: dec, r1: dec, h: dec) gives d: dec
+    q = sqrt(x * x + z * z)
+    k1x = r1
+    k1y = h
+    k2x = r1 - r0
+    k2y = 2 * h
+    rr = r1
+    if y < 0
+        rr = r0
+    cax = q - min(q, rr)
+    cay = abs(y) - h
+    t = clamp(((k1x - q) * k2x + (k1y - y) * k2y) / (k2x * k2x + k2y * k2y), 0, 1)
+    cbx = q - k1x + k2x * t
+    cby = y - k1y + k2y * t
+    s = 1.0
+    if cbx < 0 and cay < 0
+        s = -1.0
+    return s * sqrt(min(cax * cax + cay * cay, cbx * cbx + cby * cby))
+
+// земля на высоте h
+gpu func sd_plane(y: dec, h: dec) gives d: dec
+    return y - h
+
+// ---------- как складывать ----------
+
+// вычесть b из a
+gpu func sd_cut(a: dec, b: dec) gives d: dec
+    return max(a, -b)
+
+// плавно слить: k — ширина шва (0.1 — заметно, 0.5 — как пластилин)
+gpu func sd_blend(a: dec, b: dec, k: dec) gives d: dec
+    h = clamp(0.5 + 0.5 * (b - a) / k, 0, 1)
+    return mix(b, a, h) - k * h * (1 - h)
+
+// плавно вырезать b из a
+gpu func sd_carve(a: dec, b: dec, k: dec) gives d: dec
+    h = clamp(0.5 - 0.5 * (a + b) / k, 0, 1)
+    return mix(a, -b, h) + k * h * (1 - h)
+
+// бесконечный ряд: координата по кругу с шагом step (центр клетки — ноль)
+gpu func rep(x: dec, step: dec) gives r: dec
+    return x - step * floor(x / step + 0.5)
+
+// поворот точки вокруг оси y (вид сверху) на угол a: новая x (turn_x) и новая z (turn_z)
+gpu func turn_x(x: dec, z: dec, a: dec) gives r: dec
+    return x * cos(a) - z * sin(a)
+
+gpu func turn_z(x: dec, z: dec, a: dec) gives r: dec
+    return x * sin(a) + z * cos(a)
+
+// шум со слоями (fractal Brownian motion): 0…1, каждый следующий слой вдвое мельче и вдвое слабее
+gpu func fbm(x: dec, y: dec, z: dec, layers: int) gives r: dec
+    s = 0.0
+    a = 0.5
+    t = 0.0
+    px = x
+    py = y
+    pz = z
+    count i from 1 to layers
+        s += a * noise(px, py, pz)
+        t += a
+        a = a * 0.5
+        // поворот между слоями: нет полос вдоль осей
+        qx = px * 1.6 + pz * 1.2
+        qz = pz * 1.6 - px * 1.2
+        px = qx + 17.3
+        py = py * 2.0 - 3.1
+        pz = qz + 5.7
+    return s / t
+
+// острые хребты (горы, трещины): 0…1
+gpu func ridged(x: dec, y: dec, z: dec, layers: int) gives r: dec
+    s = 0.0
+    a = 0.5
+    t = 0.0
+    px = x
+    py = y
+    pz = z
+    count i from 1 to layers
+        n = 1 - abs(noise(px, py, pz) * 2 - 1)
+        s += a * n * n
+        t += a
+        a = a * 0.5
+        qx = px * 1.6 + pz * 1.2
+        qz = pz * 1.6 - px * 1.2
+        px = qx + 17.3
+        py = py * 2.0 - 3.1
+        pz = qz + 5.7
+    return s / t
+
+// материал одной строкой: в look пиши return pick(k, r, g, b, блеск, свечение)
+gpu func pick(k: int, r: dec, g: dec, b: dec, shine: dec, glow: dec) gives v: dec
+    v = r
+    if k == 1
+        v = g
+    if k == 2
+        v = b
+    if k == 3
+        v = shine
+    if k == 4
+        v = glow
+    return v
+
+// ---------- свет ----------
+
+// мягкая тень: 1 — светло, 0 — тень (чем больше k, тем резче край)
+gpu func sdf_shadow(x: dec, y: dec, z: dec, lx: dec, ly: dec, lz: dec, k: dec, far: dec) gives r: dec
+    res = 1.0
+    t = 0.02
+    count i from 0 to 63
+        h = scene(x + lx * t, y + ly * t, z + lz * t)
+        res = min(res, k * h / t)
+        t += clamp(h, 0.01, 0.6)
+        if res < 0.002 or t > far
+            stop
+    res = clamp(res, 0, 1)
+    return res * res * (3 - 2 * res)
+
+// затенение в углах: 1 — открыто, 0 — глубокая щель
+gpu func sdf_ao(x: dec, y: dec, z: dec, nx: dec, ny: dec, nz: dec) gives r: dec
+    occ = 0.0
+    sca = 1.0
+    count i from 0 to 4
+        h = 0.02 + 0.13 * i
+        d = scene(x + nx * h, y + ny * h, z + nz * h)
+        occ += (h - d) * sca
+        sca = sca * 0.9
+    return clamp(1 - 2.2 * occ, 0, 1)
+
+// небо по направлению (dx, dy, dz): канал k (0 r, 1 g, 2 b); солнце в стороне (lx, ly, lz)
+gpu func sdf_sky(dx: dec, dy: dec, dz: dec, lx: dec, ly: dec, lz: dec, sun_size: dec, clouds: dec, k: int) gives c: dec
+    up = clamp(dy, 0, 1)
+    // днём: голубой зенит, белёсый горизонт; на закате: тёмно-синий зенит, оранжевый горизонт
+    sl = clamp(ly, 0, 1)
+    low = (1 - sl) * (1 - sl)
+    zen = mix(0.18, 0.12, low)
+    hor = mix(0.78, 1.0, low)
+    warm = 1.0
+    if k == 1
+        zen = mix(0.36, 0.2, low)
+        hor = mix(0.84, 0.62, low)
+        warm = 0.55
+    if k == 2
+        zen = mix(0.78, 0.45, low)
+        hor = mix(0.95, 0.32, low)
+        warm = 0.25
+    c = mix(hor, zen, pow(up, 0.3))
+    // ниже горизонта — темнее, как у земли под дымкой
+    if dy < 0
+        c = hor * (1 - 0.3 * clamp(-dy * 4, 0, 1))
+    // у солнца небо светлее и теплее
+    mu = clamp(dx * lx + dy * ly + dz * lz, 0, 1)
+    c = c + low * (0.5 * pow(mu, 8) + 0.15 * pow(mu, 2)) * warm * (1 - up * 0.7)
+    // облака: шум на высоком «потолке» над головой, вытянутые по ветру; подсвечены солнцем
+    if clouds > 0 and dy > 0.01
+        px = dx / dy * 2.0
+        pz = dz / dy * 2.0
+        cv = fbm(px * 0.35, 0.0, pz * 0.9, 5)
+        cov = smoothstep(0.62 - clouds * 0.25, 0.85 - clouds * 0.2, cv) * smoothstep(0.01, 0.12, dy) * 0.9
+        lit = mix(c * 0.7, mix(1.1, hor * 1.4, low), 0.4 + 0.6 * pow(mu, 3))
+        c = mix(c, lit, cov)
+    // солнце и ореол
+    ss = max(sun_size, 0.05)
+    c = c + (8 * pow(mu, 2200 / ss) + 0.35 * pow(mu, 60 / ss)) * mix(1, min(1, warm + 0.35), low)
+    return c
+
+// плёнка (ACES) и гамма: линейный свет → цвет экрана
+gpu func sdf_tone(x: dec) gives y: dec
+    a = x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14)
+    return pow(clamp(a, 0, 1), 0.4545)
+
+// ---------- сама картина ----------
+
+gpu func sdf_paint(p: pixel, steps: dec, far: dec, soft: dec, ao: dec, fog: dec, exposure: dec, sun_size: dec, clouds: dec)
+    ox = p.cx
+    oy = p.cy
+    oz = p.cz
+    dx = p.wx - ox
+    dy = p.wy - oy
+    dz = p.wz - oz
+    dl = sqrt(dx * dx + dy * dy + dz * dz)
+    dx = dx / dl
+    dy = dy / dl
+    dz = dz / dl
+    // солнце: длина вектора — сила (sun_power)
+    lx = p.sx
+    ly = p.sy
+    lz = p.sz
+    lp = sqrt(lx * lx + ly * ly + lz * lz) + 0.000001
+    lx = lx / lp
+    ly = ly / lp
+    lz = lz / lp
+    sun = lp * 3.2
+    amb = p.amb
+    fr = far
+    if fr <= 0
+        fr = 80
+    n = to_int(steps)
+    if n <= 0
+        n = 160
+    sk = soft
+    if sk <= 0
+        sk = 16
+    ex = exposure
+    if ex <= 0
+        ex = 1
+    // луч: шагаем на расстояние до ближайшей поверхности
+    t = 0.0
+    hit = false
+    count i from 0 to n
+        h = scene(ox + dx * t, oy + dy * t, oz + dz * t)
+        if h < 0.0005 * (1 + t)
+            hit = true
+            stop
+        t += h * 0.9
+        if t > fr
+            stop
+    cr = sdf_sky(dx, dy, dz, lx, ly, lz, sun_size, clouds, 0)
+    cg = sdf_sky(dx, dy, dz, lx, ly, lz, sun_size, clouds, 1)
+    cb = sdf_sky(dx, dy, dz, lx, ly, lz, sun_size, clouds, 2)
+    if hit
+        x = ox + dx * t
+        y = oy + dy * t
+        z = oz + dz * t
+        // нормаль: четыре пробы тетраэдром
+        e = 0.0005 * (1 + t)
+        a1 = scene(x + e, y - e, z - e)
+        a2 = scene(x - e, y - e, z + e)
+        a3 = scene(x - e, y + e, z - e)
+        a4 = scene(x + e, y + e, z + e)
+        nx = a1 - a2 - a3 + a4
+        ny = -a1 - a2 + a3 + a4
+        nz = -a1 + a2 - a3 + a4
+        nl = sqrt(nx * nx + ny * ny + nz * nz) + 0.0000001
+        nx = nx / nl
+        ny = ny / nl
+        nz = nz / nl
+        ar = look(x, y, z, 0)
+        ag = look(x, y, z, 1)
+        ab = look(x, y, z, 2)
+        shine = clamp(look(x, y, z, 3), 0, 1)
+        glow = look(x, y, z, 4)
+        // краски в линейный свет
+        ar = ar * ar
+        ag = ag * ag
+        ab = ab * ab
+        bx = x + nx * 0.002
+        by = y + ny * 0.002
+        bz = z + nz * 0.002
+        dif = clamp(nx * lx + ny * ly + nz * lz, 0, 1)
+        sh = 0.0
+        if dif > 0
+            sh = sdf_shadow(bx, by, bz, lx, ly, lz, sk, fr)
+        occ = 1.0
+        if ao > 0
+            occ = mix(1, sdf_ao(x, y, z, nx, ny, nz), clamp(ao, 0, 1))
+        // свет неба сверху, отражённый от земли снизу
+        skyk = clamp(0.5 + 0.5 * ny, 0, 1) * amb * 1.6
+        bou = clamp(0.5 - 0.5 * ny, 0, 1) * amb * 0.35
+        // низкое солнце — тёплое (закат), высокое — белое
+        su = sqrt(clamp(ly, 0, 1))
+        tg = mix(0.62, 0.95, su)
+        tb = mix(0.38, 0.88, su)
+        lr = sun * dif * sh + skyk * 0.55 * occ + bou * 0.9 * occ
+        lg = sun * dif * sh * tg + skyk * 0.75 * occ + bou * 0.75 * occ
+        lb = sun * dif * sh * tb + skyk * 1.0 * occ + bou * 0.55 * occ
+        r = ar * lr
+        g = ag * lg
+        b = ab * lb
+        // блик (Blinn) и отражение по Френелю
+        hx = lx - dx
+        hy = ly - dy
+        hz = lz - dz
+        hl = sqrt(hx * hx + hy * hy + hz * hz) + 0.000001
+        nh = clamp((nx * hx + ny * hy + nz * hz) / hl, 0, 1)
+        nv = clamp(-(nx * dx + ny * dy + nz * dz), 0, 1)
+        fre = 0.04 + 0.96 * pow(1 - nv, 5)
+        sp = pow(nh, 4 + shine * 400) * (1 + shine * 30) * sh * sun * fre * shine
+        r += sp
+        g += sp * tg
+        b += sp * tb
+        if shine > 0.25
+            // отражённый луч: что видно в зеркале (небо или сцена с простым светом)
+            vd = dx * nx + dy * ny + dz * nz
+            rx = dx - 2 * vd * nx
+            ry = dy - 2 * vd * ny
+            rz = dz - 2 * vd * nz
+            q = 0.02
+            rhit = false
+            count j from 0 to 80
+                hh = scene(bx + rx * q, by + ry * q, bz + rz * q)
+                if hh < 0.001 * (1 + q)
+                    rhit = true
+                    stop
+                q += hh * 0.9
+                if q > fr
+                    stop
+            mr = sdf_sky(rx, ry, rz, lx, ly, lz, sun_size, clouds, 0)
+            mg = sdf_sky(rx, ry, rz, lx, ly, lz, sun_size, clouds, 1)
+            mb = sdf_sky(rx, ry, rz, lx, ly, lz, sun_size, clouds, 2)
+            if rhit
+                qx = bx + rx * q
+                qy = by + ry * q
+                qz = bz + rz * q
+                kr = look(qx, qy, qz, 0)
+                kg = look(qx, qy, qz, 1)
+                kb = look(qx, qy, qz, 2)
+                ll = sun * 0.5 * sdf_shadow(qx, qy + 0.01, qz, lx, ly, lz, sk, fr) + amb * 0.9
+                mr = kr * kr * ll
+                mg = kg * kg * ll
+                mb = kb * kb * ll
+            m = fre * (shine - 0.25) / 0.75 * occ
+            r = mix(r, mr, m)
+            g = mix(g, mg, m)
+            b = mix(b, mb, m)
+        r += glow * ar
+        g += glow * ag
+        b += glow * ab
+        // дымка к цвету неба у горизонта
+        fo = 1 - exp(-t * max(fog, 0))
+        hr = sdf_sky(dx, 0.02, dz, lx, ly, lz, sun_size, clouds, 0)
+        hg = sdf_sky(dx, 0.02, dz, lx, ly, lz, sun_size, clouds, 1)
+        hb = sdf_sky(dx, 0.02, dz, lx, ly, lz, sun_size, clouds, 2)
+        cr = mix(r, hr * 0.9, fo)
+        cg = mix(g, hg * 0.9, fo)
+        cb = mix(b, hb * 0.9, fo)
+    p.r = sdf_tone(cr * ex)
+    p.g = sdf_tone(cg * ex)
+    p.b = sdf_tone(cb * ex)
+    p.a = 1

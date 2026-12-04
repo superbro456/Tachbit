@@ -329,6 +329,10 @@ static const char *const tb_lang_tab[] = {
     "blur_rect(x, y, ширина, высота, сила)  — размыть то, что уже нарисовано", "blur_rect(x, y, width, height, strength)  — blur what is already drawn",
     "mesh_image(сетка, картинка) — картинка из load_image; -1 — без картинки", "mesh_image(mesh, picture) — a picture from load_image; -1 — no picture",
     "screen_shader(\"glow\") — пропустить весь кадр через gpu func с s: screen", "screen_shader(\"glow\") — pass the whole frame through a gpu func with s: screen",
+    "save_frame(\"картина.png\") — сохранить кадр в PNG, когда он покажется (на window_alive)", "save_frame(\"picture.png\") — save the frame as PNG when it is shown (at window_alive)",
+    "save_frame: не получилось записать %s\n", "save_frame: could not write %s\n",
+    "gpu_value: нет gpu func %s(x: dec, y: dec, z: dec) gives d: dec\n", "gpu_value: there is no gpu func %s(x: dec, y: dec, z: dec) gives d: dec\n",
+    "gpu_value(\"scene\", x, y, z)  →  число из gpu func с тремя dec (на процессоре)", "gpu_value(\"scene\", x, y, z)  →  a number from a gpu func with three dec (on the CPU)",
     "внутри by vec нельзя менять переменную снаружи: копи её через += или -=", "inside by vec you cannot change an outside variable: accumulate it with += or -=",
     "не получилось скачать (нет сети, нет curl или сервер ответил ошибкой): ", "could not download (no network, no curl or the server answered with an error): ",
     "слева от = через запятую пишутся имена, ячейки xs[i] или качества u.age", "left of = come names, cells xs[i] or fields u.age, separated by commas",
@@ -4400,6 +4404,139 @@ TB_API uint32_t *tb_png(const unsigned char *d, size_t n, int *pw, int *ph, cons
     *pw = (int)w; *ph = (int)h;
     return px;
 }
+// ---------- запись PNG (save_frame) ----------
+// Свой маленький deflate: повторы ищем по хешу трёх байт (LZ77), коды — постоянные (fixed Huffman).
+// Строки PNG с фильтром Paeth: у гладких картинок остаются малые числа, они хорошо сжимаются.
+typedef struct { unsigned char *d; size_t n, cap; unsigned bits; int nb; } tb_zw;
+static void tb_zw_byte(tb_zw *w, unsigned char b) {
+    if (w->n == w->cap) { w->cap = w->cap ? w->cap * 2 : 65536; w->d = (unsigned char *)realloc(w->d, w->cap); }
+    w->d[w->n++] = b;
+}
+static void tb_zw_bits(tb_zw *w, unsigned v, int k) {   // k бит, младшие вперёд
+    w->bits |= v << w->nb; w->nb += k;
+    while (w->nb >= 8) { tb_zw_byte(w, (unsigned char)w->bits); w->bits >>= 8; w->nb -= 8; }
+}
+static void tb_zw_code(tb_zw *w, unsigned c, int k) {   // код Хаффмана: старшие биты вперёд
+    unsigned r = 0;
+    for (int i = 0; i < k; i++) r |= ((c >> i) & 1) << (k - 1 - i);
+    tb_zw_bits(w, r, k);
+}
+static void tb_zw_lit(tb_zw *w, int v) {
+    if (v < 144) tb_zw_code(w, 0x30 + v, 8);
+    else if (v < 256) tb_zw_code(w, 0x190 + v - 144, 9);
+    else if (v < 280) tb_zw_code(w, v - 256, 7);
+    else tb_zw_code(w, 0xC0 + v - 280, 8);
+}
+static void tb_zw_match(tb_zw *w, int len, int dist) {
+    static const short lb[29] = { 3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258 };
+    static const char le[29] = { 0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0 };
+    static const int db[30] = { 1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577 };
+    int i = 28;
+    while (lb[i] > len) i--;
+    tb_zw_lit(w, 257 + i);
+    if (le[i]) tb_zw_bits(w, len - lb[i], le[i]);
+    int j = 29;
+    while (db[j] > dist) j--;
+    tb_zw_code(w, j, 5);
+    int de = j < 4 ? 0 : j / 2 - 1;
+    if (de) tb_zw_bits(w, dist - db[j], de);
+}
+TB_API unsigned tb_crc32(unsigned crc, const unsigned char *p, size_t n) {
+    static unsigned t[256]; static int ready = 0;
+    if (!ready) { for (unsigned i = 0; i < 256; i++) { unsigned c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; t[i] = c; } ready = 1; }
+    crc = ~crc;
+    for (size_t i = 0; i < n; i++) crc = t[(crc ^ p[i]) & 255] ^ (crc >> 8);
+    return ~crc;
+}
+// сжать n байт в поток zlib (malloc), длина в *on
+TB_API unsigned char *tb_zlib(const unsigned char *in, size_t n, size_t *on) {
+    tb_zw w = { 0, 0, 0, 0, 0 };
+    tb_zw_byte(&w, 0x78); tb_zw_byte(&w, 0x01);
+    tb_zw_bits(&w, 1, 1); tb_zw_bits(&w, 1, 2);   // один последний блок, постоянные коды
+    enum { HB = 15, WIN = 32768 };
+    int *head = (int *)malloc(sizeof(int) << HB), *prev = (int *)malloc(sizeof(int) * WIN);
+    for (int i = 0; i < (1 << HB); i++) head[i] = -1;
+    size_t i = 0;
+    while (i < n) {
+        int best = 0, bd = 0;
+        if (i + 3 <= n) {
+            unsigned h = ((in[i] << 10) ^ (in[i + 1] << 5) ^ in[i + 2]) & ((1 << HB) - 1);
+            int c = head[h], tries = 32;
+            while (c >= 0 && (int)i - c <= WIN - 1 && tries--) {
+                int m = 0, lim = (int)(n - i < 258 ? n - i : 258);
+                while (m < lim && in[c + m] == in[i + m]) m++;
+                if (m > best) { best = m; bd = (int)i - c; if (m == lim) break; }
+                c = prev[c & (WIN - 1)];
+            }
+            prev[i & (WIN - 1)] = head[h]; head[h] = (int)i;
+        }
+        if (best >= 3) {
+            tb_zw_match(&w, best, bd);
+            for (int k = 1; k < best; k++) {   // запомнить и пропущенные места
+                size_t q = i + k;
+                if (q + 3 <= n) {
+                    unsigned h = ((in[q] << 10) ^ (in[q + 1] << 5) ^ in[q + 2]) & ((1 << HB) - 1);
+                    prev[q & (WIN - 1)] = head[h]; head[h] = (int)q;
+                }
+            }
+            i += best;
+        } else tb_zw_lit(&w, in[i++]);
+    }
+    tb_zw_lit(&w, 256);
+    if (w.nb) tb_zw_byte(&w, (unsigned char)w.bits);
+    unsigned a = 1, b = 0;
+    for (size_t k = 0; k < n; k++) { a = (a + in[k]) % 65521; b = (b + a) % 65521; }
+    unsigned ad = (b << 16) | a;
+    for (int k = 3; k >= 0; k--) tb_zw_byte(&w, (unsigned char)(ad >> (8 * k)));
+    free(head); free(prev);
+    *on = w.n;
+    return w.d;
+}
+static void tb_png_chunk(FILE *f, const char *type, const unsigned char *d, size_t n) {
+    unsigned char hd[8] = { (unsigned char)(n >> 24), (unsigned char)(n >> 16), (unsigned char)(n >> 8), (unsigned char)n,
+        (unsigned char)type[0], (unsigned char)type[1], (unsigned char)type[2], (unsigned char)type[3] };
+    fwrite(hd, 1, 8, f);
+    if (n) fwrite(d, 1, n, f);
+    unsigned c = tb_crc32(tb_crc32(0, hd + 4, 4), d, n);
+    unsigned char cb[4] = { (unsigned char)(c >> 24), (unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c };
+    fwrite(cb, 1, 4, f);
+}
+// точки 0x..RRGGBB → файл PNG (RGB, 8 бит); 1 — записан
+TB_API int tb_png_write(const char *path, const uint32_t *px, int w, int h) {
+    size_t stride = (size_t)w * 3, rn = (stride + 1) * h;
+    unsigned char *raw = (unsigned char *)malloc(rn), *row = (unsigned char *)malloc(stride * 2);
+    if (!raw || !row) { free(raw); free(row); return 0; }
+    unsigned char *cur = row, *up = row + stride;
+    memset(up, 0, stride);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            uint32_t c = px[(size_t)y * w + x];
+            cur[x * 3] = (unsigned char)(c >> 16); cur[x * 3 + 1] = (unsigned char)(c >> 8); cur[x * 3 + 2] = (unsigned char)c;
+        }
+        unsigned char *o = raw + (stride + 1) * y;
+        o[0] = 4;   // Paeth
+        for (size_t i = 0; i < stride; i++) {
+            int a = i >= 3 ? cur[i - 3] : 0, b = up[i], c = i >= 3 ? up[i - 3] : 0;
+            o[1 + i] = (unsigned char)(cur[i] - tb_paeth(a, b, c));
+        }
+        unsigned char *t = cur; cur = up; up = t;
+    }
+    free(row);
+    size_t zn = 0;
+    unsigned char *z = tb_zlib(raw, rn, &zn);
+    free(raw);
+    FILE *f = fopen(path, "wb");
+    if (!f) { free(z); return 0; }
+    static const unsigned char sig[8] = { 137, 'P', 'N', 'G', 13, 10, 26, 10 };
+    fwrite(sig, 1, 8, f);
+    unsigned char ih[13] = { (unsigned char)(w >> 24), (unsigned char)(w >> 16), (unsigned char)(w >> 8), (unsigned char)w,
+        (unsigned char)(h >> 24), (unsigned char)(h >> 16), (unsigned char)(h >> 8), (unsigned char)h, 8, 2, 0, 0, 0 };
+    tb_png_chunk(f, "IHDR", ih, 13);
+    tb_png_chunk(f, "IDAT", z, zn);
+    tb_png_chunk(f, "IEND", 0, 0);
+    free(z);
+    return fclose(f) == 0;
+}
 // ---------- картинки JPEG, BMP, GIF (load_image, image_from_mem) ----------
 // Свои маленькие разборы, без чужих библиотек. Ответ у всех — точки 0xAARRGGBB (malloc) или 0 и *why.
 // JPEG: обычный (baseline) и прогрессивный, 8 бит, оттенки серого и цветной (YCbCr), любое прореживание.
@@ -5439,6 +5576,21 @@ TB_API long long tb_shbn = 0, tb_shbase = 0;   // сколько чисел за
 #define TB_SHB_AT(map) do { tb_shbase = (long long)TB_SHR_N * TB_SHR_CAP * TB_GSLOTS + (long long)tb_gslot * TB_SHB_CAP; tb_shbones = (map) + tb_shbase; tb_shbn = 0; } while (0)
 TB_API int tb_sh_frame = 0;        // в кадре была сетка со своим шейдером: TB_GPU_CHECK кадр не сверяет
 TB_API void tb_sh_lib(const char *msl) { tb_sh_msl = msl; }
+// gpu_value("scene", x, y, z): помощник gpu func (три dec → dec) на процессоре — например, чтобы из формул SDF
+// построить сетку и сохранить модель. Видеокарта не нужна: компилятор пишет C-версию каждой gpu func
+typedef float (*tb_gvfn)(float, float, float);
+TB_API struct { const char *name; tb_gvfn fn; } tb_gvals[256];
+TB_API int tb_ngvals = 0;
+TB_API void tb_gv_reg(const char *name, tb_gvfn fn) { if (tb_ngvals < 256) { tb_gvals[tb_ngvals].name = name; tb_gvals[tb_ngvals].fn = fn; tb_ngvals++; } }
+TB_API double tb_gpu_value(const char *name, double x, double y, double z) {
+    static int last = -1;
+    if (last < 0 || last >= tb_ngvals || strcmp(tb_gvals[last].name, name) != 0) {
+        last = -1;
+        for (int i = 0; i < tb_ngvals; i++) if (strcmp(tb_gvals[i].name, name) == 0) { last = i; break; }
+        if (last < 0) { fprintf(stderr, tb_tr("gpu_value: нет gpu func %s(x: dec, y: dec, z: dec) gives d: dec\n"), name); exit(1); }
+    }
+    return tb_gvals[last].fn((float)x, (float)y, (float)z);
+}
 TB_API void tb_sh_reg(const char *name, int stage, tb_shfn fn, const uint32_t *spv, size_t bytes, const char *sets) {
     if (tb_nshaders == TB_SH_MAX) return;
     tb_shader_t *s = &tb_shaders[tb_nshaders++];
@@ -5488,7 +5640,7 @@ TB_API int tb_blend_cal = 0;
 TB_API uint8_t *tb_blend_lut = 0;   // [цвет][фон][a] → точка, 2^24 байт
 TB_API int tb_gpu_probing = 0;   // TB_GPU_CHECK: идёт проба смешивания (tb_gpu_blend_probe), кадры не сверять
 TB_API void tb_gpu_compare(void) {
-    if (!tb_gpu_back || tb_gpu_probing) return;
+    if (!tb_gpu_back || tb_gpu_probing || !tb_gpu_check) return;
     if (tb_sh_frame) { tb_sh_frame = 0; tb_gpu_shskip++; return; }   // свои шейдеры: дробные числа, точка в точку не сверяются
     tb_gpu_frames++;
     long long n = (long long)tb_gw * tb_gh, bad = 0, first = -1;
@@ -5500,6 +5652,31 @@ TB_API void tb_gpu_compare(void) {
             fprintf(stderr, tb_tr("TB_GPU_CHECK: кадр %lld: не совпало точек %lld, первая x=%lld y=%lld: видеокарта %06x, процессор %06x\n"),
                 tb_gpu_frames, bad, first % tb_gw, first / tb_gw, tb_gpu_back[first] & 0xFFFFFF, tb_px[first] & 0xFFFFFF);
     }
+}
+// ---- save_frame("картина.png"): кадр в файл, когда он покажется (на ближайшем window_alive) ----
+// Без видеокарты точки уже в tb_px; с видеокартой кадр один раз читается обратно (как в TB_GPU_CHECK)
+TB_API char tb_shot[1024] = "";
+TB_API int tb_shot_rb = 0;
+TB_API int tb_gpu_readback(void);   // своя у каждой системы: Metal или Vulkan
+TB_API void tb_save_frame(const char *path) {
+    if (!path || !*path) return;
+    snprintf(tb_shot, sizeof tb_shot, "%s", path);
+}
+static void tb_shot_done(const uint32_t *px) {
+    if (!px || !tb_png_write(tb_shot, px, tb_gw, tb_gh)) fprintf(stderr, tb_tr("save_frame: не получилось записать %s\n"), tb_shot);
+    tb_shot[0] = 0;
+}
+TB_API void tb_shot_before(void) {
+    if (!tb_shot[0] || !tb_px) return;
+    if (!tb_gpu_on || tb_gpu_check) { tb_shot_done(tb_px); return; }
+    tb_shot_rb = 1;
+    if (!tb_gpu_readback()) { tb_shot_rb = 0; tb_gpu_back = 0; tb_shot_done(0); }
+}
+TB_API void tb_shot_after(void) {
+    if (!tb_shot_rb) return;
+    tb_shot_rb = 0;
+    tb_shot_done(tb_gpu_back);
+    tb_gpu_back = 0;
 }
 TB_INL void tb_gpu_add(long long x0, long long y0, long long x1, long long y1, long long ox, long long oy, uint32_t c, uint32_t m) {
     if (tb_gin == TB_GI_CAP) tb_gpu_flush(0);
@@ -8418,12 +8595,13 @@ TB_API int tb_vk_target(void) {
 // TB_GPU_CHECK: буфер, куда кадр читается обратно для сверки
 TB_API VkDeviceMemory tb_vk_rmem = 0;
 TB_API int tb_vk_readback(void) {
-    if (!tb_gpu_check) return 1;
+    if (!tb_gpu_check && !tb_shot_rb) return 1;
     if (tb_vk.rbuf) { tbvk_DestroyBuffer(tb_vk.dev, tb_vk.rbuf, 0); tbvk_FreeMemory(tb_vk.dev, tb_vk_rmem, 0); tb_vk.rbuf = 0; }
     if (!tb_vk_buffer_m((VkDeviceSize)tb_gw * tb_gh * 4, 2, &tb_vk.rbuf, &tb_vk.rmap, &tb_vk_rmem)) return 0;   // TRANSFER_DST
     tb_gpu_back = (uint32_t *)tb_vk.rmap;
     return 1;
 }
+TB_API int tb_gpu_readback(void) { return tb_vk_readback(); }
 // make_surface: своя у каждой системы (X11 или окно Windows)
 TB_API int tb_vk_init(const char *surf_ext, int (*make_surface)(void)) {
     void *lib = tb_vk_lib();
@@ -9247,7 +9425,7 @@ TB_API void tb_gpu_lit_mem(int shadow) {
     else { tb_mtl.glbuf = b; tb_glit = (tb_glit_t *)TB_MSG(void *, b, "contents"); }
 }
 TB_API int tb_mtl_readback(void) {
-    if (!tb_gpu_check) return 1;
+    if (!tb_gpu_check && !tb_shot_rb) return 1;
     if (tb_mtl.rbuf) TB_MSG(void, tb_mtl.rbuf, "release");
     tb_mtl.rbuf = ((id (*)(id, SEL, unsigned long, unsigned long))objc_msgSend)(tb_mtl.dev, sel_getUid("newBufferWithLength:options:"),
         (unsigned long)tb_gw * tb_gh * 4, 0);
@@ -9255,6 +9433,7 @@ TB_API int tb_mtl_readback(void) {
     tb_gpu_back = (uint32_t *)TB_MSG(void *, tb_mtl.rbuf, "contents");
     return 1;
 }
+TB_API int tb_gpu_readback(void) { return tb_mtl_readback(); }
 // окно стало размером tb_gw × tb_gh (было ow × oh): новый кадр, старое остаётся в левом верхнем углу
 TB_API int tb_gpu_resize(int ow, int oh) {
     tb_mtl_idle();
@@ -9982,8 +10161,10 @@ TB_API void tb_gfx_events(void) {
     // пул: временные объекты Cocoa (события, кадры) освобождаются каждый кадр
     void *pool = objc_autoreleasePoolPush();
     tb_hdr_present();
+    tb_shot_before();
     if (tb_gpu_on) tb_gpu_flush(1);
     else tb_gfx_show();
+    tb_shot_after();
     int was = tb_wcur;
     // окно свёрнуто или целиком закрыто другими (occlusionState без бита «видно»)
     if (tb_wnd) tb_hidden = (((unsigned long (*)(id, SEL))objc_msgSend)(tb_wnd, sel_getUid("occlusionState")) & 2) == 0;
@@ -10329,8 +10510,10 @@ TB_API void tb_gfx_cursor(int k) {
 }
 TB_API void tb_gfx_events(void) {
     tb_hdr_present();
+    tb_shot_before();
     if (tb_gpu_on) tb_gpu_flush(1);
     else { HDC dc = GetDC(tb_hwnd); if (dc) { tb_win_blit(dc); ReleaseDC(tb_hwnd, dc); } }
+    tb_shot_after();
     if (tb_mlock && GetForegroundWindow() == tb_hwnd) tb_win_clip();   // окно вернули из другой программы: запереть снова
     MSG m;
     while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
@@ -10567,8 +10750,10 @@ TB_API void tb_gfx_cursor(int k) {
 }
 TB_API void tb_gfx_events(void) {
     tb_hdr_present();
+    tb_shot_before();
     if (tb_gpu_on) tb_gpu_flush(1);
     else XPutImage(tb_dpy, tb_xw, tb_xgc, tb_ximg, 0, 0, 0, 0, tb_gw, tb_gh);
+    tb_shot_after();
     int was = tb_wcur;
     while (XPending(tb_dpy)) {
         XEvent e; XNextEvent(tb_dpy, &e);
@@ -14985,6 +15170,8 @@ TB_BV(mesh_shine, (long long m, double s, int line), tb_mesh_shine(m, s))
 TB_BV(mesh_shader, (long long m, const char *name, int line), tb_mesh_shader(m, name))
 TB_BV(shader_set, (long long m, const char *name, double v, int line), tb_shader_set(m, name, v))
 TB_BV(screen_shader, (const char *name, int line), tb_screen_shader(name))
+TB_BV(save_frame, (const char *path, int line), tb_save_frame(path))
+TB_B(double, gpu_value, (const char *name, double x, double y, double z, int line), tb_gpu_value(name, x, y, z))
 TB_BV(shader_image, (long long m, long long s, long long i, int line), tb_shader_image(m, s, i))
 TB_BV(mesh_shadow, (long long m, int on, int line), tb_mesh_shadow(m, on))
 TB_BV(mesh_bounds, (long long m, double x, double y, double z, double r, int line), tb_mesh_bounds(m, x, y, z, r))

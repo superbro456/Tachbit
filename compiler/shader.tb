@@ -2144,7 +2144,16 @@ modpub func shader_c(c: Comp, program: Node, out: list text)
                 out.add("\n   ")
             out.add(" " + sh_hex(words[i]) + ",")
         out.add("\n};\n")
+    // помощники с тремя dec → dec: их можно звать и с процессора (gpu_value)
+    zr = "static const float tbs_zr[4096];\nstatic const uint32_t tbs_zt[4096];\n"
+    gv = ""
+    each f in fns
+        if f.stage == "" and f.npar == 3 and f.ret == 2 and f.vtypes[0] == 2 and f.vtypes[1] == 2 and f.vtypes[2] == 2
+            zr += "static float tbs_gv_" + f.name + "(float x, float y, float z) { return tbs_" + f.name + "(tbs_zr, tbs_zt, tbs_zt, x, y, z); }\n"
+            gv += "    tb_gv_reg(\"" + f.name + "\", tbs_gv_" + f.name + ");\n"
+    out.add(zr)
     out.add("static void tbs_register(void) {\n    tb_sh_lib(tbs_msl);\n")
+    out.add(gv)
     if has_screen
         out.add("    tb_sh_reg(\"tb_screen_vert\", 3, 0, tbs_spv_screen_vert, sizeof tbs_spv_screen_vert, \"\");\n")
     each f in fns
