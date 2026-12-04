@@ -5,7 +5,7 @@
 // здесь, в целых числах — та же формула, что tb_m3_corner и tb_m3_tri в runtime.h. Поэтому кадр видеокарты
 // совпадает с кадром процессора точка в точку на любой видеокарте (дроби разные карты считают чуть по-разному).
 // Дальше — как обычный треугольник с глубиной: квадрат вокруг, точки решает tb.frag.
-layout(push_constant) uniform P { vec2 size; int tbase, ntri, rbase, f, gw, gh, cull; } pc;
+layout(push_constant) uniform P { vec2 size; int tbase, ntri, rbase, f, gw, gh, cull; } pc;   // gw, gh — центр экрана × 256 (со сдвигом TAA)
 layout(std430, set = 0, binding = 3) readonly buffer Mesh { ivec4 v[]; } mesh;   // углы (x, y, z) × 4096 и треугольники: (a, b, c, цвет), (нормаль × 2^14, -1)
 layout(std430, set = 0, binding = 4) readonly buffer Rec { ivec4 r[]; } rec;     // на draw_mesh 4 строки: поворот × 2^30, сдвиг × 4096; свет
 layout(location = 0) flat out ivec2 vo;
@@ -25,8 +25,8 @@ i64vec3 corner(ivec4 p, int ri) {
         c[k] = ((int64_t(m.x) * int64_t(p.x) + int64_t(m.y) * int64_t(p.y) + int64_t(m.z) * int64_t(p.z)) >> 30) + int64_t(m.w);
     }
     int64_t f = int64_t(pc.f);
-    return i64vec3((int64_t(pc.gw) * 128l + fdiv(f * c[0], c[2]) + 128l) >> 8,
-                   (int64_t(pc.gh) * 128l - fdiv(f * c[1], c[2]) + 128l) >> 8,
+    return i64vec3((int64_t(pc.gw) + fdiv(f * c[0], c[2]) + 8l) >> 4,   // в 1/16 точки
+                   (int64_t(pc.gh) - fdiv(f * c[1], c[2]) + 8l) >> 4,
                    16777216l - fdiv(205l << 24, c[2]));
 }
 void main() {
@@ -50,13 +50,13 @@ void main() {
     if (area < 0l) { i64vec3 k = b; b = c; c = k; area = -area; }
     if (skip) area = 1l;
     int64_t e1x = b.x - a.x, e1y = b.y - a.y, e2x = c.x - a.x, e2y = c.y - a.y, d1 = b.z - a.z, d2 = c.z - a.z;
-    int64_t A = fdiv(64l * (d1 * e2y - d2 * e1y) + area, 2l * area), B = fdiv(64l * (d2 * e1x - d1 * e2x) + area, 2l * area);
-    int64_t C = 64l * a.z - 2l * A * a.x - 2l * B * a.y;
+    int64_t A = fdiv(1024l * (d1 * e2y - d2 * e1y) + area, 2l * area), B = fdiv(1024l * (d2 * e1x - d1 * e2x) + area, 2l * area);
+    int64_t C = 64l * a.z - fdiv(2l * A * a.x + 2l * B * a.y, 16l);
     ivec4 q = ivec4(int(a.x), int(a.y), int(b.x), int(b.y));
     ivec2 o = ivec2(int(c.x), int(c.y));
     ivec4 bb;
-    bb.xy = min(min(q.xy, q.zw), o);
-    bb.zw = max(max(q.xy, q.zw), o) + 1;
+    bb.xy = min(min(q.xy, q.zw), o) >> 4;
+    bb.zw = (max(max(q.xy, q.zw), o) >> 4) + 1;
     bb = clamp(bb, ivec4(0), ivec4(ivec2(pc.size), ivec2(pc.size)));
     if (skip) bb = ivec4(0);
     int v = gl_VertexIndex;

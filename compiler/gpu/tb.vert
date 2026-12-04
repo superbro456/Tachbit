@@ -13,8 +13,8 @@ void main() {
     int v = gl_VertexIndex;
     ivec4 b = q;
     if (cm.y != 0u && (cm.y >> 30) == 0u) {   // треугольник (2D и 3D): углы q.xy, q.zw, o — квадрат вокруг, внутри решает tb.frag
-        b.xy = min(min(q.xy, q.zw), o);
-        b.zw = max(max(q.xy, q.zw), o) + 1;
+        b.xy = min(min(q.xy, q.zw), o) >> 4;          // углы — в 1/16 точки
+        b.zw = (max(max(q.xy, q.zw), o) >> 4) + 1;
         b = clamp(b, ivec4(0), ivec4(ivec2(pc.size), ivec2(pc.size)));
     }
     vec2 p = vec2((v & 1) != 0 ? b.z : b.x, (v & 2) != 0 ? b.w : b.y);

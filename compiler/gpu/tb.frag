@@ -1,4 +1,5 @@
 #version 450
+#extension GL_ARB_gpu_shader_int64 : require
 // те же правила точек, что у рисования на процессоре (runtime.h):
 // вид 0 — прямоугольник (m = 1 — треугольник, углы в vq и vo), 1 — круг i*i + j*j <= r*r + r, 2 — буква 8×16 из шрифта, size — масштаб,
 // 3 — картинка: vcm.x — где её точки, ширина в m; точка видна, если прозрачность не меньше 128;
@@ -13,7 +14,7 @@ layout(std430, set = 0, binding = 2) readonly buffer Pl { uvec4 pl[]; } planes; 
 layout(location = 0) out vec4 col;
 // сторона a→b треугольника: то же правило, что tb_tri_edge в runtime.h
 bool edge(ivec2 a, ivec2 b, ivec2 p) {
-    int ex = b.x - a.x, ey = b.y - a.y, e = ex * (2 * p.y + 1 - 2 * a.y) - ey * (2 * p.x + 1 - 2 * a.x);
+    int64_t ex = int64_t(b.x - a.x), ey = int64_t(b.y - a.y), e = ex * int64_t(32 * p.y + 16 - 2 * a.y) - ey * int64_t(32 * p.x + 16 - 2 * a.x);   // углы × 16 (доля точки), центр точки 16p + 8
     return e > 0 || (e == 0 && (ey > 0 || (ey == 0 && ex < 0)));
 }
 // целый корень и покрытие угла / тени — те же формулы, что tb_isqrt, tb_round_cov, tb_shadow_a в runtime.h

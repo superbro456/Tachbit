@@ -8,8 +8,8 @@ vertex TbV tb_vert(uint vid [[vertex_id]], uint iid [[instance_id]],
     TbInst t = ins[iid];
     int4 b = t.q;
     if (t.cm.y != 0u && (t.cm.y >> 30) == 0u) {   // треугольник (2D и 3D): квадрат вокруг трёх углов, внутри решает tb_frag
-        b.xy = min(min(t.q.xy, t.q.zw), t.o);
-        b.zw = max(max(t.q.xy, t.q.zw), t.o) + 1;
+        b.xy = min(min(t.q.xy, t.q.zw), t.o) >> 4;   // углы — в 1/16 точки
+        b.zw = (max(max(t.q.xy, t.q.zw), t.o) >> 4) + 1;
         b = clamp(b, int4(0), int4(int(size.x), int(size.y), int(size.x), int(size.y)));
     }
     float2 p = float2((vid & 1) ? b.z : b.x, (vid & 2) ? b.w : b.y);
@@ -23,7 +23,7 @@ vertex TbV tb_vert(uint vid [[vertex_id]], uint iid [[instance_id]],
 }
 // сторона a→b треугольника: то же правило, что tb_tri_edge в runtime.h
 static bool tb_edge(int2 a, int2 b, int2 p) {
-    int ex = b.x - a.x, ey = b.y - a.y, e = ex * (2 * p.y + 1 - 2 * a.y) - ey * (2 * p.x + 1 - 2 * a.x);
+    long ex = long(b.x - a.x), ey = long(b.y - a.y), e = ex * long(32 * p.y + 16 - 2 * a.y) - ey * long(32 * p.x + 16 - 2 * a.x);   // углы × 16
     return e > 0 || (e == 0 && (ey > 0 || (ey == 0 && ex < 0)));
 }
 // целый корень и покрытие угла / тени — те же формулы, что tb_isqrt, tb_round_cov, tb_shadow_a в runtime.h

@@ -14,8 +14,8 @@ static TbL3 tb_corner(int4 p, const device int4 *rec, int ri, constant TbPC &pc)
     }
     long f = long(pc.f);
     TbL3 o;
-    o.x = (long(pc.gw) * 128 + tb_fdiv(f * c[0], c[2]) + 128) >> 8;
-    o.y = (long(pc.gh) * 128 - tb_fdiv(f * c[1], c[2]) + 128) >> 8;
+    o.x = (long(pc.gw) + tb_fdiv(f * c[0], c[2]) + 8) >> 4;   // в 1/16 точки
+    o.y = (long(pc.gh) - tb_fdiv(f * c[1], c[2]) + 8) >> 4;
     o.z = 16777216 - tb_fdiv(long(205) << 24, c[2]);
     return o;
 }
@@ -40,13 +40,13 @@ vertex TbV tb_vert3(uint vid [[vertex_id]], uint iid [[instance_id]], constant T
     if (area < 0) { TbL3 k = b; b = c; c = k; area = -area; }
     if (skip) area = 1;
     long e1x = b.x - a.x, e1y = b.y - a.y, e2x = c.x - a.x, e2y = c.y - a.y, d1 = b.z - a.z, d2 = c.z - a.z;
-    long A = tb_fdiv(64 * (d1 * e2y - d2 * e1y) + area, 2 * area), B = tb_fdiv(64 * (d2 * e1x - d1 * e2x) + area, 2 * area);
-    long C = 64 * a.z - 2 * A * a.x - 2 * B * a.y;
+    long A = tb_fdiv(1024 * (d1 * e2y - d2 * e1y) + area, 2 * area), B = tb_fdiv(1024 * (d2 * e1x - d1 * e2x) + area, 2 * area);
+    long C = 64 * a.z - tb_fdiv(2 * A * a.x + 2 * B * a.y, 16);
     int4 q = int4(int(a.x), int(a.y), int(b.x), int(b.y));
     int2 o = int2(int(c.x), int(c.y));
     int4 bb;
-    bb.xy = min(min(q.xy, q.zw), o);
-    bb.zw = max(max(q.xy, q.zw), o) + 1;
+    bb.xy = min(min(q.xy, q.zw), o) >> 4;
+    bb.zw = (max(max(q.xy, q.zw), o) >> 4) + 1;
     bb = clamp(bb, int4(0), int4(int(pc.size.x), int(pc.size.y), int(pc.size.x), int(pc.size.y)));
     if (skip) bb = int4(0);
     float2 p = float2((vid & 1) ? bb.z : bb.x, (vid & 2) ? bb.w : bb.y);
@@ -89,7 +89,7 @@ fragment TbOut tb_fragt(TbV v [[stage_in]], const device uint *img [[buffer(1)]]
 }
 // «новый» треугольник 3D (свет по углам, тени, туман, прозрачность): то же, что tbl.frag и tb_lit_px в runtime.h
 static long tb_ledge(int2 a, int2 b, int2 p) {
-    return long(b.x - a.x) * long(2 * p.y + 1 - 2 * a.y) - long(b.y - a.y) * long(2 * p.x + 1 - 2 * a.x);
+    return (long(b.x - a.x) * long(32 * p.y + 16 - 2 * a.y) - long(b.y - a.y) * long(32 * p.x + 16 - 2 * a.x)) >> 8;
 }
 fragment TbOut tb_fragl(TbV v [[stage_in]], const device uint *img [[buffer(1)]], const device uint4 *pl [[buffer(2)]],
                         const device int4 *tex [[buffer(5)]], const device int *lit [[buffer(6)]], const device uint *sm [[buffer(7)]]) {

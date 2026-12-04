@@ -12,7 +12,7 @@ layout(std430, set = 0, binding = 2) readonly buffer Pl { uvec4 pl[]; } planes;
 layout(std430, set = 0, binding = 5) readonly buffer Tex { ivec4 t[]; } tex;   // на треугольник 4 строки: плоскости u и v (по 64 бита), картинка
 layout(location = 0) out vec4 col;
 bool edge(ivec2 a, ivec2 b, ivec2 p) {
-    int ex = b.x - a.x, ey = b.y - a.y, e = ex * (2 * p.y + 1 - 2 * a.y) - ey * (2 * p.x + 1 - 2 * a.x);
+    int64_t ex = int64_t(b.x - a.x), ey = int64_t(b.y - a.y), e = ex * int64_t(32 * p.y + 16 - 2 * a.y) - ey * int64_t(32 * p.x + 16 - 2 * a.x);   // углы × 16 (доля точки), центр точки 16p + 8
     return e > 0 || (e == 0 && (ey > 0 || (ey == 0 && ex < 0)));
 }
 int64_t fdiv(int64_t a, int64_t b) {
