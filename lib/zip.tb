@@ -19,11 +19,12 @@
 // Сжатие — deflate с готовыми кодами (как zip -1…-3): быстро и заметно меньше; распаковка понимает любой deflate.
 // Файлы читаются и пишутся через стандартную библиотеку C (fopen), поэтому read_bytes / write_bytes внутри danger.
 
+// объявления те же, что в model.tb (u64): обе библиотеки в одной программе не спорят
 use c
-    func fopen(path: text, mode: text) gives int
-    func fgetc(f: int) gives i32
-    func fputc(ch: i32, f: int) gives i32
-    func fclose(f: int) gives i32
+    func fopen(path: text, mode: text) gives u64
+    func fgetc(f: u64) gives i32
+    func fputc(ch: i32, f: u64) gives i32
+    func fclose(f: u64) gives i32
 
 obj File
     name: text

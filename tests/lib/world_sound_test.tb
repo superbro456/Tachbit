@@ -1,0 +1,35 @@
+// lib/world.tb: звуки из формул — WAV удара, поломки и всплеска для материалов; эффекты записываются (пыль, искры, дым)
+use world
+use zip
+
+func main()
+    w = world.new()
+    each kind in ["hit", "break", "splash"]
+        f = try world.sound_file(w, kind, "сталь")
+        s = try zip.read_bytes(f)
+        // RIFF....WAVE, 16 бит моно 22050
+        print(kind + ": " + char(s[0]) + char(s[1]) + char(s[2]) + char(s[3]) + " " + char(s[8]) + char(s[9]) + char(s[10]) + char(s[11]) + ", длина ~" + round(len(s) / 44100.0 * 10) / 10.0 + " с")
+    a = try world.sound_file(w, "hit", "сталь")
+    b = try world.sound_file(w, "hit", "дерево")
+    sa = try zip.read_bytes(a)
+    sb = try zip.read_bytes(b)
+    print("сталь звенит дольше дерева: " + (len(sa) > len(sb) * 3))
+    m = try world.copy_material(w, "сталь", "колокол")
+    m.tone = 440.0
+    m.ring = 2.0
+    c = try world.sound_file(w, "hit", "колокол")
+    print("свой звук по настройкам: " + (c != a))
+    // эффекты
+    w.sounds = false
+    fl = try world.add_floor(w, 20.0, "камень")
+    x = try world.add_box(w, "ящик", 0.5, 0.5, 0.5, "дерево", 0.0, 0.0, 0.0)
+    world.set_fire(w, x)
+    world.dust(w, 2.0, 0.0, 0.0, rgb(150, 120, 90), 50000)
+    world.sparks(w, 3.0, 0.5, 0.0, 300)
+    print("эффектов: " + world.effects_now(w) + " (пламя, дым, пыль, искры)")
+    repeat 90 times
+        world.step(w, 1.0 / 30.0)
+    print("через 3 с: " + world.effects_now(w) + " (пыль и искры прошли, огонь ещё горит)")
+    g = world.sound_file(w, "гром", "сталь") else err
+        print(err)
+        return

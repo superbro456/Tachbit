@@ -33,6 +33,8 @@
 
 use physics
 use model
+use shaders
+use zip
 
 obj Material
     name: text
@@ -58,6 +60,11 @@ obj Material
     burn_time: dec      // сколько секунд горит кусок в 1 кг (больше — дольше, как корень кубический из веса)
     smoke: dec          // дымность 0…1 (для дыма: сколько и какой чёрный)
     heat_cap: dec       // теплоёмкость, Дж/(кг·°C): чем больше, тем медленнее греется (0 — 1000)
+    tone: dec           // звук удара: основная частота, Гц (сталь ~900, дерево ~380, камень ~600)
+    ring: dec           // как долго звенит, секунд (сталь 0.8, дерево 0.08)
+    bright: dec         // яркость звука 0…1 (эквалайзер: 0 — глухо, 1 — звонко)
+    hit_file: text      // свой звук удара (WAV); "" — из формул по tone, ring, bright
+    break_file: text    // свой звук поломки (WAV); "" — из формул: треск щелчками
     keys: list text     // свои данные для игры: имя → число (world.set_data / world.data)
     vals: list dec
 
@@ -162,6 +169,23 @@ obj Link
     damp: dec           // пружина: гашение колебаний
     alive: bool
 
+// вспышка частиц (пыль, искры) или дым над горящей вещью
+obj Fx
+    kind: int           // 0 — пыль, 1 — искры, 2 — дым, 3 — пламя
+    x: dec
+    y: dec
+    z: dec
+    t0: dec             // когда началась (время мира)
+    life: dec
+    amount: int
+    color: int
+    speed: dec
+    size: dec
+    floor: dec          // где пол под ней (частицы не проваливаются)
+    thing: int          // дым и пламя: над какой вещью (−1 — нет)
+    mesh: int           // −1 — сетку ещё не дали (дают при рисовании)
+    done: bool
+
 obj Realm
     phys: World
     things: list Thing
@@ -189,16 +213,29 @@ obj Realm
     has_ground: bool
     waters: list Water
     links: list Link
+    // эффекты: пыль при поломке и копании, искры от ударов металла и камня, дым и пламя над огнём
+    effects: bool       // true
+    dust_count: int     // пылинок в облаке от поломки (20000; можно до 1000000)
+    fx: list Fx
+    pool_mesh: list int // готовые сетки частиц (чтобы не строить заново)
+    pool_size: list int
+    pool_kind: list int
+    pool_busy: list bool
+    // звук: удары, поломка, всплеск, копание — из формул по материалу или свои WAV
+    sounds: bool        // true
+    snd_names: list text
+    snd_ids: list int
+    drawn: bool         // world.draw уже звали (есть окно — можно звук)
 
 // новый мир: тяжесть вниз, четыре материала
 modpub func new() gives r: Realm
-    r = Realm(phys: physics.world(), clicked: -1, mood: "день", air_temp: 20.0, fire_heat: 0.15, cooling: 0.01, breaking: true, cx: 0.0, cy: 2.5, cz: -6.0, lx: 0.0, ly: 0.8, lz: 2.0)
+    r = Realm(phys: physics.world(), clicked: -1, mood: "день", air_temp: 20.0, fire_heat: 0.15, cooling: 0.01, breaking: true, effects: true, dust_count: 20000, sounds: true, cx: 0.0, cy: 2.5, cz: -6.0, lx: 0.0, ly: 0.8, lz: 2.0)
     // плотности настоящие: сосна ~500, дуб ~700, сталь 7850, гранит 2700, резина ~1100
-    r.materials.add(Material(name: "сталь", density: 7850.0, strength: 1.0, friction: 0.4, bounce: 0.2, burns: false, color: rgb(150, 156, 166), shine: 0.8, hardness: 5.0, melts: 1450.0, heat: 0.4, heat_cap: 490.0))
-    r.materials.add(Material(name: "дерево", density: 600.0, strength: 0.4, friction: 0.5, bounce: 0.3, burns: true, color: rgb(156, 108, 62), shine: 0.1, hardness: 2.0, heat: 0.05, ignite: 300.0, flame: 900.0, burn_time: 60.0, smoke: 0.5, heat_cap: 1700.0))
-    r.materials.add(Material(name: "камень", density: 2700.0, strength: 0.7, friction: 0.6, bounce: 0.1, burns: false, color: rgb(128, 123, 116), shine: 0.15, hardness: 6.0, melts: 1200.0, heat: 0.2, heat_cap: 790.0))
-    r.materials.add(Material(name: "земля", density: 1500.0, strength: 0.2, friction: 0.7, bounce: 0.05, burns: false, color: rgb(112, 84, 58), shine: 0.02, hardness: 1.5, heat: 0.1, heat_cap: 800.0))
-    r.materials.add(Material(name: "резина", density: 1100.0, strength: 1.0, friction: 0.9, bounce: 0.8, burns: true, color: rgb(46, 46, 52), shine: 0.25, hardness: 1.0, heat: 0.05, ignite: 350.0, flame: 1000.0, burn_time: 90.0, smoke: 1.0, heat_cap: 2000.0))
+    r.materials.add(Material(name: "сталь", density: 7850.0, strength: 1.0, friction: 0.4, bounce: 0.2, burns: false, color: rgb(150, 156, 166), shine: 0.8, hardness: 5.0, melts: 1450.0, heat: 0.4, heat_cap: 490.0, tone: 900.0, ring: 0.8, bright: 0.85))
+    r.materials.add(Material(name: "дерево", density: 600.0, strength: 0.4, friction: 0.5, bounce: 0.3, burns: true, color: rgb(156, 108, 62), shine: 0.1, hardness: 2.0, heat: 0.05, ignite: 300.0, flame: 900.0, burn_time: 60.0, smoke: 0.5, heat_cap: 1700.0, tone: 380.0, ring: 0.08, bright: 0.4))
+    r.materials.add(Material(name: "камень", density: 2700.0, strength: 0.7, friction: 0.6, bounce: 0.1, burns: false, color: rgb(128, 123, 116), shine: 0.15, hardness: 6.0, melts: 1200.0, heat: 0.2, heat_cap: 790.0, tone: 650.0, ring: 0.05, bright: 0.35))
+    r.materials.add(Material(name: "земля", density: 1500.0, strength: 0.2, friction: 0.7, bounce: 0.05, burns: false, color: rgb(112, 84, 58), shine: 0.02, hardness: 1.5, heat: 0.1, heat_cap: 800.0, tone: 110.0, ring: 0.03, bright: 0.1))
+    r.materials.add(Material(name: "резина", density: 1100.0, strength: 1.0, friction: 0.9, bounce: 0.8, burns: true, color: rgb(46, 46, 52), shine: 0.25, hardness: 1.0, heat: 0.05, ignite: 350.0, flame: 1000.0, burn_time: 90.0, smoke: 1.0, heat_cap: 2000.0, tone: 160.0, ring: 0.05, bright: 0.15))
 
 // материал по имени (поля можно менять до добавления вещей); нет такого — ошибка
 modpub func material(r: Realm, name: text) gives m: Material
@@ -224,7 +261,7 @@ modpub func add_material(r: Realm, m: Material)
 // Есть такое имя — заменяется
 modpub func copy_material(r: Realm, from: text, name: text) gives m: Material
     a = try material(r, from)
-    m = Material(name: name, density: a.density, strength: a.strength, friction: a.friction, bounce: a.bounce, burns: a.burns, color: a.color, shine: a.shine, drag: a.drag, hardness: a.hardness, melts: a.melts, heat: a.heat, ore: a.ore, value: a.value, rarity: a.rarity, depth_min: a.depth_min, depth_max: a.depth_max, vein: a.vein, ignite: a.ignite, flame: a.flame, burn_time: a.burn_time, smoke: a.smoke, heat_cap: a.heat_cap)
+    m = Material(name: name, density: a.density, strength: a.strength, friction: a.friction, bounce: a.bounce, burns: a.burns, color: a.color, shine: a.shine, drag: a.drag, hardness: a.hardness, melts: a.melts, heat: a.heat, ore: a.ore, value: a.value, rarity: a.rarity, depth_min: a.depth_min, depth_max: a.depth_max, vein: a.vein, ignite: a.ignite, flame: a.flame, burn_time: a.burn_time, smoke: a.smoke, heat_cap: a.heat_cap, tone: a.tone, ring: a.ring, bright: a.bright, hit_file: a.hit_file, break_file: a.break_file)
     each k in a.keys
         m.keys.add(k)
     each v in a.vals
@@ -413,6 +450,7 @@ modpub func step(r: Realm, dt: dec)
     water_step(r, dt)
     links_step(r, dt)
     heat_step(r, dt)
+    fx_step(r)
     // шары крутятся от скорости: путь / радиус = угол (в градусах)
     each t in r.things
         if t.ball and t.alive
@@ -425,6 +463,13 @@ modpub func step(r: Realm, dt: dec)
     each h in r.phys.hits
         a = thing_of(r, h.a)
         b = thing_of(r, h.b)
+        if r.effects and h.speed > 4.0 and a >= 0 and b >= 0
+            hard_hit(r, a, b, h)
+        if r.sounds and h.speed > 0.6
+            if a >= 0
+                hit_sound(r, a, h.speed)
+            if b >= 0 and (a < 0 or h.speed > 2.0)
+                hit_sound(r, b, h.speed)
         if a >= 0
             on_hit(r, a, b, h.speed)
             if r.breaking and h.speed >= break_speed(r, a)
@@ -439,6 +484,8 @@ modpub func step(r: Realm, dt: dec)
     count i from 0 to len(ground_hits) - 1
         id = ground_hits[i]
         if r.things[id].alive
+            if r.sounds
+                hit_sound(r, id, ground_speed[i])
             on_hit(r, id, -1, ground_speed[i])
             if r.breaking and ground_speed[i] >= break_speed(r, id)
                 to_break.add(id)
@@ -459,7 +506,8 @@ modpub func step(r: Realm, dt: dec)
 // Свой материал (строка до вещей, что его берут); like — взять все поля у образца, дальше — что поменять:
 //   material "железная руда", like "камень", density 5200, color 140, 90, 70, ore, value 3.5, rarity 0.9, depth 10, 60, vein 2, data "искры", 1
 // Поля: like, density, strength, friction, bounce, burns, color r g b, shine, drag, hardness, melts, heat,
-//       ore, value, rarity, depth от до, vein, ignite, flame, burn_time, smoke, heat_cap, data "имя" число. Без like — начинает с пустого (плотность 1000, серый).
+//       ore, value, rarity, depth от до, vein, ignite, flame, burn_time, smoke, heat_cap, tone, ring, bright,
+//       hit_file "удар.wav", break_file "треск.wav", data "имя" число. Без like — начинает с пустого (плотность 1000, серый).
 // Мир целиком (сохранение игры): time 12.5, air 20, wind 1, 0,
 //   ground 40, 12, 40, 0.5, "камень", "земля", 1, 11   (как make_ground) и edit клетка, значение — что меняли,
 //   water -3, -1, 3, 4, -1.5, density 1000, drag 0.5, temp 15, flow 1, 0, waves 0.1, 4, 1.5, color 40, 110, 150, clear 0.6
@@ -800,11 +848,15 @@ func material_text(m: Material) gives s: text
     s = "material " + quote(m.name) + ", density " + m.density
     c = m.color
     s += ", color " + (c / 65536 % 256) + ", " + (c / 256 % 256) + ", " + (c % 256)
-    names = ["strength", "friction", "bounce", "shine", "drag", "hardness", "melts", "heat", "value", "rarity", "vein", "ignite", "flame", "burn_time", "smoke", "heat_cap"]
-    vals = [m.strength, m.friction, m.bounce, m.shine, m.drag, m.hardness, m.melts, m.heat, m.value, m.rarity, m.vein, m.ignite, m.flame, m.burn_time, m.smoke, m.heat_cap]
+    names = ["strength", "friction", "bounce", "shine", "drag", "hardness", "melts", "heat", "value", "rarity", "vein", "ignite", "flame", "burn_time", "smoke", "heat_cap", "tone", "ring", "bright"]
+    vals = [m.strength, m.friction, m.bounce, m.shine, m.drag, m.hardness, m.melts, m.heat, m.value, m.rarity, m.vein, m.ignite, m.flame, m.burn_time, m.smoke, m.heat_cap, m.tone, m.ring, m.bright]
     count i from 0 to len(names) - 1
         if vals[i] != 0.0
             s += ", " + names[i] + " " + vals[i]
+    if m.hit_file != ""
+        s += ", hit_file " + quote(m.hit_file)
+    if m.break_file != ""
+        s += ", break_file " + quote(m.break_file)
     if m.burns
         s += ", burns"
     if m.ore
@@ -835,6 +887,15 @@ func material_line(r: Realm, w: list text)
         if f == "burns"
             m.burns = true
             i += 1
+            skip
+        if f == "hit_file" or f == "break_file"
+            if i + 1 >= len(w) or not starts_with(w[i + 1], "\"")
+                fail "после " + f + " — путь к WAV в кавычках"
+            if f == "hit_file"
+                m.hit_file = txt(w, i + 1)
+            else
+                m.break_file = txt(w, i + 1)
+            i += 2
             skip
         if f == "ore"
             m.ore = true
@@ -896,6 +957,12 @@ func material_line(r: Realm, w: list text)
                 m.smoke = v
             else if f == "heat_cap"
                 m.heat_cap = v
+            else if f == "tone"
+                m.tone = v
+            else if f == "ring"
+                m.ring = v
+            else if f == "bright"
+                m.bright = v
             else if f == "color"
                 g = try mat_num(w, i + 2)
                 b = try mat_num(w, i + 3)
@@ -1040,6 +1107,7 @@ modpub func pick(r: Realm, mx: int, my: int) gives id: int
                 id = i
 
 modpub func draw(r: Realm)
+    r.drawn = true
     if r.has_ground
         draw_ground(r)
     each t in r.things
@@ -1053,6 +1121,8 @@ modpub func draw(r: Realm)
             model.draw(t.md, b.x - (t.md.min_x + t.md.max_x) / 2, b.y - (t.md.min_y + t.md.max_y) / 2, b.z - (t.md.min_z + t.md.max_z) / 2, t.yaw, t.pitch, t.roll)
     if len(r.waters) > 0
         draw_water(r)
+    if len(r.fx) > 0
+        draw_fx(r)
 
 // толкнуть вещь: прибавить скорость (прыжок, удар); неподвижные не двигаются
 modpub func push(r: Realm, id: int, vx: dec, vy: dec, vz: dec)
@@ -1163,6 +1233,9 @@ func shatter(r: Realm, id: int, n: int, speed: dec) gives first: int
                 pb.vz = vz * 0.6 + dz * spread * 2 + (rnd() - 0.5) * spread
                 if first < 0
                     first = pid
+    dust(r, bx, by - t.h / 2, bz, col, r.dust_count)
+    if r.sounds
+        pv = play_at(r, break_sound(r, m), bx, by, bz, min(1.0, 0.4 + speed * 0.05))
     on_break(r, id)
 
 // швы от 0 до size: n кусков, каждый шов немного сдвинут
@@ -1248,6 +1321,10 @@ modpub func dig(r: Realm, x: dec, y: dec, z: dec) gives name: text
     if v > 0
         name = r.materials[v - 1].name
         cell_set(r, i, j, k, 0)
+        g = r.ground
+        dust(r, g.x0 + (i + 0.5) * g.cell, g.y0 + j * g.cell, g.z0 + (k + 0.5) * g.cell, r.materials[v - 1].color, 3000)
+        if r.sounds
+            pv = play_at(r, break_sound(r, r.materials[v - 1]), g.x0 + (i + 0.5) * g.cell, g.y0 + (j + 0.5) * g.cell, g.z0 + (k + 0.5) * g.cell, 0.5)
 
 // поставить блок материала в клетку, где точка (x, y, z)
 modpub func put_block(r: Realm, x: dec, y: dec, z: dec, mat: text)
@@ -1600,6 +1677,8 @@ func water_step(r: Realm, dt: dec)
             t.wet = f
             if not q.inside[id]
                 q.inside[id] = true
+                if r.sounds and abs(b.vy) > 1.0
+                    pv = play_at(r, splash_sound(r), b.x, b.y, b.z, min(1.0, abs(b.vy) * 0.12 * cbrt(max(t.mass, 0.1)) / 3))
                 on_hit(r, id, -2, abs(b.vy))
             if t.burning and f > 0.3
                 put_out(r, id)
@@ -1802,6 +1881,564 @@ modpub func jump(r: Realm, id: int, v: dec) gives done: bool
 modpub func on_ground(r: Realm, id: int) gives yes: bool
     yes = r.phys.bodies[r.things[id].body].on_ground
 
+// ---------- звук ----------
+// Удар: короткий щелчок шума возбуждает 4 «звенящие» частоты материала (tone × 1, 2.76, 5.40, 8.93 —
+// как у бруска), каждая гаснет за ring секунд; bright — сколько верхних частот и щелчка (эквалайзер).
+// Поломка: 14–30 маленьких ударов в случайные моменты за 0.4 с, всё реже и тише, высота гуляет — треск.
+// Всплеск: шум, который глохнет и опускается. Громкость — от силы удара, место — где ударилось.
+// Свой звук: material.hit_file / break_file — путь к WAV. Звуки из формул пишутся WAV-файлами
+// во временную папку при первом ударе (world.sound_file делает файл, не играя).
+
+// файл звука из формул: kind "hit", "break", "splash" для материала mat → путь к WAV
+modpub func sound_file(r: Realm, kind: text, mat: text) gives path: text
+    m = try material(r, mat)
+    path = tmp_folder() + "tb_world_" + kind + "_" + round(m.tone) + "_" + round(m.ring * 1000) + "_" + round(m.bright * 100) + ".wav"
+    if file_exists(path)
+        return
+    sm = list dec
+    if kind == "hit"
+        sm = synth_hit(m.tone, m.ring, m.bright, 1.0, 0.0, 22050)
+    else if kind == "break"
+        sm = synth_break(m.tone, m.ring, m.bright)
+    else if kind == "splash"
+        sm = synth_splash()
+    else
+        fail "world: звук бывает hit, break, splash, а не «" + kind + "»"
+    try zip.write_bytes(path, wav(sm, 22050))
+
+func tmp_folder() gives d: text
+    d = env("TMPDIR")
+    if d == ""
+        d = env("TEMP")
+    if d == ""
+        d = "/tmp"
+    if d[len(d) - 1] != "/" and d[len(d) - 1] != "\\"
+        d += "/"
+
+func hit_sound(r: Realm, id: int, speed: dec)
+    if not r.drawn
+        return
+    t = r.things[id]
+    m = material(r, t.material) else err
+        return
+    sid = -1
+    if m.hit_file != ""
+        sid = sound_id(r, m.hit_file, m.hit_file)
+    else
+        f = sound_file(r, "hit", m.name) else err
+            return
+        sid = sound_id(r, f, f)
+    b = r.phys.bodies[t.body]
+    // тяжёлое звучит громче; высота чуть ниже у больших вещей
+    vol = min(1.0, speed * 0.08 * (0.5 + cbrt(max(t.mass, 0.05)) * 0.25))
+    v = play_at(r, sid, b.x, b.y - t.h / 2, b.z, vol)
+    if v >= 0
+        sound_pitch(v, max(0.6, min(1.6, 1.3 / (0.7 + cbrt(max(t.mass, 0.05)) * 0.15))))
+
+func break_sound(r: Realm, m: Material) gives sid: int
+    sid = -1
+    if not r.drawn
+        return
+    if m.break_file != ""
+        sid = sound_id(r, m.break_file, m.break_file)
+        return
+    f = sound_file(r, "break", m.name) else err
+        return
+    sid = sound_id(r, f, f)
+
+func splash_sound(r: Realm) gives sid: int
+    sid = -1
+    if not r.drawn
+        return
+    f = sound_file(r, "splash", r.materials[0].name) else err
+        return
+    sid = sound_id(r, f, f)
+
+// номер загруженного звука (грузится один раз)
+func sound_id(r: Realm, key: text, path: text) gives sid: int
+    count i from 0 to len(r.snd_names) - 1
+        if r.snd_names[i] == key
+            sid = r.snd_ids[i]
+            return
+    sid = load_sound(path) or -1
+    r.snd_names.add(key)
+    r.snd_ids.add(sid)
+
+func play_at(r: Realm, sid: int, x: dec, y: dec, z: dec, vol: dec) gives v: int
+    v = -1
+    // без окна (проверки, сервер: world.draw ни разу не звали) — тихо
+    if sid < 0 or vol < 0.02 or not r.drawn
+        return
+    v = play_sound_at(sid, x, y, z)
+    if v >= 0
+        sound_volume(v, vol)
+
+// удар: щелчок + 4 частоты бруска, каждая гаснет своим temp; pitch — во сколько выше, start — с какой секунды
+func synth_hit(tone: dec, ring: dec, bright: dec, pitch: dec, start: dec, rate: int) gives sm: list dec
+    f0 = max(tone, 40.0) * pitch
+    rg = max(ring, 0.01)
+    dur = min(2.0, rg * 4 + 0.04)
+    n = round(dur * rate)
+    ratios = [1.0, 2.76, 5.40, 8.93]
+    amps = [1.0, 0.6 * bright + 0.1, 0.4 * bright * bright + 0.03, 0.3 * bright * bright * bright]
+    seed = 12345
+    count i from 0 to n - 1
+        t = i * 1.0 / rate
+        v = 0.0
+        count k from 0 to 3
+            fk = f0 * ratios[k]
+            if fk < rate * 0.45
+                v += amps[k] * sin(2 * pi() * fk * t) * exp(-t * (1 + k * 0.7) / rg)
+        // щелчок: шум 3 мс, ярче — громче
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        nz = (seed % 2001 - 1000) / 1000.0
+        v += nz * exp(-t / 0.003) * (0.2 + bright * 0.8)
+        // мягкое начало (без щелчка динамика)
+        v = v * min(1.0, t * rate / 8.0)
+        sm.add(v)
+
+func synth_break(tone: dec, ring: dec, bright: dec) gives sm: list dec
+    rate = 22050
+    total = round(0.6 * rate) + round(min(2.0, ring * 4 + 0.04) * rate)
+    repeat total times
+        sm.add(0.0)
+    grains = 14 + round(bright * 16)
+    seed = 777
+    count g from 0 to grains - 1
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        u = (seed % 10000) / 10000.0
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        pv = 0.75 + (seed % 10000) / 10000.0 * 0.9
+        // в начале часто и громко, потом реже и тише
+        st = round(u * u * 0.45 * rate)
+        amp = (1.0 - u * 0.8) * (0.5 + 0.5 * ((seed / 7) % 100) / 100.0)
+        gr = synth_hit(tone, ring * 0.35 + 0.01, bright, pv, 0.0, rate)
+        count i from 0 to len(gr) - 1
+            if st + i < total
+                sm[st + i] = sm[st + i] + gr[i] * amp * 0.55
+
+func synth_splash() gives sm: list dec
+    rate = 22050
+    n = round(0.7 * rate)
+    seed = 99
+    lp = 0.0
+    count i from 0 to n - 1
+        t = i * 1.0 / rate
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        nz = (seed % 2001 - 1000) / 1000.0
+        // шум, который глохнет: фильтр всё ниже, громкость падает
+        k = 0.5 * exp(-t * 5) + 0.03
+        lp += (nz - lp) * k
+        v = lp * 2.2 * exp(-t * 4.5) * min(1.0, t * 200)
+        // пузыри: короткие свисты вверх
+        b = sin(2 * pi() * (300 + t * 1400) * t) * exp(-t * 12) * 0.25
+        sm.add(v + b)
+
+// отсчёты −1…1 → WAV (16 бит, моно); громкость выравнивается по самому громкому
+func wav(sm: list dec, rate: int) gives o: list int
+    peak = 0.0001
+    each v in sm
+        peak = max(peak, abs(v))
+    k = 0.9 / peak
+    n = len(sm)
+    each ch in ["R", "I", "F", "F"]
+        o.add(code(ch))
+    le(o, 36 + n * 2, 4)
+    each ch in ["W", "A", "V", "E", "f", "m", "t", " "]
+        o.add(code(ch))
+    le(o, 16, 4)
+    le(o, 1, 2)
+    le(o, 1, 2)
+    le(o, rate, 4)
+    le(o, rate * 2, 4)
+    le(o, 2, 2)
+    le(o, 16, 2)
+    each ch in ["d", "a", "t", "a"]
+        o.add(code(ch))
+    le(o, n * 2, 4)
+    each v in sm
+        x = round(v * k * 32767)
+        if x < 0
+            x += 65536
+        o.add(x % 256)
+        o.add(x / 256)
+
+func le(o: list int, v: int, bytes_n: int)
+    x = v
+    repeat bytes_n times
+        o.add(x % 256)
+        x = x / 256
+
+// ---------- эффекты: пыль, искры, дым, пламя ----------
+// Частицы считает видеокарта: у каждой свой номер, место — формула от номера и возраста облака
+// (полёт, тяжесть, пол), так что пылинок может быть до миллиона. Сам мир зовёт: поломка — облако пыли
+// цвета вещи, копание — пыль клетки, удар металла или камня (твёрдость ≥ 5) быстрее 4 м/с — искры,
+// огонь — пламя и дым (объёмный, луч сквозь клубы; густота — smoke материала, сносит ветром).
+// w.effects = false — без эффектов, w.dust_count — пылинок от поломки.
+
+// облако пыли в (x, y, z) — низ облака; many пылинок
+modpub func dust(r: Realm, x: dec, y: dec, z: dec, color: int, many: int)
+    if not r.effects or many <= 0
+        return
+    r.fx.add(Fx(kind: 0, x: x, y: y, z: z, t0: r.time, life: 2.5, amount: min(many, 1000000), color: color, speed: 1.6, size: 0.012, floor: floor_under(r, x, y, z) - y, thing: -1, mesh: -1))
+
+// искры в (x, y, z): яркие чёрточки, летят и падают
+modpub func sparks(r: Realm, x: dec, y: dec, z: dec, many: int)
+    if not r.effects or many <= 0
+        return
+    r.fx.add(Fx(kind: 1, x: x, y: y, z: z, t0: r.time, life: 0.9, amount: min(many, 100000), color: rgb(255, 200, 90), speed: 5.0, size: 0.012, floor: floor_under(r, x, y, z) - y, thing: -1, mesh: -1))
+
+func hard_hit(r: Realm, a: int, b: int, h: Hit)
+    ma = material(r, r.things[a].material) else err
+        return
+    mb = material(r, r.things[b].material) else err
+        return
+    if min(ma.hardness, mb.hardness) < 5.0 and max(ma.hardness, mb.hardness) < 5.0
+        return
+    if ma.hardness < 4.0 or mb.hardness < 4.0
+        return
+    ba = r.phys.bodies[r.things[a].body]
+    // точка удара — на границе тела a по нормали
+    hx = ba.x + h.nx * r.things[a].w / 2
+    hy = ba.y + h.ny * r.things[a].h / 2
+    hz = ba.z + h.nz * r.things[a].d / 2
+    sparks(r, hx, hy, hz, round(min(2000.0, h.speed * 60)))
+
+// где пол под точкой: земля, вещи-полы; −1000 — нигде
+func floor_under(r: Realm, x: dec, y: dec, z: dec) gives f: dec
+    f = -1000.0
+    if r.has_ground
+        g = r.ground
+        i, j, k = cell_of(r, x, min(y, g.y0 + g.ny * g.cell - 0.001), z)
+        if i >= 0
+            repeat while j >= 0 and r.ground.cells[(j * g.nz + k) * g.nx + i] == 0
+                j -= 1
+            if j >= 0
+                f = g.y0 + (j + 1) * g.cell
+    each t in r.things
+        if t.alive and t.fixed
+            b = r.phys.bodies[t.body]
+            top = b.y + t.h / 2
+            if abs(x - b.x) <= t.w / 2 and abs(z - b.z) <= t.d / 2 and top <= y + 0.05 and top > f
+                f = top
+
+// эффекты, которые сейчас идут (для проверки и своего рисования)
+modpub func effects_now(r: Realm) gives n: int
+    n = 0
+    each e in r.fx
+        if not e.done
+            n += 1
+
+// время эффектов: закончившиеся отдают сетку
+func fx_step(r: Realm)
+    count i from 0 to len(r.fx) - 1
+        e = r.fx[i]
+        if e.done
+            skip
+        if e.kind >= 2
+            if e.thing < 0 or not r.things[e.thing].alive or not r.things[e.thing].burning
+                e.done = true
+        else if r.time - e.t0 > e.life
+            e.done = true
+        if e.done and e.mesh >= 0
+            count p from 0 to len(r.pool_mesh) - 1
+                if r.pool_mesh[p] == e.mesh
+                    r.pool_busy[p] = false
+            e.mesh = -1
+    // выкинуть законченные из списка, если их много
+    if len(r.fx) > 64
+        keep = list Fx
+        each e in r.fx
+            if not e.done
+                keep.add(e)
+        r.fx = keep
+
+// сетка из пула: свободная своего вида и не меньше нужного размера, иначе новая
+func pool_get(r: Realm, kind: int, n: int) gives m: int
+    count p from 0 to len(r.pool_mesh) - 1
+        if not r.pool_busy[p] and r.pool_kind[p] == kind and r.pool_size[p] >= n and r.pool_size[p] <= n * 4
+            r.pool_busy[p] = true
+            m = r.pool_mesh[p]
+            return
+    size = 256
+    repeat while size < n
+        size = size * 2
+    if kind == 3
+        m = shaders.particles(size, "fire")
+    else if kind == 2
+        m = smoke_mesh()
+    else
+        m = mesh_new()
+        count i from 0 to size - 1
+            mesh_add_uv(m, i, 0, 0, 0, 0, i, 2, 0, 1, 1, i, 1, 0, 1, 0)
+            mesh_add_uv(m, i, 0, 0, 0, 0, i, 3, 0, 0, 1, i, 2, 0, 1, 1)
+        mesh_shader(m, "burst")
+        mesh_shader(m, "burst_color")
+        mesh_shadow(m, false)
+        mesh_alpha(m, 0.99)
+    r.pool_mesh.add(m)
+    r.pool_size.add(size)
+    r.pool_kind.add(kind)
+    r.pool_busy.add(true)
+
+// коробка для дыма: от −1 до 1 по x и z, от 0 до 1 по y (шейдер растягивает)
+func smoke_mesh() gives m: int
+    m = mesh_new()
+    c = rgb(0, 0, 0)
+    xs = [-1.0, 1.0]
+    count a from 0 to 1
+        x = xs[a]
+        mesh_add(m, x, 0.0, -1.0, x, 1.0, -1.0, x, 1.0, 1.0, c)
+        mesh_add(m, x, 0.0, -1.0, x, 1.0, 1.0, x, 0.0, 1.0, c)
+        mesh_add(m, -1.0, 0.0, x, 1.0, 0.0, x, 1.0, 1.0, x, c)
+        mesh_add(m, -1.0, 0.0, x, 1.0, 1.0, x, -1.0, 1.0, x, c)
+    mesh_add(m, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0, c)
+    mesh_add(m, -1.0, 1.0, -1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 1.0, c)
+    mesh_shader(m, "smoke_box")
+    mesh_shader(m, "smoke_volume")
+    mesh_shadow(m, false)
+    mesh_alpha(m, 0.99)
+
+func draw_fx(r: Realm)
+    each e in r.fx
+        if e.done
+            skip
+        if e.mesh < 0
+            n = e.amount
+            if e.kind == 2
+                n = 1
+            e.mesh = pool_get(r, e.kind, n)
+        m = e.mesh
+        age = r.time - e.t0
+        if e.kind <= 1
+            shader_set(m, "age", age)
+            shader_set(m, "life", e.life)
+            shader_set(m, "speed", e.speed)
+            shader_set(m, "gravity", 0.6 + 9.2 * e.kind)
+            shader_set(m, "size", e.size)
+            shader_set(m, "ground", e.floor)
+            shader_set(m, "many", e.amount * 1.0)
+            shader_set(m, "streak", e.kind * 1.0)
+            shader_set(m, "r", (e.color / 65536 % 256) / 255.0)
+            shader_set(m, "g", (e.color / 256 % 256) / 255.0)
+            shader_set(m, "b", (e.color % 256) / 255.0)
+            shader_set(m, "glow", e.kind * 2.5)
+            // чем больше пылинок, тем прозрачнее каждая: облако одинаково густое
+            shader_set(m, "opacity", 1.0)
+            reach = e.speed * e.life + 1.0
+            mesh_bounds(m, 0.0, 0.0, 0.0, reach)
+            draw_mesh(m, e.x, e.y, e.z, 0.0)
+        else
+            t = r.things[e.thing]
+            b = r.phys.bodies[t.body]
+            sz = max(t.w, t.d)
+            if e.kind == 3
+                shader_set(m, "area", sz * 0.35)
+                shader_set(m, "size", 0.25 + sz * 0.3)
+                draw_mesh(m, b.x, b.y - t.h / 2 + t.h * 0.3, b.z, 0.0)
+            else
+                hh = 2.5 + sz * 3.0
+                shader_set(m, "height", hh)
+                shader_set(m, "radius", 0.4 + sz * 0.8)
+                shader_set(m, "wind_x", r.wind_x)
+                shader_set(m, "wind_z", r.wind_z)
+                shader_set(m, "amount", e.speed)
+                shader_set(m, "t", r.time)
+                mesh_bounds(m, 0.0, hh / 2, 0.0, hh * 1.5 + 4.0)
+                draw_mesh(m, b.x, b.y + t.h / 2, b.z, 0.0)
+
+// частица: номер — v.x, угол — v.y. Летит из точки по полушарию вверх, падает, ложится на пол (ground);
+// streak 1 — искра: чёрточка вдоль полёта
+gpu func burst(v: corner, age: dec, life: dec, speed: dec, gravity: dec, size: dec, ground: dec, many: dec, streak: dec)
+    id = v.x
+    cn = v.y
+    h1 = hash(id * 0.1371 + 0.5)
+    lf = life * (0.5 + 0.5 * h1)
+    a = age - hash(id * 0.913 + 2.1) * 0.08
+    k = clamp(a / lf, 0, 1)
+    hide = 0.0
+    if id >= many or a < 0 or a > lf
+        hide = 1.0
+    a1 = hash(id * 0.731 + 1.1) * 6.2831853
+    up = hash(id * 0.517 + 2.3)
+    c = 0.15 + up * 0.85
+    if streak < 0.5
+        c = up * 0.9
+    sn = sqrt(max(0, 1 - c * c))
+    hs = hash(id * 0.377 + 3.7)
+    sp = speed * (0.3 + 0.9 * hs)
+    if streak < 0.5
+        // пыль: клубами — дальность зависит от направления (шум), много у центра, мало по краям
+        sp = speed * (0.05 + 1.3 * hs * hs) * (0.4 + 1.2 * noise(cos(a1) * 1.7 + 3.0, up * 2.5, sin(a1) * 1.7))
+    // пыль тормозит воздухом, искры — почти нет
+    dr = 2.5
+    if streak > 0.5
+        dr = 0.4
+    at = max(a, 0)
+    dist = sp * (1 - exp(-dr * at)) / dr
+    vx = sn * cos(a1)
+    vz = sn * sin(a1)
+    x = vx * dist
+    z = vz * dist
+    y = c * dist - 0.5 * gravity * at * at / (1 + dr * at * 0.5)
+    if y < ground + size
+        y = ground + size
+    s = size * (1.0 + h1)
+    if streak < 0.5
+        s = s * (1.0 - 0.5 * k)
+        if hash(id * 0.29 + 9.1) < k * k
+            hide = 1.0
+    cu = 1.0
+    if cn < 0.5 or cn > 2.5
+        cu = -1.0
+    cv = -1.0
+    if cn > 1.5
+        cv = 1.0
+    ox = (camera_right(0) * cu + camera_up(0) * cv) * s
+    oy = (camera_right(1) * cu + camera_up(1) * cv) * s
+    oz = (camera_right(2) * cu + camera_up(2) * cv) * s
+    if streak > 0.5
+        // искра: вдоль скорости длинная, поперёк тонкая
+        sv = sp * exp(-dr * at)
+        dx = vx * sv
+        dy = c * sv - gravity * at
+        dz = vz * sv
+        ln = sqrt(dx * dx + dy * dy + dz * dz) + 0.0001
+        tl = 0.025 * cv
+        ox = camera_right(0) * cu * s + dx / ln * tl * min(ln, 6)
+        oy = camera_right(1) * cu * s + dy / ln * tl * min(ln, 6)
+        oz = camera_right(2) * cu * s + dz / ln * tl * min(ln, 6)
+    if hide > 0.5
+        ox = 0
+        oy = 0
+        oz = 0
+    v.x = x + ox
+    v.y = y + oy
+    v.z = z + oz
+    v.u = cu * 0.5 + 0.5
+    v.v = cv * 0.5 + 0.5
+    v.r = k
+    v.g = hash(id * 0.61 + 6.1)
+    v.b = hide
+
+gpu func burst_color(p: pixel, r: dec, g: dec, b: dec, glow: dec, opacity: dec)
+    k = p.r
+    du = p.u * 2 - 1
+    dv = p.v * 2 - 1
+    d = du * du + dv * dv
+    if glow > 0
+        d = du * du
+    if d >= 1 or p.b > 0.5
+        p.a = 0
+    else
+        j = 0.75 + 0.5 * p.g
+        if glow > 0
+            // искра: жёлтая → красная, светится
+            p.r = glow * (1.0 - k * 0.2)
+            p.g = glow * (0.75 - k * 0.55)
+            p.b = glow * (0.35 - k * 0.33)
+            p.a = (1 - d) * (1 - k * k)
+        else
+            // пыль сама не светится: темнее в тёмной сцене
+            j = j * clamp(0.25 + p.amb, 0.3, 1.0)
+            p.r = r * j
+            p.g = g * j
+            p.b = b * j
+            // пылинки непрозрачные (так их можно миллион без пересвета); тают — пропадают по одной
+            p.a = opacity
+
+// дым: коробка растягивается до height × radius; угол передаёт точке свои координаты в коробке
+gpu func smoke_box(v: corner, height: dec, radius: dec, wind_x: dec, wind_z: dec)
+    v.x = v.x * (radius * 2.2 + abs(wind_x) * height * 0.3)
+    v.z = v.z * (radius * 2.2 + abs(wind_z) * height * 0.3)
+    v.y = v.y * height
+    v.r = v.x
+    v.g = v.y
+    v.b = v.z
+
+// клубы дыма: луч от камеры сквозь коробку, густота — шум, летящий вверх, внутри столба (сносит ветром)
+gpu func smoke_volume(p: pixel, height: dec, radius: dec, wind_x: dec, wind_z: dec, amount: dec, t: dec)
+    bx = p.wx - p.r
+    by = p.wy - p.g
+    bz = p.wz - p.b
+    ox = p.cx - bx
+    oy = p.cy - by
+    oz = p.cz - bz
+    dx = p.r - ox
+    dy = p.g - oy
+    dz = p.b - oz
+    dl = sqrt(dx * dx + dy * dy + dz * dz) + 0.0001
+    dx = dx / dl
+    dy = dy / dl
+    dz = dz / dl
+    // вход луча в коробку (камера может быть и внутри); дальняя грань — не рисуем (иначе дым дважды)
+    hx = radius * 2.2 + abs(wind_x) * height * 0.3
+    hz = radius * 2.2 + abs(wind_z) * height * 0.3
+    t0 = 0.0
+    t1 = dl * 4 + 100
+    ix = 1 / (abs(dx) + 0.000001) * sign(dx)
+    iy = 1 / (abs(dy) + 0.000001) * sign(dy)
+    iz = 1 / (abs(dz) + 0.000001) * sign(dz)
+    if abs(dx) > 0.000001
+        a1 = (-hx - ox) * ix
+        a2 = (hx - ox) * ix
+        t0 = max(t0, min(a1, a2))
+        t1 = min(t1, max(a1, a2))
+    if abs(dy) > 0.000001
+        a1 = (0 - oy) * iy
+        a2 = (height - oy) * iy
+        t0 = max(t0, min(a1, a2))
+        t1 = min(t1, max(a1, a2))
+    if abs(dz) > 0.000001
+        a1 = (-hz - oz) * iz
+        a2 = (hz - oz) * iz
+        t0 = max(t0, min(a1, a2))
+        t1 = min(t1, max(a1, a2))
+    if dl > t0 + 0.02 and t0 > 0.0
+        p.a = 0
+    else
+        st = max(t1 - t0, 0.1) / 28
+        alpha = 0.0
+        cr = 0.0
+        cg = 0.0
+        cb = 0.0
+        x = ox + dx * t0
+        y = oy + dy * t0
+        z = oz + dz * t0
+        count i from 0 to 27
+            if alpha < 0.97
+                h = y / height
+                if h > 0 and h < 1
+                    cx = wind_x * height * 0.25 * h * h
+                    cz = wind_z * height * 0.25 * h * h
+                    rx = x - cx
+                    rz = z - cz
+                    rr = sqrt(rx * rx + rz * rz)
+                    w = radius * (0.35 + 1.1 * h)
+                    prof = (1 - smoothstep(w * 0.4, w, rr)) * (1 - smoothstep(0.65, 1.0, h)) * smoothstep(0.0, 0.06, h)
+                    if prof > 0.001
+                        q = 1.3 / radius
+                        n = noise(x * q, y * q * 0.7 - t * 0.9, z * q) * 0.6 + noise(x * q * 2.3 + 3.1, y * q * 1.6 - t * 1.7, z * q * 2.3) * 0.4
+                        d = max(0, n * 2.4 - 1.0) * prof * (0.6 + amount * 1.8)
+                        a = clamp(d * st * 3.0, 0, 1)
+                        // снизу темнее и с отблеском огня, наверху светлее
+                        sh = (0.1 + 0.4 * h + 0.25 * n) * (1.1 - amount * 0.55)
+                        fire = (1 - smoothstep(0.0, 0.18, h)) * 0.6
+                        cr += (1 - alpha) * a * (sh + fire)
+                        cg += (1 - alpha) * a * (sh + fire * 0.4)
+                        cb += (1 - alpha) * a * (sh * 1.05)
+                        alpha += (1 - alpha) * a
+            x += dx * st
+            y += dy * st
+            z += dz * st
+        if alpha < 0.003
+            p.a = 0
+        else
+            p.r = cr / alpha
+            p.g = cg / alpha
+            p.b = cb / alpha
+            p.a = alpha
+
 // ---------- огонь и тепло ----------
 // Горящая вещь греет соседей тем сильнее, чем ближе (до 1 м зазора; по ветру — дальше).
 // Касающиеся вещи делятся теплом по теплопроводности (heat), все остывают в воздухе.
@@ -1818,6 +2455,10 @@ modpub func set_fire(r: Realm, id: int)
     t.burning = true
     t.burn_left = fire_val(m.burn_time, 60.0) * cbrt(max(t.mass, 0.001))
     t.temp = max(t.temp, fire_val(m.ignite, 300.0))
+    if r.effects
+        r.fx.add(Fx(kind: 3, thing: id, mesh: -1, t0: r.time, amount: 600))
+        if m.smoke > 0.0
+            r.fx.add(Fx(kind: 2, thing: id, mesh: -1, t0: r.time, speed: m.smoke))
     on_fire(r, id)
 
 // потушить
