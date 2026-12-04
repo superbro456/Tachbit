@@ -83,6 +83,8 @@ obj Thing
     src: text           // файл модели (для "model")
     fit: dec            // размер, к которому подогнали модель (model.fit), 0 — как в файле
     fixed: bool         // неподвижная
+    step_up: dec        // герой: на какую ступеньку шагает сам (0 — не шагает)
+    wet: dec            // насколько в воде 0…1
     temp: dec           // температура, °C
     burning: bool       // горит
     burn_left: dec      // сколько ещё гореть, секунд
@@ -125,6 +127,39 @@ obj Dig
     dist: dec
     material: text
 
+// вода: прямоугольник x0…x1, z0…z1 с уровнем level (дно — земля или пол)
+obj Water
+    x0: dec
+    x1: dec
+    z0: dec
+    z1: dec
+    level: dec          // высота поверхности, метры
+    density: dec        // плотность, кг/м³ (1000 — вода, 1025 — море, 13500 — ртуть)
+    drag: dec           // вязкость 0…1: как тормозит (0.5 — вода, 0.95 — мёд)
+    flow_x: dec         // течение, м/с
+    flow_z: dec
+    temp: dec           // температура, °C
+    wave_h: dec         // высота волн, метры (0 — гладь)
+    wave_len: dec       // длина волны, метры
+    wave_speed: dec     // скорость волн, м/с
+    color: int          // цвет (для рисования)
+    clear: dec          // прозрачность 0…1 (для рисования)
+    mesh: int
+    inside: list bool   // какие вещи сейчас в воде (для всплеска)
+
+// связь двух вещей (или вещи и точки): верёвка, палка, пружина
+obj Link
+    a: int
+    b: int              // −1 — к точке px, py, pz
+    px: dec
+    py: dec
+    pz: dec
+    kind: text          // "rope" — не дальше length, "rod" — ровно length, "spring" — тянет к length
+    length: dec
+    stiff: dec          // пружина: жёсткость (сколько м/с² на метр растяжения)
+    damp: dec           // пружина: гашение колебаний
+    alive: bool
+
 obj Realm
     phys: World
     things: list Thing
@@ -150,6 +185,8 @@ obj Realm
     breaking: bool      // вещи бьются от сильных ударов (true)
     ground: Ground      // земля из блоков (world.make_ground)
     has_ground: bool
+    waters: list Water
+    links: list Link
 
 // новый мир: тяжесть вниз, четыре материала
 modpub func new() gives r: Realm
@@ -371,6 +408,8 @@ modpub func step(r: Realm, dt: dec)
                     b.vx = b.vx * f
                     b.vy = b.vy * f
                     b.vz = b.vz * f
+    water_step(r, dt)
+    links_step(r, dt)
     heat_step(r, dt)
     // шары крутятся от скорости: путь / радиус = угол (в градусах)
     each t in r.things
@@ -813,6 +852,8 @@ modpub func draw(r: Realm)
                 put_look(t, material(r, t.material) or r.materials[0])
             b = r.phys.bodies[t.body]
             model.draw(t.md, b.x - (t.md.min_x + t.md.max_x) / 2, b.y - (t.md.min_y + t.md.max_y) / 2, b.z - (t.md.min_z + t.md.max_z) / 2, t.yaw, t.pitch, t.roll)
+    if len(r.waters) > 0
+        draw_water(r)
 
 // толкнуть вещь: прибавить скорость (прыжок, удар); неподвижные не двигаются
 modpub func push(r: Realm, id: int, vx: dec, vy: dec, vz: dec)
@@ -1234,6 +1275,11 @@ func ground_push(r: Realm, h: dec, hit_ids: list int, hit_speed: list dec)
                             f = max(0.0, 1.0 - b.friction * 9.8 * h / max(sqrt(b.vx * b.vx + b.vz * b.vz), 0.05))
                             b.vx *= f
                             b.vz *= f
+                    else if t.step_up > 0.0 and (cy + c2) - (b.y - hy) <= t.step_up + 0.001 and cell_get(r, i, j + 1, k) == 0 and cell_get(r, i, j + 2, k) == 0
+                        // герой: ступенька невысокая — шагнуть на неё
+                        b.y = cy + c2 + hy
+                        if b.vy < 0
+                            b.vy = 0.0
                     else if ox <= oz
                         b.x += ox * sx
                         if b.vx * sx < 0
@@ -1304,6 +1350,258 @@ func chunk_build(r: Realm, m: int, ci: int, cj: int, ck: int)
 func quad(m: int, ax: dec, ay: dec, az: dec, bx: dec, by: dec, bz: dec, cx: dec, cy: dec, cz: dec, dx: dec, dy: dec, dz: dec, c: int)
     mesh_add(m, ax, ay, az, bx, by, bz, cx, cy, cz, c)
     mesh_add(m, ax, ay, az, cx, cy, cz, dx, dy, dz, c)
+
+// ---------- вода ----------
+// Вещь в воде всплывает, если легче воды (плотность материала меньше), и тонет, если тяжелее;
+// вода тормозит (drag), несёт течением (flow), гасит огонь и остужает до своей температуры.
+// Вошла в воду — on_hit(w, id, −2, скорость): всплеск. world.water_level — высота волн в точке.
+
+modpub func add_water(r: Realm, x0: dec, z0: dec, x1: dec, z1: dec, level: dec) gives id: int
+    id = len(r.waters)
+    r.waters.add(Water(x0: min(x0, x1), x1: max(x0, x1), z0: min(z0, z1), z1: max(z0, z1), level: level, density: 1000.0, drag: 0.5, temp: 15.0, wave_len: 4.0, wave_speed: 1.5, color: rgb(40, 110, 150), clear: 0.6, mesh: -1))
+
+// высота воды в точке (с волнами); −1000000 — тут воды нет
+modpub func water_level(r: Realm, x: dec, z: dec) gives y: dec
+    y = -1000000.0
+    each q in r.waters
+        if x >= q.x0 and x <= q.x1 and z >= q.z0 and z <= q.z1
+            y = q.level + wave(q, x, z, r.time)
+            return
+
+func wave(q: Water, x: dec, z: dec, t: dec) gives h: dec
+    h = 0.0
+    if q.wave_h <= 0.0
+        return
+    k = 2 * pi() / max(q.wave_len, 0.1)
+    h = q.wave_h * 0.6 * sin(k * x - k * q.wave_speed * t) + q.wave_h * 0.4 * sin(k * 0.7 * (x * 0.6 + z * 0.8) - k * 0.7 * q.wave_speed * 1.3 * t + 1.7)
+
+func water_step(r: Realm, dt: dec)
+    if len(r.waters) == 0
+        return
+    g = -r.phys.gy
+    each q in r.waters
+        repeat while len(q.inside) < len(r.things)
+            q.inside.add(false)
+    count id from 0 to len(r.things) - 1
+        t = r.things[id]
+        if not t.alive or t.fixed
+            skip
+        b = r.phys.bodies[t.body]
+        t.wet = 0.0
+        count wi from 0 to len(r.waters) - 1
+            q = r.waters[wi]
+            if b.x < q.x0 or b.x > q.x1 or b.z < q.z0 or b.z > q.z1
+                q.inside[id] = false
+                skip
+            top = q.level + wave(q, b.x, b.z, r.time)
+            f = max(0.0, min(1.0, (top - (b.y - t.h / 2)) / max(t.h, 0.001)))
+            if f <= 0.0
+                q.inside[id] = false
+                skip
+            t.wet = f
+            if not q.inside[id]
+                q.inside[id] = true
+                on_hit(r, id, -2, abs(b.vy))
+            if t.burning and f > 0.3
+                put_out(r, id)
+            t.temp += (q.temp - t.temp) * min(1.0, 0.5 * f * dt)
+            if b.mass <= 0.0
+                skip
+            // всплывание: вытесненная вода × g / вес. Плотность вещи — по её коробке
+            rho = t.mass / max(t.w * t.h * t.d, 0.000001)
+            b.vy += g * f * q.density / max(rho, 1.0) * dt
+            // вязкость и течение
+            k = min(1.0, q.drag * 4.0 * f * dt)
+            b.vx += (q.flow_x - b.vx) * k
+            b.vz += (q.flow_z - b.vz) * k
+            b.vy -= b.vy * k
+            stop
+
+// поверхность воды для рисования (сетка с волнами, полупрозрачная)
+func draw_water(r: Realm)
+    each q in r.waters
+        if q.mesh < 0
+            q.mesh = mesh_new()
+            mesh_alpha(q.mesh, 1.0 - q.clear * 0.6)
+            mesh_shine(q.mesh, 0.9)
+            mesh_shadow(q.mesh, false)
+        if q.mesh >= 0 and (q.wave_h > 0.0 or mesh_count(q.mesh) == 0)
+            mesh_clear(q.mesh)
+            n = 24
+            sx = (q.x1 - q.x0) / n
+            sz = (q.z1 - q.z0) / n
+            count i from 0 to n - 1
+                count k from 0 to n - 1
+                    ax = q.x0 + i * sx
+                    az = q.z0 + k * sz
+                    bx = ax + sx
+                    bz = az + sz
+                    y00 = q.level + wave(q, ax, az, r.time)
+                    y10 = q.level + wave(q, bx, az, r.time)
+                    y01 = q.level + wave(q, ax, bz, r.time)
+                    y11 = q.level + wave(q, bx, bz, r.time)
+                    mesh_add(q.mesh, ax, y00, az, ax, y01, bz, bx, y11, bz, q.color)
+                    mesh_add(q.mesh, ax, y00, az, bx, y11, bz, bx, y10, az, q.color)
+        draw_mesh(q.mesh, 0.0, 0.0, 0.0, 0.0)
+
+// ---------- связи: верёвка, палка, пружина ----------
+
+// связать две вещи: kind "rope" (не дальше length), "rod" (ровно length), "spring" (тянет к length)
+modpub func tie(r: Realm, a: int, b: int, kind: text, length: dec) gives id: int
+    if kind != "rope" and kind != "rod" and kind != "spring"
+        fail "world: связь бывает rope, rod, spring, а не «" + kind + "»"
+    id = len(r.links)
+    r.links.add(Link(a: a, b: b, kind: kind, length: length, stiff: 40.0, damp: 2.0, alive: true))
+
+// привязать вещь к точке (x, y, z): качели, люстра, маятник
+modpub func tie_to(r: Realm, a: int, x: dec, y: dec, z: dec, kind: text, length: dec) gives id: int
+    id = try tie(r, a, -1, kind, length)
+    r.links[id].px = x
+    r.links[id].py = y
+    r.links[id].pz = z
+
+// разорвать связь
+modpub func untie(r: Realm, id: int)
+    r.links[id].alive = false
+
+func links_step(r: Realm, dt: dec)
+    if len(r.links) == 0 or dt <= 0.0
+        return
+    repeat 4 times
+        each l in r.links
+            if not l.alive or not r.things[l.a].alive
+                skip
+            ba = r.phys.bodies[r.things[l.a].body]
+            bx = l.px
+            by = l.py
+            bz = l.pz
+            wb = 0.0
+            if l.b >= 0
+                if not r.things[l.b].alive
+                    l.alive = false
+                    skip
+                bb = r.phys.bodies[r.things[l.b].body]
+                bx = bb.x
+                by = bb.y
+                bz = bb.z
+                if bb.mass > 0.0
+                    wb = 1.0 / bb.mass
+            wa = 0.0
+            if ba.mass > 0.0
+                wa = 1.0 / ba.mass
+            if wa + wb <= 0.0
+                skip
+            dx = bx - ba.x
+            dy = by - ba.y
+            dz = bz - ba.z
+            d = sqrt(dx * dx + dy * dy + dz * dz)
+            if d < 0.000001
+                skip
+            nx = dx / d
+            ny = dy / d
+            nz = dz / d
+            if l.kind == "spring"
+                // сила пружины делится по весу; только в первом из четырёх проходов
+                skip
+            err = d - l.length
+            if l.kind == "rope" and err <= 0.0
+                skip
+            ka = wa / (wa + wb)
+            kb = wb / (wa + wb)
+            ba.x += nx * err * ka
+            ba.y += ny * err * ka
+            ba.z += nz * err * ka
+            // скорость вдоль связи — общая
+            if l.b >= 0
+                bb = r.phys.bodies[r.things[l.b].body]
+                bb.x -= nx * err * kb
+                bb.y -= ny * err * kb
+                bb.z -= nz * err * kb
+                rv = (bb.vx - ba.vx) * nx + (bb.vy - ba.vy) * ny + (bb.vz - ba.vz) * nz
+                if l.kind == "rod" or rv < 0
+                    ba.vx += nx * rv * ka
+                    ba.vy += ny * rv * ka
+                    ba.vz += nz * rv * ka
+                    bb.vx -= nx * rv * kb
+                    bb.vy -= ny * rv * kb
+                    bb.vz -= nz * rv * kb
+            else
+                rv = -(ba.vx * nx + ba.vy * ny + ba.vz * nz)
+                if l.kind == "rod" or rv < 0
+                    ba.vx += nx * rv
+                    ba.vy += ny * rv
+                    ba.vz += nz * rv
+    // пружины
+    each l in r.links
+        if not l.alive or l.kind != "spring" or not r.things[l.a].alive
+            skip
+        ba = r.phys.bodies[r.things[l.a].body]
+        bx = l.px
+        by = l.py
+        bz = l.pz
+        bvx = 0.0
+        bvy = 0.0
+        bvz = 0.0
+        if l.b >= 0
+            bb = r.phys.bodies[r.things[l.b].body]
+            bx = bb.x
+            by = bb.y
+            bz = bb.z
+            bvx = bb.vx
+            bvy = bb.vy
+            bvz = bb.vz
+        dx = bx - ba.x
+        dy = by - ba.y
+        dz = bz - ba.z
+        d = sqrt(dx * dx + dy * dy + dz * dz)
+        if d < 0.000001
+            skip
+        nx = dx / d
+        ny = dy / d
+        nz = dz / d
+        rv = (bvx - ba.vx) * nx + (bvy - ba.vy) * ny + (bvz - ba.vz) * nz
+        acc = (l.stiff * (d - l.length) + l.damp * rv) * dt
+        if ba.mass > 0.0
+            ba.vx += nx * acc
+            ba.vy += ny * acc
+            ba.vz += nz * acc
+        if l.b >= 0
+            bb = r.phys.bodies[r.things[l.b].body]
+            if bb.mass > 0.0
+                bb.vx -= nx * acc
+                bb.vy -= ny * acc
+                bb.vz -= nz * acc
+
+// ---------- герой: ходит, прыгает, шагает на ступеньки ----------
+
+// сделать вещь героем: не толкается в стороны после шага, шагает на ступеньки до stair метров
+modpub func make_hero(r: Realm, id: int, stair: dec)
+    r.things[id].step_up = stair
+    b = r.phys.bodies[r.things[id].body]
+    b.bounce = 0.0
+
+// идти: желаемая скорость по земле (м/с); на земле — быстро разгоняется, в воздухе — едва рулит
+modpub func walk(r: Realm, id: int, vx: dec, vz: dec)
+    b = r.phys.bodies[r.things[id].body]
+    k = 0.25
+    if b.on_ground
+        k = 0.6
+    if r.things[id].wet > 0.5
+        k = 0.15
+    b.vx += (vx - b.vx) * k
+    b.vz += (vz - b.vz) * k
+
+// прыгнуть со скоростью v (м/с вверх), только если стоит на чём-то; в воде — плывёт вверх
+modpub func jump(r: Realm, id: int, v: dec) gives done: bool
+    b = r.phys.bodies[r.things[id].body]
+    done = false
+    if b.on_ground or r.things[id].wet > 0.4
+        b.vy = v
+        done = true
+
+// стоит ли на чём-то
+modpub func on_ground(r: Realm, id: int) gives yes: bool
+    yes = r.phys.bodies[r.things[id].body].on_ground
 
 // ---------- огонь и тепло ----------
 // Горящая вещь греет соседей тем сильнее, чем ближе (до 1 м зазора; по ветру — дальше).

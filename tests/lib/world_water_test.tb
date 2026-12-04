@@ -1,0 +1,72 @@
+// lib/world.tb: вода (дерево всплывает, камень тонет, течение, гасит огонь, всплеск), связи (маятник, верёвка, пружина), герой (ходит, прыгает, шагает на ступеньку)
+use world
+
+shared splashes = int 0
+
+func on_hit(w: Realm, id: int, other: int, speed: dec)
+    if other == -2
+        splashes += 1
+
+func main()
+    w = world.new()
+    fl = try world.add_floor(w, 40.0, "камень")
+    q = world.add_water(w, -5.0, -5.0, 5.0, 5.0, 2.0)
+    w.waters[q].flow_x = 1.0
+    a = try world.add_box(w, "бревно", 0.5, 0.5, 0.5, "дерево", -3.0, 3.0, 0.0)
+    b = try world.add_box(w, "камень", 0.5, 0.5, 0.5, "камень", 0.0, 3.0, 0.0)
+    world.set_fire(w, a)
+    repeat 300 times
+        world.step(w, 1.0 / 60.0)
+    xa, ya, za = world.where(w, a)
+    xb, yb, zb = world.where(w, b)
+    // дерево 600 кг/м³: в воде на 0.6 своей высоты, верх над водой
+    print("бревно плавает: " + (ya > 1.6 and ya < 1.9) + ", камень на дне: " + (yb < 0.05) + ", течение несёт: " + (xa > -3.0 + 2.0))
+    print("огонь погас: " + (not w.things[a].burning) + ", всплески есть: " + (splashes >= 2))
+    print("вода в точке: " + world.water_level(w, 0.0, 0.0) + ", вне воды: " + (world.water_level(w, 9.0, 0.0) < -1000))
+    // маятник на палке 2 м — длина держится
+    w2 = world.new()
+    p = try world.add_ball(w2, "груз", 0.2, "сталь", 2.0, 5.0, 0.0)
+    l = try world.tie_to(w2, p, 0.0, 5.2, 0.0, "rod", 2.0)
+    maxd = 0.0
+    lowest = 100.0
+    repeat 240 times
+        world.step(w2, 1.0 / 60.0)
+        bp = w2.phys.bodies[w2.things[p].body]
+        d = sqrt(bp.x * bp.x + (bp.y - 5.2) * (bp.y - 5.2) + bp.z * bp.z)
+        maxd = max(maxd, abs(d - 2.0))
+        lowest = min(lowest, bp.y)
+    print("маятник: длина держится (±3 см): " + (maxd < 0.03) + ", качнулся вниз: " + (lowest < 3.4))
+    // верёвка между ящиками: висит, не дальше длины
+    c = try world.add_box(w2, "крюк", 0.3, 0.3, 0.3, "сталь", 5.0, 6.0, 0.0)
+    world.make_fixed(w2, c)
+    d2 = try world.add_box(w2, "ведро", 0.3, 0.3, 0.3, "дерево", 5.0, 5.0, 0.0)
+    r2 = try world.tie(w2, d2, c, "rope", 1.5)
+    repeat 120 times
+        world.step(w2, 1.0 / 60.0)
+    x1, y1, z1 = world.where(w2, d2)
+    print("верёвка: ведро висит на 1.5 м ниже крюка: " + (abs(y1 - 4.5) < 0.05))
+    s1 = try world.add_box(w2, "на пружине", 0.3, 0.3, 0.3, "сталь", -5.0, 3.0, 0.0)
+    s2 = try world.tie_to(w2, s1, -5.0, 6.15, 0.0, "spring", 1.0)
+    repeat 600 times
+        world.step(w2, 1.0 / 60.0)
+    x3, y3, z3 = world.where(w2, s1)
+    // висит ниже длины пружины на g / жёсткость ≈ 0.25 м
+    print("пружина растянута грузом: " + (y3 < 6.15 - 1.0 - 0.15 - 0.1 and y3 > 6.15 - 1.0 - 0.15 - 0.4))
+    // герой: идёт по земле, шагает на ступеньку 0.25 м, прыгает
+    w3 = world.new()
+    try world.make_ground(w3, 16, 4, 16, 0.25, "камень", "земля", 0.5, 1)
+    // ступенька 0.25 м: полоса блоков от x = 1 до края
+    count i from 0 to 3
+        count k from 0 to 3
+            try world.put_block(w3, 1.1 + i * 0.25, 0.1, -0.3 + k * 0.25, "камень")
+    h = try world.add_box(w3, "герой", 0.4, 1.6, 0.4, "дерево", -1.0, 0.0, 0.1)
+    world.make_hero(w3, h, 0.3)
+    repeat 120 times
+        world.walk(w3, h, 1.5, 0.0)
+        world.step(w3, 1.0 / 60.0)
+    hx, hy, hz = world.where(w3, h)
+    print("герой дошёл и стоит на ступеньке: " + (hx > 0.9) + " " + (abs(hy - 0.25) < 0.03))
+    j = world.jump(w3, h, 5.0)
+    world.step(w3, 1.0 / 60.0)
+    j2 = world.jump(w3, h, 5.0)
+    print("прыгнул: " + j + ", в воздухе второй раз не прыгает: " + (not j2))
