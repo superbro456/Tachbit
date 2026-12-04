@@ -60,3 +60,8 @@ omnium/*.ll
 omnium/*.log
 !examples/**/models/*
 examples/apps/big_world/world/
+# что пишут примеры при запуске с shot (картинки и модели для проверки)
+examples/art/sdf_shapes.png
+examples/art/vase.png
+examples/art/vase.obj
+examples/basics/*_demo.png
