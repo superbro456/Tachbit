@@ -1,0 +1,47 @@
+// lib/world.tb: огонь и тепло — поджог, огонь перекидывается на соседнее дерево, камень греется но не горит,
+// по ветру огонь дальше, догорает и исчезает, плавление, тушение
+use world
+
+func main()
+    w = world.new()
+    fl = try world.add_floor(w, 40.0, "камень")
+    a = try world.add_box(w, "ящик 1", 0.5, 0.5, 0.5, "дерево", 0.0, 0.0, 0.0)
+    b = try world.add_box(w, "ящик 2", 0.5, 0.5, 0.5, "дерево", 0.8, 0.0, 0.0)
+    c = try world.add_box(w, "дальний ящик", 0.5, 0.5, 0.5, "дерево", 6.0, 0.0, 0.0)
+    s = try world.add_box(w, "камень", 0.5, 0.5, 0.5, "камень", -0.8, 0.0, 0.0)
+    world.set_fire(w, a)
+    t = 0.0
+    first = -1.0
+    repeat 600 times
+        world.step(w, 0.05)
+        t += 0.05
+        if first < 0 and w.things[b].burning
+            first = t
+    print("второй ящик загорелся: " + (first > 0 and first < 15) + ", дальний горит: " + w.things[c].burning)
+    print("камень тёплый (> 100°): " + (w.things[s].temp > 100) + ", горит: " + w.things[s].burning)
+    // ящик 1 весит 75 кг: горит 60 × ∛75 ≈ 253 с
+    print("первый ещё горит: " + w.things[a].burning + ", осталось ~" + round(w.things[a].burn_left) + " с")
+    repeat 6000 times
+        world.step(w, 0.05)
+    print("через 5 минут: сгорел " + w.things[a].burnt + ", есть ли " + w.things[a].alive + ", горящих " + len(world.burning(w)))
+    each i in world.burning(w)
+        print("  горит " + w.things[i].name + " " + round(w.things[i].burn_left))
+    // ветер: огонь достаёт дальше по ветру
+    w2 = world.new()
+    w2.wind_x = 5.0
+    e = try world.add_box(w2, "костёр", 0.5, 0.5, 0.5, "дерево", 0.0, 0.0, 0.0)
+    f = try world.add_box(w2, "по ветру", 0.5, 0.5, 0.5, "дерево", 1.8, 0.0, 0.0)
+    g = try world.add_box(w2, "против ветра", 0.5, 0.5, 0.5, "дерево", -1.8, 0.0, 0.0)
+    world.set_fire(w2, e)
+    repeat 400 times
+        world.step(w2, 0.05)
+    print("ветер: по ветру горит " + w2.things[f].burning + ", против ветра горит " + w2.things[g].burning)
+    // плавление и тушение
+    m = try world.copy_material(w2, "сталь", "олово")
+    m.melts = 232.0
+    o = try world.add_box(w2, "слиток", 0.1, 0.1, 0.1, "олово", 20.0, 0.0, 0.0)
+    world.warm(w2, o, 300.0)
+    world.step(w2, 0.05)
+    print("олово расплавилось: " + w2.things[o].melted)
+    world.put_out(w2, e)
+    print("костёр потушен: " + (not w2.things[e].burning))

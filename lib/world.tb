@@ -53,6 +53,11 @@ obj Material
     depth_min: dec      // на какой глубине лежит руда, метры
     depth_max: dec
     vein: dec           // размер жилы, метры
+    ignite: dec         // загорается при °C (для burns; 0 — 300)
+    flame: dec          // как горячо горит, °C (0 — 900)
+    burn_time: dec      // сколько секунд горит кусок в 1 кг (больше — дольше, как корень кубический из веса)
+    smoke: dec          // дымность 0…1 (для дыма: сколько и какой чёрный)
+    heat_cap: dec       // теплоёмкость, Дж/(кг·°C): чем больше, тем медленнее греется (0 — 1000)
     keys: list text     // свои данные для игры: имя → число (world.set_data / world.data)
     vals: list dec
 
@@ -78,6 +83,11 @@ obj Thing
     src: text           // файл модели (для "model")
     fit: dec            // размер, к которому подогнали модель (model.fit), 0 — как в файле
     fixed: bool         // неподвижная
+    temp: dec           // температура, °C
+    burning: bool       // горит
+    burn_left: dec      // сколько ещё гореть, секунд
+    melted: bool        // расплавилась (вышла за melts)
+    burnt: bool         // сгорела дотла (alive = false)
 
 obj Realm
     phys: World
@@ -95,15 +105,21 @@ obj Realm
     clicked: int        // по какой вещи кликнули в этом кадре (−1 — ни по какой)
     time: dec           // сколько секунд идёт мир
     mood: text          // настроение сцены (lib/mood.tb): "день", "закат", "вечер", "ночь", "туман"
+    // огонь и тепло
+    air_temp: dec       // температура воздуха, °C (20)
+    fire_heat: dec      // как быстро огонь греет соседей (0.15: доля разницы температур в секунду)
+    cooling: dec        // как быстро вещи остывают в воздухе (0.01)
+    wind_x: dec         // ветер, м/с (огонь тянется по ветру, дым летит)
+    wind_z: dec
 
 // новый мир: тяжесть вниз, четыре материала
 modpub func new() gives r: Realm
-    r = Realm(phys: physics.world(), clicked: -1, mood: "день", cx: 0.0, cy: 2.5, cz: -6.0, lx: 0.0, ly: 0.8, lz: 2.0)
+    r = Realm(phys: physics.world(), clicked: -1, mood: "день", air_temp: 20.0, fire_heat: 0.15, cooling: 0.01, cx: 0.0, cy: 2.5, cz: -6.0, lx: 0.0, ly: 0.8, lz: 2.0)
     // плотности настоящие: сосна ~500, дуб ~700, сталь 7850, гранит 2700, резина ~1100
-    r.materials.add(Material(name: "сталь", density: 7850.0, strength: 1.0, friction: 0.4, bounce: 0.2, burns: false, color: rgb(150, 156, 166), shine: 0.8, hardness: 5.0, melts: 1450.0, heat: 0.4))
-    r.materials.add(Material(name: "дерево", density: 600.0, strength: 0.4, friction: 0.5, bounce: 0.3, burns: true, color: rgb(156, 108, 62), shine: 0.1, hardness: 2.0, heat: 0.05))
-    r.materials.add(Material(name: "камень", density: 2700.0, strength: 0.7, friction: 0.6, bounce: 0.1, burns: false, color: rgb(128, 123, 116), shine: 0.15, hardness: 6.0, melts: 1200.0, heat: 0.2))
-    r.materials.add(Material(name: "резина", density: 1100.0, strength: 1.0, friction: 0.9, bounce: 0.8, burns: true, color: rgb(46, 46, 52), shine: 0.25, hardness: 1.0, heat: 0.05))
+    r.materials.add(Material(name: "сталь", density: 7850.0, strength: 1.0, friction: 0.4, bounce: 0.2, burns: false, color: rgb(150, 156, 166), shine: 0.8, hardness: 5.0, melts: 1450.0, heat: 0.4, heat_cap: 490.0))
+    r.materials.add(Material(name: "дерево", density: 600.0, strength: 0.4, friction: 0.5, bounce: 0.3, burns: true, color: rgb(156, 108, 62), shine: 0.1, hardness: 2.0, heat: 0.05, ignite: 300.0, flame: 900.0, burn_time: 60.0, smoke: 0.5, heat_cap: 1700.0))
+    r.materials.add(Material(name: "камень", density: 2700.0, strength: 0.7, friction: 0.6, bounce: 0.1, burns: false, color: rgb(128, 123, 116), shine: 0.15, hardness: 6.0, melts: 1200.0, heat: 0.2, heat_cap: 790.0))
+    r.materials.add(Material(name: "резина", density: 1100.0, strength: 1.0, friction: 0.9, bounce: 0.8, burns: true, color: rgb(46, 46, 52), shine: 0.25, hardness: 1.0, heat: 0.05, ignite: 350.0, flame: 1000.0, burn_time: 90.0, smoke: 1.0, heat_cap: 2000.0))
 
 // материал по имени (поля можно менять до добавления вещей); нет такого — ошибка
 modpub func material(r: Realm, name: text) gives m: Material
@@ -129,7 +145,7 @@ modpub func add_material(r: Realm, m: Material)
 // Есть такое имя — заменяется
 modpub func copy_material(r: Realm, from: text, name: text) gives m: Material
     a = try material(r, from)
-    m = Material(name: name, density: a.density, strength: a.strength, friction: a.friction, bounce: a.bounce, burns: a.burns, color: a.color, shine: a.shine, drag: a.drag, hardness: a.hardness, melts: a.melts, heat: a.heat, ore: a.ore, value: a.value, rarity: a.rarity, depth_min: a.depth_min, depth_max: a.depth_max, vein: a.vein)
+    m = Material(name: name, density: a.density, strength: a.strength, friction: a.friction, bounce: a.bounce, burns: a.burns, color: a.color, shine: a.shine, drag: a.drag, hardness: a.hardness, melts: a.melts, heat: a.heat, ore: a.ore, value: a.value, rarity: a.rarity, depth_min: a.depth_min, depth_max: a.depth_max, vein: a.vein, ignite: a.ignite, flame: a.flame, burn_time: a.burn_time, smoke: a.smoke, heat_cap: a.heat_cap)
     each k in a.keys
         m.keys.add(k)
     each v in a.vals
@@ -203,7 +219,7 @@ modpub func add_ball(r: Realm, name: text, rad: dec, mat: text, x: dec, y: dec, 
 
 func make_thing(r: Realm, name: text, md: Model, mat: text, x: dec, y: dec, z: dec, ball: bool) gives id: int
     m = try material(r, mat)
-    t = Thing(name: name, material: mat, md: md, alive: true, ball: ball, kind: "model")
+    t = Thing(name: name, material: mat, md: md, alive: true, ball: ball, kind: "model", temp: r.air_temp)
     t.w, t.h, t.d = model.size(md)
     t.volume = volume_of(md)
     t.mass = t.volume * m.density
@@ -300,6 +316,7 @@ modpub func step(r: Realm, dt: dec)
                     b.vx = b.vx * f
                     b.vy = b.vy * f
                     b.vz = b.vz * f
+    heat_step(r, dt)
     // шары крутятся от скорости: путь / радиус = угол (в градусах)
     each t in r.things
         if t.ball and t.alive
@@ -327,7 +344,7 @@ modpub func step(r: Realm, dt: dec)
 // Свой материал (строка до вещей, что его берут); like — взять все поля у образца, дальше — что поменять:
 //   material "железная руда", like "камень", density 5200, color 140, 90, 70, ore, value 3.5, rarity 0.9, depth 10, 60, vein 2, data "искры", 1
 // Поля: like, density, strength, friction, bounce, burns, color r g b, shine, drag, hardness, melts, heat,
-//       ore, value, rarity, depth от до, vein, data "имя" число. Без like — начинает с пустого (плотность 1000, серый).
+//       ore, value, rarity, depth от до, vein, ignite, flame, burn_time, smoke, heat_cap, data "имя" число. Без like — начинает с пустого (плотность 1000, серый).
 // world.load / world.save — прочитать сцену в мир и записать мир в файл.
 
 // прочитать сцену из файла в мир (вещи добавляются к тем, что уже есть)
@@ -471,8 +488,8 @@ func material_text(m: Material) gives s: text
     s = "material " + quote(m.name) + ", density " + m.density
     c = m.color
     s += ", color " + (c / 65536 % 256) + ", " + (c / 256 % 256) + ", " + (c % 256)
-    names = ["strength", "friction", "bounce", "shine", "drag", "hardness", "melts", "heat", "value", "rarity", "vein"]
-    vals = [m.strength, m.friction, m.bounce, m.shine, m.drag, m.hardness, m.melts, m.heat, m.value, m.rarity, m.vein]
+    names = ["strength", "friction", "bounce", "shine", "drag", "hardness", "melts", "heat", "value", "rarity", "vein", "ignite", "flame", "burn_time", "smoke", "heat_cap"]
+    vals = [m.strength, m.friction, m.bounce, m.shine, m.drag, m.hardness, m.melts, m.heat, m.value, m.rarity, m.vein, m.ignite, m.flame, m.burn_time, m.smoke, m.heat_cap]
     count i from 0 to len(names) - 1
         if vals[i] != 0.0
             s += ", " + names[i] + " " + vals[i]
@@ -557,6 +574,16 @@ func material_line(r: Realm, w: list text)
                 m.rarity = v
             else if f == "vein"
                 m.vein = v
+            else if f == "ignite"
+                m.ignite = v
+            else if f == "flame"
+                m.flame = v
+            else if f == "burn_time"
+                m.burn_time = v
+            else if f == "smoke"
+                m.smoke = v
+            else if f == "heat_cap"
+                m.heat_cap = v
             else if f == "color"
                 g = try mat_num(w, i + 2)
                 b = try mat_num(w, i + 3)
@@ -628,6 +655,15 @@ func on_click(r: Realm, id: int)
     return
 
 func on_hit(r: Realm, id: int, other: int, speed: dec)
+    return
+
+func on_fire(r: Realm, id: int)
+    return
+
+func on_melt(r: Realm, id: int)
+    return
+
+func on_burnt(r: Realm, id: int)
     return
 
 // вещь из этого семейства?
@@ -719,6 +755,138 @@ modpub func where(r: Realm, id: int) gives x: dec, y: dec, z: dec
     x = b.x - (t.md.min_x + t.md.max_x) / 2
     y = b.y - t.h / 2
     z = b.z - (t.md.min_z + t.md.max_z) / 2
+
+// ---------- огонь и тепло ----------
+// Горящая вещь греет соседей тем сильнее, чем ближе (до 1 м зазора; по ветру — дальше).
+// Касающиеся вещи делятся теплом по теплопроводности (heat), все остывают в воздухе.
+// Нагрелась до ignite и burns — загорается (on_fire); до melts — плавится (on_melt);
+// догорела — исчезает (on_burnt). Вода гасит (когда вещь в воде).
+
+// поджечь вещь (если материал горит)
+modpub func set_fire(r: Realm, id: int)
+    t = r.things[id]
+    m = material(r, t.material) else err
+        return
+    if not m.burns or t.burning or not t.alive
+        return
+    t.burning = true
+    t.burn_left = fire_val(m.burn_time, 60.0) * cbrt(max(t.mass, 0.001))
+    t.temp = max(t.temp, fire_val(m.ignite, 300.0))
+    on_fire(r, id)
+
+// потушить
+modpub func put_out(r: Realm, id: int)
+    t = r.things[id]
+    t.burning = false
+    t.temp = min(t.temp, r.air_temp + 50.0)
+
+// нагреть (или остудить, если меньше нуля) на столько °C
+modpub func warm(r: Realm, id: int, deg: dec)
+    r.things[id].temp += deg
+
+// какие вещи горят
+modpub func burning(r: Realm) gives ids: list int
+    count i from 0 to len(r.things) - 1
+        if r.things[i].alive and r.things[i].burning
+            ids.add(i)
+
+func fire_val(v: dec, d: dec) gives x: dec
+    x = v
+    if x <= 0.0
+        x = d
+
+func cbrt(v: dec) gives x: dec
+    x = pow(v, 1.0 / 3.0)
+
+func heat_step(r: Realm, dt: dec)
+    n = len(r.things)
+    mats = list Material
+    caps = list dec
+    count i from 0 to n - 1
+        t = r.things[i]
+        m = material(r, t.material) or r.materials[0]
+        mats.add(m)
+        caps.add(max(t.mass, 0.01) * fire_val(m.heat_cap, 1000.0))
+    // горение: огонь держит свою температуру и тратит топливо
+    count i from 0 to n - 1
+        t = r.things[i]
+        if t.alive and t.burning
+            t.temp = max(t.temp, fire_val(mats[i].flame, 900.0))
+            t.burn_left -= dt
+            if t.burn_left <= 0.0
+                t.burning = false
+                t.burnt = true
+                t.alive = false
+                b = r.phys.bodies[t.body]
+                b.mass = 0.0
+                b.ghost = true
+                b.y = -10000.0
+                on_burnt(r, i)
+    // пары: огонь греет излучением, касание — теплопроводностью
+    // пол в тепле не участвует: он огромный, а температура у вещи одна на всю — грелся бы целиком
+    count i from 0 to n - 1
+        a = r.things[i]
+        if not a.alive or a.kind == "floor"
+            skip
+        ba = r.phys.bodies[a.body]
+        count j from i + 1 to n - 1
+            c = r.things[j]
+            if not c.alive or c.kind == "floor"
+                skip
+            if a.temp - c.temp < 5.0 and c.temp - a.temp < 5.0
+                skip
+            bc = r.phys.bodies[c.body]
+            gx = max(0.0, abs(ba.x - bc.x) - a.w / 2 - c.w / 2)
+            gy = max(0.0, abs(ba.y - bc.y) - a.h / 2 - c.h / 2)
+            gz = max(0.0, abs(ba.z - bc.z) - a.d / 2 - c.d / 2)
+            gap = sqrt(gx * gx + gy * gy + gz * gz)
+            if a.burning or c.burning
+                // ветер тянет огонь: от горящего по ветру зазор «короче»
+                src = a
+                dst = c
+                bs = ba
+                bd = bc
+                di = j
+                if c.burning and not a.burning
+                    src = c
+                    dst = a
+                    bs = bc
+                    bd = ba
+                    di = i
+                if not dst.burning
+                    reach = 1.0
+                    wl = sqrt(r.wind_x * r.wind_x + r.wind_z * r.wind_z)
+                    if wl > 0.01
+                        dx = bd.x - bs.x
+                        dz = bd.z - bs.z
+                        dl = sqrt(dx * dx + dz * dz) + 0.0001
+                        reach += max(0.0, (dx * r.wind_x + dz * r.wind_z) / dl) * wl * 0.3
+                    close = max(0.0, 1.0 - gap / reach)
+                    if close > 0.0
+                        // большие вещи греются медленнее
+                        k = r.fire_heat * close * 1000.0 / fire_val(mats[di].heat_cap, 1000.0) / max(1.0, cbrt(dst.mass) / 3.0)
+                        dst.temp += (src.temp - dst.temp) * min(1.0, k * dt)
+            if gap < 0.03
+                ha = mats[i].heat
+                hc = mats[j].heat
+                k = sqrt(max(ha, 0.0) * max(hc, 0.0)) * 0.2 * dt
+                cmin = min(caps[i], caps[j])
+                q = (a.temp - c.temp) * min(0.5, k)
+                a.temp -= q * cmin / caps[i]
+                c.temp += q * cmin / caps[j]
+    // остывание, загорание, плавление
+    count i from 0 to n - 1
+        t = r.things[i]
+        if not t.alive
+            skip
+        m = mats[i]
+        if not t.burning
+            t.temp += (r.air_temp - t.temp) * min(1.0, r.cooling * (0.2 + m.heat) * dt)
+            if m.burns and t.temp >= fire_val(m.ignite, 300.0)
+                set_fire(r, i)
+        if m.melts > 0.0 and not t.melted and t.temp >= m.melts
+            t.melted = true
+            on_melt(r, i)
 
 // ---------- внутри ----------
 
