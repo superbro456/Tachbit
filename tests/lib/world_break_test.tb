@@ -1,0 +1,28 @@
+// lib/world.tb: поломка — деревянный ящик с высоты бьётся, стальной нет, камнем об пол слабо — цел, обломки делят вес
+use world
+
+func main()
+    w = world.new()
+    fl = try world.add_floor(w, 40.0, "камень")
+    a = try world.add_box(w, "ящик", 0.6, 0.6, 0.6, "дерево", 0.0, 12.0, 0.0)
+    b = try world.add_box(w, "сейф", 0.6, 0.6, 0.6, "сталь", 3.0, 12.0, 0.0)
+    c = try world.add_box(w, "кирпич", 0.3, 0.2, 0.2, "камень", -3.0, 1.0, 0.0)
+    print("ящик бьётся с " + world.break_speed(w, a) + " м/с, сейф: " + (world.break_speed(w, b) > 1000))
+    repeat 240 times
+        world.step(w, 1.0 / 60.0)
+    ps = world.pieces(w, a)
+    total = 0.0
+    each i in ps
+        total += w.things[i].mass
+    print("ящик разбился: " + w.things[a].broken + ", обломков " + len(ps) + ", вес обломков ≈ исходному: " + (abs(total - 0.216 * 600) < 1.0))
+    print("сейф цел: " + w.things[b].alive + ", кирпич цел: " + w.things[c].alive)
+    low = 100.0
+    each i in ps
+        px, py, pz = world.where(w, i)
+        if py < low
+            low = py
+    print("обломки на полу: " + (low < 0.05 and low > -0.05))
+    // руками
+    d = try world.add_box(w, "бочка", 1.0, 1.0, 1.0, "дерево", 8.0, 0.0, 0.0)
+    f = try world.break_apart(w, d, 3)
+    print("на 3×3×3: " + len(world.pieces(w, d)) + " кусков")
