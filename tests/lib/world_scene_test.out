@@ -9,4 +9,4 @@ box ящик (дерево, ящики) 600 кг, x -2.5 y 0 z 2, поворот
 box башня (камень, ) 4147 кг, x 3 y 0 z 4, поворот 20, неподвижна true
 ball мяч (резина, шары) 196 кг, x 0.8 y 3 z 2, поворот 0, неподвижна false
 world_scene_test.tbw, строка 2: box: на месте 4 ждал число, а тут текст
-world_scene_test.tbw, строка 1: не знаю «lamp» (бывает: mood, camera, floor, box, ball, model)
+world_scene_test.tbw, строка 1: не знаю «lamp» (бывает: mood, camera, material, floor, box, ball, model)

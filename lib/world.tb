@@ -27,7 +27,9 @@
 // id = world.add_model(w, "бочка", md, "дерево", x, y, z). Сетки делаются при первом world.draw.
 // Единицы: 1 = 1 метр, вес в килограммах.
 // Материалы: "сталь", "дерево", "камень", "резина" (их поля можно менять: world.material(w, "сталь")).
-// Свой материал: world.add_material(w, Material(name: "лёд", density: 917.0, ...)).
+// Свой материал: world.add_material(w, Material(name: "лёд", density: 917.0, ...)) или по образцу:
+//   m = try world.copy_material(w, "камень", "железная руда"); m.density = 5200.0; m.ore = true; m.value = 3.5
+// Свои данные: world.set_data(w, "железная руда", "искры", 1.0), world.data(w, ...). Руды: world.ores, world.ore_at(w, глубина, random()).
 
 use physics
 use model
@@ -41,6 +43,18 @@ obj Material
     burns: bool         // горит ли
     color: int          // цвет вещи, если у модели нет своего
     shine: dec          // блеск 0…1
+    drag: dec           // сопротивление воздуха 0…1: 0 — камень, 0.9 — перо (тормозит в полёте)
+    hardness: dec       // твёрдость 1…10, как у минералов (тальк 1, кварц 7, алмаз 10): как трудно копать
+    melts: dec          // плавится при стольких °C (0 — не плавится)
+    heat: dec           // теплопроводность 0…1 (медь ~1, дерево ~0.1)
+    ore: bool           // руда: лежит в земле, её находят и добывают
+    value: dec          // цена за килограмм
+    rarity: dec         // редкость 0…1: 0.95 — руда в 5 % мест своей глубины
+    depth_min: dec      // на какой глубине лежит руда, метры
+    depth_max: dec
+    vein: dec           // размер жилы, метры
+    keys: list text     // свои данные для игры: имя → число (world.set_data / world.data)
+    vals: list dec
 
 obj Thing
     name: text
@@ -86,10 +100,10 @@ obj Realm
 modpub func new() gives r: Realm
     r = Realm(phys: physics.world(), clicked: -1, mood: "день", cx: 0.0, cy: 2.5, cz: -6.0, lx: 0.0, ly: 0.8, lz: 2.0)
     // плотности настоящие: сосна ~500, дуб ~700, сталь 7850, гранит 2700, резина ~1100
-    r.materials.add(Material(name: "сталь", density: 7850.0, strength: 1.0, friction: 0.4, bounce: 0.2, burns: false, color: rgb(150, 156, 166), shine: 0.8))
-    r.materials.add(Material(name: "дерево", density: 600.0, strength: 0.4, friction: 0.5, bounce: 0.3, burns: true, color: rgb(156, 108, 62), shine: 0.1))
-    r.materials.add(Material(name: "камень", density: 2700.0, strength: 0.7, friction: 0.6, bounce: 0.1, burns: false, color: rgb(128, 123, 116), shine: 0.15))
-    r.materials.add(Material(name: "резина", density: 1100.0, strength: 1.0, friction: 0.9, bounce: 0.8, burns: false, color: rgb(46, 46, 52), shine: 0.25))
+    r.materials.add(Material(name: "сталь", density: 7850.0, strength: 1.0, friction: 0.4, bounce: 0.2, burns: false, color: rgb(150, 156, 166), shine: 0.8, hardness: 5.0, melts: 1450.0, heat: 0.4))
+    r.materials.add(Material(name: "дерево", density: 600.0, strength: 0.4, friction: 0.5, bounce: 0.3, burns: true, color: rgb(156, 108, 62), shine: 0.1, hardness: 2.0, heat: 0.05))
+    r.materials.add(Material(name: "камень", density: 2700.0, strength: 0.7, friction: 0.6, bounce: 0.1, burns: false, color: rgb(128, 123, 116), shine: 0.15, hardness: 6.0, melts: 1200.0, heat: 0.2))
+    r.materials.add(Material(name: "резина", density: 1100.0, strength: 1.0, friction: 0.9, bounce: 0.8, burns: true, color: rgb(46, 46, 52), shine: 0.25, hardness: 1.0, heat: 0.05))
 
 // материал по имени (поля можно менять до добавления вещей); нет такого — ошибка
 modpub func material(r: Realm, name: text) gives m: Material
@@ -110,6 +124,69 @@ modpub func add_material(r: Realm, m: Material)
             r.materials[i] = m
             return
     r.materials.add(m)
+
+// новый материал по образцу: все поля как у from, имя своё (меняй поля у того, что вернулось).
+// Есть такое имя — заменяется
+modpub func copy_material(r: Realm, from: text, name: text) gives m: Material
+    a = try material(r, from)
+    m = Material(name: name, density: a.density, strength: a.strength, friction: a.friction, bounce: a.bounce, burns: a.burns, color: a.color, shine: a.shine, drag: a.drag, hardness: a.hardness, melts: a.melts, heat: a.heat, ore: a.ore, value: a.value, rarity: a.rarity, depth_min: a.depth_min, depth_max: a.depth_max, vein: a.vein)
+    each k in a.keys
+        m.keys.add(k)
+    each v in a.vals
+        m.vals.add(v)
+    add_material(r, m)
+    m = try material(r, name)
+
+// свои данные материала: любое имя → число ("искры", "урон", "звон" — что нужно игре)
+modpub func set_data(r: Realm, mat: text, key: text, v: dec)
+    m = try material(r, mat)
+    count i from 0 to len(m.keys) - 1
+        if m.keys[i] == key
+            m.vals[i] = v
+            return
+    m.keys.add(key)
+    m.vals.add(v)
+
+// число по имени; нет такого — 0
+modpub func data(r: Realm, mat: text, key: text) gives v: dec
+    v = 0.0
+    m = try material(r, mat)
+    count i from 0 to len(m.keys) - 1
+        if m.keys[i] == key
+            v = m.vals[i]
+            return
+
+// все руды (имена)
+modpub func ores(r: Realm) gives n: list text
+    each m in r.materials
+        if m.ore
+            n.add(m.name)
+
+// какая руда в этом месте: depth — глубина в метрах, roll — случайное 0…1 (random() или своё для одинакового мира).
+// Руда попадается только на своей глубине, тем реже, чем выше rarity. "" — просто порода
+modpub func ore_at(r: Realm, depth: dec, roll: dec) gives name: text
+    name = ""
+    total = 0.0
+    each m in r.materials
+        if m.ore and depth >= m.depth_min and depth <= m.depth_max
+            total += 1.0 - m.rarity
+    // шансы больше единицы на всех — делим поровну, чтобы руды не вытесняли друг друга
+    k = 1.0
+    if total > 1.0
+        k = 1.0 / total
+    acc = 0.0
+    each m in r.materials
+        if m.ore and depth >= m.depth_min and depth <= m.depth_max
+            acc += (1.0 - m.rarity) * k
+            if roll < acc
+                name = m.name
+                return
+
+// цена вещи: вес × цена материала за килограмм
+modpub func worth(r: Realm, id: int) gives v: dec
+    t = r.things[id]
+    m = try material(r, t.material)
+    v = t.mass * m.value
 
 // вещь из готовой модели (после model.load и model.fit). Низ модели — на y, середина — x, z.
 // Вес — сам: объём × плотность. Возвращает номер вещи
@@ -211,6 +288,18 @@ modpub func step(r: Realm, dt: dec)
         if r.things[i].alive
             on_frame(r, i, dt)
     physics.step(r.phys, dt)
+    // сопротивление воздуха от материала: в полёте скорость тает (drag 0.9 — перо почти парит)
+    each t in r.things
+        if t.alive and not t.fixed
+            m = material(r, t.material) else err
+                skip
+            if m.drag > 0.0
+                b = r.phys.bodies[t.body]
+                if not b.on_ground
+                    f = max(0.0, 1.0 - m.drag * 3.0 * dt)
+                    b.vx = b.vx * f
+                    b.vy = b.vy * f
+                    b.vz = b.vz * f
     // шары крутятся от скорости: путь / радиус = угол (в градусах)
     each t in r.things
         if t.ball and t.alive
@@ -235,6 +324,10 @@ modpub func step(r: Realm, dt: dec)
 //   ball "мяч", 0.35, "резина", 0.8, 4, 2      family "шары"
 //   model "бочка", "бочка.glb", 1.2, "дерево", 0, 0, 3   yaw 30   fixed
 // После вещи можно дописать: family "имя", yaw градусы, fixed (не двигается).
+// Свой материал (строка до вещей, что его берут); like — взять все поля у образца, дальше — что поменять:
+//   material "железная руда", like "камень", density 5200, color 140, 90, 70, ore, value 3.5, rarity 0.9, depth 10, 60, vein 2, data "искры", 1
+// Поля: like, density, strength, friction, bounce, burns, color r g b, shine, drag, hardness, melts, heat,
+//       ore, value, rarity, depth от до, vein, data "имя" число. Без like — начинает с пустого (плотность 1000, серый).
 // world.load / world.save — прочитать сцену в мир и записать мир в файл.
 
 // прочитать сцену из файла в мир (вещи добавляются к тем, что уже есть)
@@ -255,6 +348,9 @@ modpub func load(r: Realm, path: text)
 
 func scene_line(r: Realm, w: list text, folder: text)
     k = w[0]
+    if k == "material"
+        try material_line(r, w)
+        return
     // что ждём после слова: t — текст в кавычках, n — число
     pat = ""
     if k == "mood"
@@ -270,7 +366,7 @@ func scene_line(r: Realm, w: list text, folder: text)
     else if k == "model"
         pat = "ttntnnn"
     else
-        fail "не знаю «" + k + "» (бывает: mood, camera, floor, box, ball, model)"
+        fail "не знаю «" + k + "» (бывает: mood, camera, material, floor, box, ball, model)"
     count i from 1 to len(pat)
         if i >= len(w)
             fail k + ": мало значений, нужно " + len(pat)
@@ -335,6 +431,16 @@ modpub func save(r: Realm, path: text)
     s = "// сцена мира Tachbit\n"
     s += "mood " + quote(r.mood) + "\n"
     s += "camera " + r.cx + ", " + r.cy + ", " + r.cz + ", " + r.lx + ", " + r.ly + ", " + r.lz + "\n"
+    // свои и изменённые материалы (готовые без изменений не пишем)
+    base = new()
+    each m in r.materials
+        line = material_text(m)
+        same = false
+        each b in base.materials
+            if b.name == m.name and material_text(b) == line
+                same = true
+        if not same
+            s += line + "\n"
     each t in r.things
         if not t.alive
             skip
@@ -359,6 +465,115 @@ modpub func save(r: Realm, path: text)
             s += "   fixed"
         s += "\n"
     try write_file(path, s)
+
+// материал строкой файла сцены (все поля, что не ноль)
+func material_text(m: Material) gives s: text
+    s = "material " + quote(m.name) + ", density " + m.density
+    c = m.color
+    s += ", color " + (c / 65536 % 256) + ", " + (c / 256 % 256) + ", " + (c % 256)
+    names = ["strength", "friction", "bounce", "shine", "drag", "hardness", "melts", "heat", "value", "rarity", "vein"]
+    vals = [m.strength, m.friction, m.bounce, m.shine, m.drag, m.hardness, m.melts, m.heat, m.value, m.rarity, m.vein]
+    count i from 0 to len(names) - 1
+        if vals[i] != 0.0
+            s += ", " + names[i] + " " + vals[i]
+    if m.burns
+        s += ", burns"
+    if m.ore
+        s += ", ore"
+    if m.depth_min != 0.0 or m.depth_max != 0.0
+        s += ", depth " + m.depth_min + ", " + m.depth_max
+    count i from 0 to len(m.keys) - 1
+        s += ", data " + quote(m.keys[i]) + ", " + m.vals[i]
+
+// строка material "имя", поле значение, ...
+func material_line(r: Realm, w: list text)
+    if len(w) < 2 or not starts_with(w[1], "\"")
+        fail "material: сначала имя в кавычках"
+    name = txt(w, 1)
+    m = Material(name: name, density: 1000.0, color: rgb(128, 128, 128), friction: 0.5)
+    // like — первым делом, где бы ни стоял
+    count i from 2 to len(w) - 2
+        if w[i] == "like"
+            if not starts_with(w[i + 1], "\"")
+                fail "после like — имя материала в кавычках"
+            m = try copy_material(r, txt(w, i + 1), name)
+    i = 2
+    repeat while i < len(w)
+        f = w[i]
+        if f == "like"
+            i += 2
+            skip
+        if f == "burns"
+            m.burns = true
+            i += 1
+            skip
+        if f == "ore"
+            m.ore = true
+            i += 1
+            skip
+        need = 1
+        if f == "color"
+            need = 3
+        else if f == "depth" or f == "data"
+            need = 2
+        if i + need >= len(w)
+            fail "material: после " + f + " мало значений"
+        if f == "data"
+            if not starts_with(w[i + 1], "\"")
+                fail "после data — имя в кавычках, потом число"
+            v = try mat_num(w, i + 2)
+            k = txt(w, i + 1)
+            found = false
+            count j from 0 to len(m.keys) - 1
+                if m.keys[j] == k
+                    m.vals[j] = v
+                    found = true
+            if not found
+                m.keys.add(k)
+                m.vals.add(v)
+        else
+            v = try mat_num(w, i + 1)
+            if f == "density"
+                m.density = v
+            else if f == "strength"
+                m.strength = v
+            else if f == "friction"
+                m.friction = v
+            else if f == "bounce"
+                m.bounce = v
+            else if f == "shine"
+                m.shine = v
+            else if f == "drag"
+                m.drag = v
+            else if f == "hardness"
+                m.hardness = v
+            else if f == "melts"
+                m.melts = v
+            else if f == "heat"
+                m.heat = v
+            else if f == "value"
+                m.value = v
+            else if f == "rarity"
+                m.rarity = v
+            else if f == "vein"
+                m.vein = v
+            else if f == "color"
+                g = try mat_num(w, i + 2)
+                b = try mat_num(w, i + 3)
+                m.color = rgb(round(v), round(g), round(b))
+            else if f == "depth"
+                m.depth_min = v
+                m.depth_max = try mat_num(w, i + 2)
+            else
+                fail "material: не знаю поле «" + f + "»"
+        i += need + 1
+    add_material(r, m)
+
+func mat_num(w: list text, i: int) gives v: dec
+    if starts_with(w[i], "\"")
+        fail "material: ждал число, а тут текст " + w[i]
+    v = to_dec(w[i]) else err
+        fail "material: не число: " + w[i]
 
 // строка сцены → слова: "текст в кавычках" остаётся с кавычкой впереди, запятые — разделители
 func words(line: text) gives w: list text

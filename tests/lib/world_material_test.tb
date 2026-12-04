@@ -1,0 +1,60 @@
+// lib/world.tb: свои материалы и руды — поля, свои данные, руда по глубине, цена, сопротивление воздуха, строка material в сцене
+use world
+
+func main()
+    w = world.new()
+    m = try world.copy_material(w, "камень", "железная руда")
+    m.density = 5200.0
+    m.ore = true
+    m.value = 3.5
+    m.rarity = 0.9
+    m.depth_min = 10.0
+    m.depth_max = 60.0
+    m.hardness = 5.5
+    try world.set_data(w, "железная руда", "искры", 1.0)
+    try world.set_data(w, "железная руда", "искры", 2.0)
+    print("искры " + (world.data(w, "железная руда", "искры") or -1.0) + ", звон " + (world.data(w, "железная руда", "звон") or -1.0))
+    g = try world.copy_material(w, "сталь", "золото")
+    g.density = 19300.0
+    g.ore = true
+    g.value = 60000.0
+    g.rarity = 0.99
+    g.depth_min = 40.0
+    g.depth_max = 200.0
+    g.melts = 1064.0
+    print("руды: " + join(world.ores(w), ", "))
+    // на 5 м руды нет; на 20 м — только железо (10 %); на 50 м — железо и золото
+    print("5 м: «" + world.ore_at(w, 5.0, 0.0) + "», 20 м: «" + world.ore_at(w, 20.0, 0.05) + "» «" + world.ore_at(w, 20.0, 0.5) + "», 50 м: «" + world.ore_at(w, 50.0, 0.105) + "»")
+    a = try world.add_box(w, "слиток", 0.1, 0.1, 0.1, "золото", 0.0, 0.0, 0.0)
+    print("слиток " + round(w.things[a].mass * 10) / 10.0 + " кг, цена " + round(world.worth(w, a) or 0.0))
+    // перо падает медленнее камня: сопротивление воздуха
+    f = try world.copy_material(w, "дерево", "перо")
+    f.density = 50.0
+    f.drag = 0.9
+    s = try world.add_box(w, "камень", 0.2, 0.2, 0.2, "камень", -1.0, 20.0, 0.0)
+    p = try world.add_box(w, "перо", 0.2, 0.2, 0.2, "перо", 1.0, 20.0, 0.0)
+    repeat 60 times
+        world.step(w, 1.0 / 60.0)
+    x, ys, z = world.where(w, s)
+    x2, yp, z2 = world.where(w, p)
+    print("за секунду: камень упал на " + round(20.0 - ys) + " м, перо — меньше: " + (20.0 - yp < 20.0 - ys - 2.0))
+    // в файл сцены и обратно
+    path = "world_material_test.tbw"
+    try world.save(w, path)
+    txt = try read_file(path)
+    each line in split(txt, "\n")
+        if starts_with(line, "material")
+            print(line)
+    w2 = world.new()
+    try world.load(w2, path)
+    m2 = try world.material(w2, "железная руда")
+    print("снова: " + m2.density + " " + m2.ore + " " + m2.value + " " + m2.depth_min + "-" + m2.depth_max + " искры " + (world.data(w2, "железная руда", "искры") or -1.0))
+    try write_file(path, "material \"лёд\", density 917, friction 0.02, color 200, 230, 255, melts 0.1, shine 0.6\nmaterial \"x\", like \"нет\"\n")
+    w3 = world.new()
+    world.load(w3, path) else err
+        print(err)
+    print("лёд: " + (world.material(w3, "лёд") or w3.materials[0]).friction)
+    try write_file(path, "material \"y\", weight 3\n")
+    world.load(w3, path) else err
+        print(err)
+    try remove(path)
