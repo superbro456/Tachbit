@@ -34,6 +34,12 @@ obj Body
     on_ground: bool      // в этом шаге стояло на чём-то снизу
     ghost: bool          // ловит касания (w.hits), но не толкается: зоны, монетки, двери
     awake: bool
+    // форма внутри коробки: у каждой из 6 граней (−x, +x, −y, +y, −z, +z) сетка n × n — насколько
+    // от грани внутрь до настоящей поверхности (метры). Касание — по поверхности, а не по коробке.
+    // Пусто — сплошная коробка. margin: + — касаться раньше (мягкая зона снаружи), − — глубже
+    inset: list dec
+    inset_n: int
+    margin: dec
 
 obj Hit
     a: int               // номера тел
@@ -134,7 +140,7 @@ func sub_step(w: World, h: dec)
     count i from 0 to n - 1
         a = w.order[i]
         ba = w.bodies[a]
-        right = ba.x + ba.hx
+        right = ba.x + ba.hx + max(ba.margin, 0.0) + 0.5
         j = i + 1
         repeat while j < n
             b = w.order[j]
@@ -142,7 +148,8 @@ func sub_step(w: World, h: dec)
             if bb.x - bb.hx > right
                 stop
             if ba.mass > 0.0 or bb.mass > 0.0 or ba.ghost or bb.ghost
-                if abs(ba.y - bb.y) <= ba.hy + bb.hy and abs(ba.z - bb.z) <= ba.hz + bb.hz
+                mm = max(ba.margin, 0.0) + max(bb.margin, 0.0)
+                if abs(ba.y - bb.y) <= ba.hy + bb.hy + mm and abs(ba.z - bb.z) <= ba.hz + bb.hz + mm
                     collide(w, a, b)
             j += 1
 
@@ -158,18 +165,171 @@ func sort_order(w: World)
             j -= 1
         w.order[j + 1] = id
 
-// касаются ли a и b: нормаль от a к b и глубина (глубина ≤ 0 — не касаются)
+// насколько поверхность ниже грани face (0 −x, 1 +x, 2 −y, 3 +y, 4 −z, 5 +z) в точке (x, y, z) мира
+modpub func inset_at(b: Body, face: int, x: dec, y: dec, z: dec) gives d: dec
+    // margin > 0: коробка для касания уже выросла на margin (box_contact), тут не вычитаем
+    d = -min(b.margin, 0.0)
+    n = b.inset_n
+    if n <= 0 or len(b.inset) < 6 * n * n
+        return
+    // координаты на грани 0…1
+    u = 0.0
+    v = 0.0
+    if face <= 1
+        u = (y - b.y + b.hy) / max(2 * b.hy, 0.000001)
+        v = (z - b.z + b.hz) / max(2 * b.hz, 0.000001)
+    else if face <= 3
+        u = (x - b.x + b.hx) / max(2 * b.hx, 0.000001)
+        v = (z - b.z + b.hz) / max(2 * b.hz, 0.000001)
+    else
+        u = (x - b.x + b.hx) / max(2 * b.hx, 0.000001)
+        v = (y - b.y + b.hy) / max(2 * b.hy, 0.000001)
+    fu = clamp(u * n - 0.5, 0.0, n - 1.0)
+    fv = clamp(v * n - 0.5, 0.0, n - 1.0)
+    i0 = min(round(fu - 0.5), n - 1)
+    j0 = min(round(fv - 0.5), n - 1)
+    i0 = max(i0, 0)
+    j0 = max(j0, 0)
+    i1 = min(i0 + 1, n - 1)
+    j1 = min(j0 + 1, n - 1)
+    tu = clamp(fu - i0, 0.0, 1.0)
+    tv = clamp(fv - j0, 0.0, 1.0)
+    o = face * n * n
+    a00 = b.inset[o + j0 * n + i0]
+    a10 = b.inset[o + j0 * n + i1]
+    a01 = b.inset[o + j1 * n + i0]
+    a11 = b.inset[o + j1 * n + i1]
+    d = (a00 * (1 - tu) + a10 * tu) * (1 - tv) + (a01 * (1 - tu) + a11 * tu) * tv - min(b.margin, 0.0)
+    // рядом дырка (1000): без смешивания — ближайшая клетка, чтобы края дырки были честными
+    if max(max(a00, a10), max(a01, a11)) >= 999.0
+        ni = i0
+        if tu > 0.5
+            ni = i1
+        nj = j0
+        if tv > 0.5
+            nj = j1
+        d = b.inset[o + nj * n + ni] - min(b.margin, 0.0)
+
+// грань тела, которая смотрит по нормали (nx, ny, nz)
+func face_of(nx: dec, ny: dec, nz: dec) gives f: int
+    if abs(nx) >= abs(ny) and abs(nx) >= abs(nz)
+        f = 0
+        if nx > 0
+            f = 1
+    else if abs(ny) >= abs(nz)
+        f = 2
+        if ny > 0
+            f = 3
+    else
+        f = 4
+        if nz > 0
+            f = 5
+
+// касаются ли a и b: нормаль от a к b и глубина (глубина ≤ 0 — не касаются).
+// У тел с формой (inset) глубина — до настоящей поверхности: пробуем 9 точек площадки касания
 func contact(a: Body, b: Body) gives nx: dec, ny: dec, nz: dec, depth: dec
+    nx, ny, nz, depth = box_contact(a, b)
+    if depth <= 0.0 or (a.inset_n <= 0 and b.inset_n <= 0 and a.margin == 0.0 and b.margin == 0.0)
+        return
+    if a.ball or b.ball
+        fa = face_of(nx, ny, nz)
+        fb = face_of(-nx, -ny, -nz)
+        // шар и коробка с формой: точка касания — ближайшая точка коробки к центру шара
+        s = a
+        k = b
+        fk = fb
+        if b.ball
+            s = b
+            k = a
+            fk = fa
+        if s.ball and k.ball
+            return
+        px = clamp(s.x, k.x - k.hx, k.x + k.hx)
+        py = clamp(s.y, k.y - k.hy, k.y + k.hy)
+        pz = clamp(s.z, k.z - k.hz, k.z + k.hz)
+        depth = depth - inset_at(k, fk, px, py, pz)
+        return
+    // три оси: по каждой — насколько вошли до настоящих поверхностей (лучшая из 9 точек площадки).
+    // Хоть по одной оси не вошли — не касаются; иначе выталкиваем по оси, где вошли меньше всего
+    ma = max(a.margin, 0.0)
+    mb = max(b.margin, 0.0)
+    x0 = max(a.x - a.hx, b.x - b.hx)
+    x1 = min(a.x + a.hx, b.x + b.hx)
+    y0 = max(a.y - a.hy, b.y - b.hy)
+    y1 = min(a.y + a.hy, b.y + b.hy)
+    z0 = max(a.z - a.hz, b.z - b.hz)
+    z1 = min(a.z + a.hz, b.z + b.hz)
+    // на каждой оси две стороны: b со стороны + у a (грань a «+», грань b «−») и наоборот
+    amin = [a.x - a.hx - ma, a.y - a.hy - ma, a.z - a.hz - ma]
+    amax = [a.x + a.hx + ma, a.y + a.hy + ma, a.z + a.hz + ma]
+    bmin = [b.x - b.hx - mb, b.y - b.hy - mb, b.z - b.hz - mb]
+    bmax = [b.x + b.hx + mb, b.y + b.hy + mb, b.z + b.hz + mb]
+    best_ax = -1
+    best_sd = 1.0
+    best_d = 1000000.0
+    count ax from 0 to 2
+        axis_best = -1000000.0
+        count sd from 0 to 1
+            pen = amax[ax] - bmin[ax]
+            fa2 = ax * 2 + 1
+            fb2 = ax * 2
+            if sd == 1
+                pen = bmax[ax] - amin[ax]
+                fa2 = ax * 2
+                fb2 = ax * 2 + 1
+            top = -1000000.0
+            count i from 0 to 2
+                count j from 0 to 2
+                    ku = 0.1 + 0.4 * i
+                    kv = 0.1 + 0.4 * j
+                    px = x0 + (x1 - x0) * ku
+                    py = y0 + (y1 - y0) * kv
+                    pz = z0 + (z1 - z0) * kv
+                    if ax == 0
+                        py = y0 + (y1 - y0) * ku
+                        px = (x0 + x1) / 2
+                    if ax == 1
+                        py = (y0 + y1) / 2
+                    if ax == 2
+                        py = y0 + (y1 - y0) * kv
+                        pz = (z0 + z1) / 2
+                    d = pen - inset_at(a, fa2, px, py, pz) - inset_at(b, fb2, px, py, pz)
+                    top = max(top, d)
+            axis_best = max(axis_best, top)
+            if top > 0.0 and top < best_d
+                best_d = top
+                best_ax = ax
+                best_sd = 1.0
+                if sd == 1
+                    best_sd = -1.0
+        if axis_best <= 0.0
+            depth = 0.0
+            return
+    nx = 0.0
+    ny = 0.0
+    nz = 0.0
+    if best_ax == 0
+        nx = best_sd
+    else if best_ax == 1
+        ny = best_sd
+    else
+        nz = best_sd
+    depth = best_d
+
+func box_contact(a: Body, b: Body) gives nx: dec, ny: dec, nz: dec, depth: dec
     nx = 0.0
     ny = 1.0
     nz = 0.0
     depth = 0.0
+    // мягкая зона снаружи (margin > 0): касание начинается раньше
+    ma = max(a.margin, 0.0)
+    mb = max(b.margin, 0.0)
     if a.ball and b.ball
         dx = b.x - a.x
         dy = b.y - a.y
         dz = b.z - a.z
         d = sqrt(dx * dx + dy * dy + dz * dz)
-        depth = a.r + b.r - d
+        depth = a.r + b.r + ma + mb - d
         if depth > 0.0 and d > 0.000001
             nx = dx / d
             ny = dy / d
@@ -177,17 +337,19 @@ func contact(a: Body, b: Body) gives nx: dec, ny: dec, nz: dec, depth: dec
         return
     if a.ball
         nx, ny, nz, depth = ball_box(a, b)
+        depth += ma + mb
         return
     if b.ball
         nx, ny, nz, depth = ball_box(b, a)
+        depth += ma + mb
         nx = -nx
         ny = -ny
         nz = -nz
         return
     // две коробки: выталкиваем по оси, где вошли меньше всего
-    ox = a.hx + b.hx - abs(b.x - a.x)
-    oy = a.hy + b.hy - abs(b.y - a.y)
-    oz = a.hz + b.hz - abs(b.z - a.z)
+    ox = a.hx + b.hx + ma + mb - abs(b.x - a.x)
+    oy = a.hy + b.hy + ma + mb - abs(b.y - a.y)
+    oz = a.hz + b.hz + ma + mb - abs(b.z - a.z)
     if ox <= 0.0 or oy <= 0.0 or oz <= 0.0
         depth = 0.0
         return

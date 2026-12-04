@@ -1,0 +1,5 @@
+черепки: разбилась true, кусков 2 и больше: true, все треугольники на месте: true
+custom: цела true, on_break звали: true
+never: цела true
+свои куски: 2, ширина первого 0.5
+world: разбитие бывает cubes, shards, models, custom, never, а не «бах»

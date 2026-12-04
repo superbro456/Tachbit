@@ -1,0 +1,45 @@
+// lib/world.tb: как вещь бьётся — черепки формой модели, свои куски, custom (игра решает сама), never
+use world
+use model
+
+shared custom_calls = int 0
+
+func on_break(w: Realm, id: int)
+    if w.things[id].alive
+        custom_calls += 1
+
+func pyramid() gives md: Model
+    md = try model.parse_obj("v -0.5 0 -0.5\nv 0.5 0 -0.5\nv 0.5 0 0.5\nv -0.5 0 0.5\nv 0 1 0\nf 1 2 3 4\nf 1 5 2\nf 2 5 3\nf 3 5 4\nf 4 5 1\n", "")
+
+func main()
+    w = world.new()
+    fl = try world.add_floor(w, 30.0, "камень")
+    pyr = try pyramid()
+    a = try world.add_model(w, "ваза", pyr, "дерево", 0.0, 12.0, 0.0)
+    p2 = try pyramid()
+    b = try world.add_model(w, "ваза", p2, "дерево", 3.0, 12.0, 0.0)
+    try world.set_break(w, b, "custom", 2)
+    p3 = try pyramid()
+    c = try world.add_model(w, "ваза", p3, "дерево", 6.0, 12.0, 0.0)
+    try world.set_break(w, c, "never", 2)
+    // свои куски: две половины пирамиды (левая и правая), в тех же координатах
+    left = try model.parse_obj("v -0.5 0 -0.5\nv 0 0 -0.5\nv 0 0 0.5\nv -0.5 0 0.5\nv 0 1 0\nf 1 2 3 4\nf 1 5 2\nf 3 5 4\nf 4 5 1\nf 2 5 3\n", "")
+    right = try model.parse_obj("v 0 0 -0.5\nv 0.5 0 -0.5\nv 0.5 0 0.5\nv 0 0 0.5\nv 0 1 0\nf 1 2 3 4\nf 1 5 2\nf 2 5 3\nf 3 5 4\nf 4 5 1\n", "")
+    p4 = try pyramid()
+    d = try world.add_model(w, "ваза", p4, "дерево", 9.0, 12.0, 0.0)
+    world.set_break_models(w, d, [left, right])
+    repeat 240 times
+        world.step(w, 1.0 / 60.0)
+    pa = world.pieces(w, a)
+    tris = 0
+    each i in pa
+        tris += w.things[i].md.tris
+    print("черепки: разбилась " + w.things[a].broken + ", кусков 2 и больше: " + (len(pa) >= 2) + ", все треугольники на месте: " + (tris == 6))
+    print("custom: цела " + w.things[b].alive + ", on_break звали: " + (custom_calls >= 1))
+    print("never: цела " + w.things[c].alive)
+    pd = world.pieces(w, d)
+    x1, y1, z1 = world.where(w, pd[0])
+    print("свои куски: " + len(pd) + ", ширина первого " + w.things[pd[0]].w)
+    world.set_break(w, a, "бах", 2) else err
+        print(err)
+        return

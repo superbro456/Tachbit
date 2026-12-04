@@ -101,6 +101,10 @@ obj Thing
     burnt: bool         // сгорела дотла (alive = false)
     broken: bool        // разбилась на куски (alive = false)
     piece_of: int       // обломок какой вещи (−1 — целая вещь)
+    break_mode: text    // как бьётся: "" — сам выбирает (коробка — "cubes", модель — "shards"), "cubes", "shards",
+                        // "models" (свои куски), "custom" (только on_break — игра решает сама), "never"
+    break_n: int        // на сколько частей по каждой оси (2…4; 0 — 2)
+    break_models: list Model // свои куски для "models": в тех же координатах, что сама модель
 
 // земля из блоков: сетка клеток, в клетке — номер материала + 1 (0 — пусто)
 obj Ground
@@ -324,6 +328,9 @@ modpub func worth(r: Realm, id: int) gives v: dec
 // Вес — сам: объём × плотность. Возвращает номер вещи
 modpub func add_model(r: Realm, name: text, md: Model, mat: text, x: dec, y: dec, z: dec) gives id: int
     id = try make_thing(r, name, md, mat, x, y, z, false)
+    // касания по самой модели, а не по коробке вокруг (для больших моделей — world.shape_fit вручную)
+    if md.tris <= 20000
+        shape_fit(r, id, 8)
 
 // шар радиуса rad: катится; резиновый прыгает, каменный падает и лежит (отскок и трение — от материала)
 modpub func add_ball(r: Realm, name: text, rad: dec, mat: text, x: dec, y: dec, z: dec) gives id: int
@@ -379,6 +386,94 @@ modpub func set_material(r: Realm, id: int, mat: text)
     t.mass = t.volume * m.density
     put_material(r, t.body, m)
     put_look(t, m)
+
+// ---------- форма для касаний ----------
+// Коробка вокруг модели знает, где внутри неё настоящая поверхность: у каждой из 6 граней сетка n × n
+// расстояний от грани внутрь до модели (луч из грани до первого треугольника; насквозь — дырка).
+// Вещи касаются по поверхности: ваза стоит на дне, а не на углах коробки; в бублик можно продеть палку.
+// add_model делает это сам (n = 8). margin: + — касаться раньше (мягкая зона снаружи, до 0.25 м),
+// − — глубже внутрь коробки.
+
+modpub func shape_fit(r: Realm, id: int, n: int)
+    t = r.things[id]
+    b = r.phys.bodies[t.body]
+    md = t.md
+    n = max(2, min(n, 32))
+    mins = [md.min_x, md.min_y, md.min_z]
+    maxs = [md.max_x, md.max_y, md.max_z]
+    ins = list dec
+    count f from 0 to 6 * n * n - 1
+        ins.add(-1.0)
+    // ось a — вдоль луча; u, v — по грани (как в physics.inset_at: x-грани (y, z), y-грани (x, z), z-грани (x, y))
+    count ax from 0 to 2
+        ua = 1
+        va = 2
+        if ax == 1
+            ua = 0
+            va = 2
+        if ax == 2
+            ua = 0
+            va = 1
+        lo = list dec
+        hi = list dec
+        count g from 0 to n * n - 1
+            lo.add(1000000.0)
+            hi.add(-1000000.0)
+        su = (maxs[ua] - mins[ua]) / n
+        sv = (maxs[va] - mins[va]) / n
+        each p in md.parts
+            i = 0
+            repeat while i + 8 < len(p.pos)
+                pu0 = p.pos[i + ua]
+                pv0 = p.pos[i + va]
+                pa0 = p.pos[i + ax]
+                pu1 = p.pos[i + 3 + ua]
+                pv1 = p.pos[i + 3 + va]
+                pa1 = p.pos[i + 3 + ax]
+                pu2 = p.pos[i + 6 + ua]
+                pv2 = p.pos[i + 6 + va]
+                pa2 = p.pos[i + 6 + ax]
+                i += 9
+                den = (pv1 - pv2) * (pu0 - pu2) + (pu2 - pu1) * (pv0 - pv2)
+                if abs(den) < 0.0000000001 or su <= 0.0 or sv <= 0.0
+                    skip
+                i0 = max(0, round(floor((min(pu0, min(pu1, pu2)) - mins[ua]) / su - 0.5)))
+                i1 = min(n - 1, round(floor((max(pu0, max(pu1, pu2)) - mins[ua]) / su - 0.5)) + 1)
+                j0 = max(0, round(floor((min(pv0, min(pv1, pv2)) - mins[va]) / sv - 0.5)))
+                j1 = min(n - 1, round(floor((max(pv0, max(pv1, pv2)) - mins[va]) / sv - 0.5)) + 1)
+                if i0 > i1 or j0 > j1
+                    skip
+                count gj from j0 to j1
+                    count gi from i0 to i1
+                        qu = mins[ua] + (gi + 0.5) * su
+                        qv = mins[va] + (gj + 0.5) * sv
+                        l0 = ((pv1 - pv2) * (qu - pu2) + (pu2 - pu1) * (qv - pv2)) / den
+                        l1 = ((pv2 - pv0) * (qu - pu2) + (pu0 - pu2) * (qv - pv2)) / den
+                        l2 = 1 - l0 - l1
+                        if l0 >= -0.001 and l1 >= -0.001 and l2 >= -0.001
+                            qa = l0 * pa0 + l1 * pa1 + l2 * pa2
+                            k = gj * n + gi
+                            lo[k] = min(lo[k], qa)
+                            hi[k] = max(hi[k], qa)
+        full = maxs[ax] - mins[ax]
+        count k from 0 to n * n - 1
+            dmin = full
+            dmax = full
+            if lo[k] < 100000.0
+                dmin = lo[k] - mins[ax]
+                dmax = maxs[ax] - hi[k]
+            // насквозь (дырка): там касания нет совсем
+            if lo[k] >= 100000.0
+                dmin = 1000.0
+                dmax = 1000.0
+            ins[(ax * 2) * n * n + k] = max(0.0, dmin)
+            ins[(ax * 2 + 1) * n * n + k] = max(0.0, dmax)
+    b.inset = ins
+    b.inset_n = n
+
+// мягкая зона касания вещи: + — снаружи (касается раньше), − — внутри (глубже); метры
+modpub func set_margin(r: Realm, id: int, m: dec)
+    r.phys.bodies[r.things[id].body].margin = m
 
 // ---------- семейства: общее имя для похожих вещей ----------
 
@@ -731,9 +826,11 @@ modpub func save(r: Realm, path: text)
         s += ", color " + (q.color / 65536 % 256) + ", " + (q.color / 256 % 256) + ", " + (q.color % 256) + ", clear " + q.clear + "\n"
     // номера вещей в файле (для связей): только живые, по порядку
     order = list int
+    n_saved = 0
     each t in r.things
-        if t.alive
-            order.add(len(order))
+        if t.alive and not (t.kind == "model" and t.src == "")
+            order.add(n_saved)
+            n_saved += 1
         else
             order.add(-1)
     each t in r.things
@@ -741,6 +838,9 @@ modpub func save(r: Realm, path: text)
             skip
         if t.kind == "floor"
             s += "floor " + t.w + ", " + quote(t.material) + "\n"
+            skip
+        if t.kind == "model" and t.src == ""
+            // модель не из файла (черепки, своя сетка) — в файл сцены записать нечем
             skip
         b = r.phys.bodies[t.body]
         x = b.x - (t.md.min_x + t.md.max_x) / 2
@@ -1159,7 +1259,7 @@ modpub func break_speed(r: Realm, id: int) gives v: dec
         return
     m = material(r, t.material) else err
         return
-    if m.strength >= 1.0
+    if m.strength >= 1.0 or t.break_mode == "never"
         return
     v = 2.0 + max(m.strength, 0.0) * 25.0
     if t.burning or t.melted
@@ -1173,9 +1273,25 @@ modpub func break_apart(r: Realm, id: int, n: int) gives first: int
 func shatter(r: Realm, id: int, n: int, speed: dec) gives first: int
     t = r.things[id]
     first = -1
-    if not t.alive
+    if not t.alive or t.break_mode == "never"
         return
+    if t.break_mode == "custom"
+        // игра решает сама: вещь цела, зовём только умение
+        on_break(r, id)
+        return
+    if t.break_n > 0
+        n = t.break_n
     n = max(2, min(n, 4))
+    mode = t.break_mode
+    if mode == ""
+        mode = "cubes"
+        if t.kind == "model"
+            mode = "shards"
+    if mode == "models" and len(t.break_models) == 0
+        mode = "cubes"
+    if mode != "cubes"
+        first = try shatter_shape(r, id, n, speed, mode)
+        return
     b = r.phys.bodies[t.body]
     m = try material(r, t.material)
     col = m.color
@@ -1237,6 +1353,132 @@ func shatter(r: Realm, id: int, n: int, speed: dec) gives first: int
     if r.sounds
         pv = play_at(r, break_sound(r, m), bx, by, bz, min(1.0, 0.4 + speed * 0.05))
     on_break(r, id)
+
+// как вещь бьётся: mode "cubes", "shards", "models", "custom", "never"; n — частей по каждой оси (2…4)
+modpub func set_break(r: Realm, id: int, mode: text, n: int)
+    if mode != "cubes" and mode != "shards" and mode != "models" and mode != "custom" and mode != "never" and mode != ""
+        fail "world: разбитие бывает cubes, shards, models, custom, never, а не «" + mode + "»"
+    r.things[id].break_mode = mode
+    r.things[id].break_n = n
+
+// свои куски (например, разрезанные в Blender): каждая модель — в тех же координатах, что целая
+modpub func set_break_models(r: Realm, id: int, parts: list Model)
+    r.things[id].break_models = parts
+    r.things[id].break_mode = "models"
+
+// черепки (треугольники модели по клеткам n × n × n) или свои куски — формой самой модели
+func shatter_shape(r: Realm, id: int, n: int, speed: dec, mode: text) gives first: int
+    t = r.things[id]
+    first = -1
+    b = r.phys.bodies[t.body]
+    m = try material(r, t.material)
+    md = t.md
+    // где у целой модели начало координат в мире
+    ox = b.x - (md.min_x + md.max_x) / 2
+    oy = b.y - (md.min_y + md.max_y) / 2
+    oz = b.z - (md.min_z + md.max_z) / 2
+    parts = list Model
+    if mode == "models"
+        parts = t.break_models
+    else
+        w = max(md.max_x - md.min_x, 0.0001)
+        h = max(md.max_y - md.min_y, 0.0001)
+        d = max(md.max_z - md.min_z, 0.0001)
+        // неровные швы, как у кубиков
+        xs = cuts(w, n)
+        ys = cuts(h, n)
+        zs = cuts(d, n)
+        texts = list text
+        counts = list int
+        repeat n * n * n times
+            texts.add("")
+            counts.add(0)
+        each p in md.parts
+            i = 0
+            repeat while i + 8 < len(p.pos)
+                cx = (p.pos[i] + p.pos[i + 3] + p.pos[i + 6]) / 3 - md.min_x
+                cy = (p.pos[i + 1] + p.pos[i + 4] + p.pos[i + 7]) / 3 - md.min_y
+                cz = (p.pos[i + 2] + p.pos[i + 5] + p.pos[i + 8]) / 3 - md.min_z
+                ci = cell_in(xs, cx)
+                cj = cell_in(ys, cy)
+                ck = cell_in(zs, cz)
+                c = p.color
+                if len(p.tri_color) > i / 9
+                    c = p.tri_color[i / 9]
+                cs = " " + (c / 65536 % 256) / 255.0 + " " + (c / 256 % 256) / 255.0 + " " + (c % 256) / 255.0
+                k = (cj * n + ck) * n + ci
+                // OBJ: parse_obj разворачивает z и порядок углов — пишем наоборот, чтобы вышло как было
+                s = ""
+                count q from 0 to 2
+                    s += "v " + p.pos[i + q * 3] + " " + p.pos[i + q * 3 + 1] + " " + (-p.pos[i + q * 3 + 2]) + cs + "\n"
+                v0 = counts[k] * 3
+                s += "f " + (v0 + 1) + " " + (v0 + 3) + " " + (v0 + 2) + "\n"
+                texts[k] = texts[k] + s
+                counts[k] = counts[k] + 1
+                i += 9
+        count k from 0 to len(texts) - 1
+            if counts[k] > 0
+                pm = model.parse_obj(texts[k], "") else err
+                    skip
+                parts.add(pm)
+    vx = b.vx
+    vy = b.vy
+    vz = b.vz
+    bx = b.x
+    by = b.y
+    bz = b.z
+    t.alive = false
+    t.broken = true
+    b.mass = 0.0
+    b.ghost = true
+    b.y = -10000.0
+    spread = 0.5 + max(speed, sqrt(vx * vx + vy * vy + vz * vz)) * 0.2
+    total = 0.0
+    each pm in parts
+        total += volume_of(pm)
+    each pm in parts
+        // кусок в своих координатах: начало целой модели + его середина
+        pid = try make_thing(r, t.name, pm, t.material, ox, oy + pm.min_y, oz, false)
+        p = r.things[pid]
+        p.kind = "model"
+        p.family = t.family
+        p.piece_of = id
+        p.temp = t.temp
+        p.yaw = t.yaw
+        p.break_mode = "never"
+        // вес делится по объёму кусков (черепки тонкие — делим поровну, если объём не считается)
+        if total > 0.0
+            p.mass = t.mass * volume_of(pm) / total
+        else
+            p.mass = t.mass / len(parts)
+        pb = r.phys.bodies[p.body]
+        pb.mass = p.mass
+        if md.tris <= 20000
+            shape_fit(r, pid, 6)
+        if t.burning
+            p.burning = true
+            p.burn_left = t.burn_left / len(parts)
+        dx = (pb.x - bx) / max(t.w, 0.01)
+        dy = (pb.y - by) / max(t.h, 0.01)
+        dz = (pb.z - bz) / max(t.d, 0.01)
+        pb.vx = vx * 0.6 + dx * spread * 2 + (rnd() - 0.5) * spread
+        pb.vy = abs(vy) * 0.2 + dy * spread * 2 + rnd() * spread
+        pb.vz = vz * 0.6 + dz * spread * 2 + (rnd() - 0.5) * spread
+        if first < 0
+            first = pid
+    col = m.color
+    if len(md.parts) > 0
+        col = md.parts[0].color
+    dust(r, bx, by - t.h / 2, bz, col, r.dust_count)
+    if r.sounds
+        pv = play_at(r, break_sound(r, m), bx, by, bz, min(1.0, 0.4 + speed * 0.05))
+    on_break(r, id)
+
+// в какой кусок между швами попадает v
+func cell_in(c: list dec, v: dec) gives i: int
+    i = 0
+    repeat while i < len(c) - 2 and v > c[i + 1]
+        i += 1
 
 // швы от 0 до size: n кусков, каждый шов немного сдвинут
 func cuts(size: dec, n: int) gives c: list dec
@@ -1519,6 +1761,25 @@ func ground_push(r: Realm, h: dec, hit_ids: list int, hit_speed: list dec)
                     oz = hz + c2 - abs(b.z - cz)
                     if ox <= 0 or oy <= 0 or oz <= 0
                         skip
+                    // форма вещи внутри коробки: глубина до настоящей поверхности (у той грани, что к клетке)
+                    if b.inset_n > 0 or b.margin != 0.0
+                        qx = max(b.x - hx, min(cx, b.x + hx))
+                        qy = max(b.y - hy, min(cy, b.y + hy))
+                        qz = max(b.z - hz, min(cz, b.z + hz))
+                        fx = 1
+                        if b.x > cx
+                            fx = 0
+                        fy = 3
+                        if b.y > cy
+                            fy = 2
+                        fz = 5
+                        if b.z > cz
+                            fz = 4
+                        ox -= physics.inset_at(b, fx, qx, qy, qz)
+                        oy -= physics.inset_at(b, fy, qx, qy, qz)
+                        oz -= physics.inset_at(b, fz, qx, qy, qz)
+                        if ox <= 0 or oy <= 0 or oz <= 0
+                            skip
                     // не выталкивать вбок, если рядом по той оси тоже блок (иначе застревает на стыках)
                     sx = 1
                     if b.x < cx
@@ -2072,7 +2333,7 @@ func le(o: list int, v: int, bytes_n: int)
 // ---------- эффекты: пыль, искры, дым, пламя ----------
 // Частицы считает видеокарта: у каждой свой номер, место — формула от номера и возраста облака
 // (полёт, тяжесть, пол), так что пылинок может быть до миллиона. Сам мир зовёт: поломка — облако пыли
-// цвета вещи, копание — пыль клетки, удар металла или камня (твёрдость ≥ 5) быстрее 4 м/с — искры,
+// цвета вещи, копание — пыль клетки, удар металла о твёрдое быстрее 4 м/с — искры,
 // огонь — пламя и дым (объёмный, луч сквозь клубы; густота — smoke материала, сносит ветром).
 // w.effects = false — без эффектов, w.dust_count — пылинок от поломки.
 
@@ -2093,9 +2354,10 @@ func hard_hit(r: Realm, a: int, b: int, h: Hit)
         return
     mb = material(r, r.things[b].material) else err
         return
-    if min(ma.hardness, mb.hardness) < 5.0 and max(ma.hardness, mb.hardness) < 5.0
-        return
-    if ma.hardness < 4.0 or mb.hardness < 4.0
+    // искры — от металла (блестящий и твёрдый) о твёрдое: сталь о камень, сталь о сталь
+    metal_a = ma.shine >= 0.5 and ma.hardness >= 4.0
+    metal_b = mb.shine >= 0.5 and mb.hardness >= 4.0
+    if not (metal_a or metal_b) or ma.hardness < 4.0 or mb.hardness < 4.0
         return
     ba = r.phys.bodies[r.things[a].body]
     // точка удара — на границе тела a по нормали
