@@ -91,6 +91,40 @@ obj Thing
     broken: bool        // разбилась на куски (alive = false)
     piece_of: int       // обломок какой вещи (−1 — целая вещь)
 
+// земля из блоков: сетка клеток, в клетке — номер материала + 1 (0 — пусто)
+obj Ground
+    nx: int
+    ny: int
+    nz: int
+    cell: dec           // размер клетки, метры
+    x0: dec             // угол земли (низ, левый, ближний); верх земли — y = 0
+    y0: dec
+    z0: dec
+    cells: list int
+    base: text          // как сделана (для файла сцены)
+    top: text
+    top_depth: dec
+    seed: int
+    edits_i: list int   // что меняли руками: клетка → новое значение (для файла сцены)
+    edits_v: list int
+    chunk_mesh: list int // кусок 16×16×16 → сетка (−1 — ещё нет)
+    chunk_dirty: list bool
+
+// куда смотрит луч в земле (world.ground_ray)
+obj Dig
+    hit: bool
+    i: int              // клетка
+    j: int
+    k: int
+    x: dec              // середина клетки
+    y: dec
+    z: dec
+    nx: int             // сторона, в которую попал луч (клетка перед ней — пустая: туда ставить блок)
+    ny: int
+    nz: int
+    dist: dec
+    material: text
+
 obj Realm
     phys: World
     things: list Thing
@@ -114,6 +148,8 @@ obj Realm
     wind_x: dec         // ветер, м/с (огонь тянется по ветру, дым летит)
     wind_z: dec
     breaking: bool      // вещи бьются от сильных ударов (true)
+    ground: Ground      // земля из блоков (world.make_ground)
+    has_ground: bool
 
 // новый мир: тяжесть вниз, четыре материала
 modpub func new() gives r: Realm
@@ -122,6 +158,7 @@ modpub func new() gives r: Realm
     r.materials.add(Material(name: "сталь", density: 7850.0, strength: 1.0, friction: 0.4, bounce: 0.2, burns: false, color: rgb(150, 156, 166), shine: 0.8, hardness: 5.0, melts: 1450.0, heat: 0.4, heat_cap: 490.0))
     r.materials.add(Material(name: "дерево", density: 600.0, strength: 0.4, friction: 0.5, bounce: 0.3, burns: true, color: rgb(156, 108, 62), shine: 0.1, hardness: 2.0, heat: 0.05, ignite: 300.0, flame: 900.0, burn_time: 60.0, smoke: 0.5, heat_cap: 1700.0))
     r.materials.add(Material(name: "камень", density: 2700.0, strength: 0.7, friction: 0.6, bounce: 0.1, burns: false, color: rgb(128, 123, 116), shine: 0.15, hardness: 6.0, melts: 1200.0, heat: 0.2, heat_cap: 790.0))
+    r.materials.add(Material(name: "земля", density: 1500.0, strength: 0.2, friction: 0.7, bounce: 0.05, burns: false, color: rgb(112, 84, 58), shine: 0.02, hardness: 1.5, heat: 0.1, heat_cap: 800.0))
     r.materials.add(Material(name: "резина", density: 1100.0, strength: 1.0, friction: 0.9, bounce: 0.8, burns: true, color: rgb(46, 46, 52), shine: 0.25, hardness: 1.0, heat: 0.05, ignite: 350.0, flame: 1000.0, burn_time: 90.0, smoke: 1.0, heat_cap: 2000.0))
 
 // материал по имени (поля можно менять до добавления вещей); нет такого — ошибка
@@ -306,7 +343,22 @@ modpub func step(r: Realm, dt: dec)
     count i from 0 to len(r.things) - 1
         if r.things[i].alive
             on_frame(r, i, dt)
-    physics.step(r.phys, dt)
+    ground_hits = list int
+    ground_speed = list dec
+    if r.has_ground
+        // с землёй — шагами по 1/120 с: быстрые вещи не проваливаются сквозь блоки
+        parts = 1
+        repeat while dt / parts > 1.0 / 120.0
+            parts += 1
+        all_hits = list Hit
+        repeat parts times
+            physics.step(r.phys, dt / parts)
+            each h in r.phys.hits
+                all_hits.add(h)
+            ground_push(r, dt / parts, ground_hits, ground_speed)
+        r.phys.hits = all_hits
+    else
+        physics.step(r.phys, dt)
     // сопротивление воздуха от материала: в полёте скорость тает (drag 0.9 — перо почти парит)
     each t in r.things
         if t.alive and not t.fixed
@@ -342,6 +394,14 @@ modpub func step(r: Realm, dt: dec)
             if r.breaking and h.speed >= break_speed(r, b)
                 to_break.add(b)
                 hit_speed.add(h.speed)
+    // удары о землю: other = −1
+    count i from 0 to len(ground_hits) - 1
+        id = ground_hits[i]
+        if r.things[id].alive
+            on_hit(r, id, -1, ground_speed[i])
+            if r.breaking and ground_speed[i] >= break_speed(r, id)
+                to_break.add(id)
+                hit_speed.add(ground_speed[i])
     count i from 0 to len(to_break) - 1
         if r.things[to_break[i]].alive
             k = shatter(r, to_break[i], 2, hit_speed[i]) or 0
@@ -742,6 +802,8 @@ modpub func pick(r: Realm, mx: int, my: int) gives id: int
                 id = i
 
 modpub func draw(r: Realm)
+    if r.has_ground
+        draw_ground(r)
     each t in r.things
         if t.alive
             if not t.built
@@ -879,6 +941,369 @@ modpub func pieces(r: Realm, id: int) gives ids: list int
     count i from 0 to len(r.things) - 1
         if r.things[i].piece_of == id and r.things[i].alive
             ids.add(i)
+
+// ---------- земля из блоков ----------
+// Сетка клеток nx × ny × nz размера cell (метры), верх земли — y = 0, посередине по x и z;
+// над землёй ещё 16 пустых слоёв, чтобы строить.
+// Сверху слой top толщиной top_depth метров, ниже — base; руды (материалы с ore) лежат жилами
+// размера vein на своей глубине, тем реже, чем выше rarity. seed — тот же seed даёт ту же землю.
+// Вещи стоят на земле и бьются о неё (on_hit с other = −1). Копать: world.dig, ставить: world.put_block.
+
+modpub func make_ground(r: Realm, nx: int, ny: int, nz: int, cell: dec, base: text, top: text, top_depth: dec, seed: int)
+    bi = try mat_index(r, base)
+    ti = try mat_index(r, top)
+    // над землёй ещё 16 пустых слоёв: туда можно ставить блоки (строить)
+    g = Ground(nx: nx, ny: ny + 16, nz: nz, cell: cell, x0: -nx * cell / 2, y0: -ny * cell, z0: -nz * cell / 2, base: base, top: top, top_depth: top_depth, seed: seed)
+    count j from 0 to ny + 15
+        depth = (ny - j - 0.5) * cell
+        count k from 0 to nz - 1
+            count i from 0 to nx - 1
+                v = bi + 1
+                if depth < 0.0
+                    v = 0
+                else if depth < top_depth
+                    v = ti + 1
+                else
+                    x = g.x0 + (i + 0.5) * cell
+                    y = g.y0 + (j + 0.5) * cell
+                    z = g.z0 + (k + 0.5) * cell
+                    count m from 0 to len(r.materials) - 1
+                        o = r.materials[m]
+                        if o.ore and depth >= o.depth_min and depth <= o.depth_max
+                            vs = max(o.vein, cell)
+                            // жила: все клетки одного «куска» размера vein решают вместе
+                            roll = hash01(seed + m * 7919, round(floor(x / vs)), round(floor(y / vs)), round(floor(z / vs)))
+                            if roll < 1.0 - o.rarity
+                                v = m + 1
+                                stop
+                g.cells.add(v)
+    cn = chunks(g.nx) * chunks(g.ny) * chunks(g.nz)
+    repeat cn times
+        g.chunk_mesh.add(-1)
+        g.chunk_dirty.add(true)
+    r.ground = g
+    r.has_ground = true
+
+// что в точке (x, y, z): имя материала, "" — пусто или вне земли
+modpub func ground_at(r: Realm, x: dec, y: dec, z: dec) gives name: text
+    name = ""
+    i, j, k = cell_of(r, x, y, z)
+    v = cell_get(r, i, j, k)
+    if v > 0
+        name = r.materials[v - 1].name
+
+// сколько секунд копать клетку в (x, y, z) с силой power (рука 1, кирка 3, бур 10): твёрдость / сила
+modpub func dig_time(r: Realm, x: dec, y: dec, z: dec, power: dec) gives t: dec
+    t = 0.0
+    i, j, k = cell_of(r, x, y, z)
+    v = cell_get(r, i, j, k)
+    if v > 0
+        t = max(r.materials[v - 1].hardness, 0.5) / max(power, 0.01)
+
+// выкопать клетку в (x, y, z): она становится пустой; возвращает её материал ("" — там пусто)
+modpub func dig(r: Realm, x: dec, y: dec, z: dec) gives name: text
+    name = ""
+    i, j, k = cell_of(r, x, y, z)
+    v = cell_get(r, i, j, k)
+    if v > 0
+        name = r.materials[v - 1].name
+        cell_set(r, i, j, k, 0)
+
+// поставить блок материала в клетку, где точка (x, y, z)
+modpub func put_block(r: Realm, x: dec, y: dec, z: dec, mat: text)
+    m = try mat_index(r, mat)
+    i, j, k = cell_of(r, x, y, z)
+    if i < 0
+        fail "world: точка вне земли"
+    cell_set(r, i, j, k, m + 1)
+
+// луч из (ox, oy, oz) по направлению (dx, dy, dz) до far метров: первая непустая клетка
+modpub func ground_ray(r: Realm, ox: dec, oy: dec, oz: dec, dx: dec, dy: dec, dz: dec, far: dec) gives d: Dig
+    d = Dig(hit: false, i: -1, j: -1, k: -1)
+    if not r.has_ground
+        return
+    g = r.ground
+    l = sqrt(dx * dx + dy * dy + dz * dz)
+    if l < 0.000001
+        return
+    dx = dx / l
+    dy = dy / l
+    dz = dz / l
+    // шагаем по клеткам (каждый шаг — ближайшая граница клетки по одной из осей)
+    t = 0.0
+    px = (ox - g.x0) / g.cell
+    py = (oy - g.y0) / g.cell
+    pz = (oz - g.z0) / g.cell
+    i = round(floor(px))
+    j = round(floor(py))
+    k = round(floor(pz))
+    si = 1
+    if dx < 0
+        si = -1
+    sj = 1
+    if dy < 0
+        sj = -1
+    sk = 1
+    if dz < 0
+        sk = -1
+    big = 1000000000.0
+    tdx = big
+    tdy = big
+    tdz = big
+    if abs(dx) > 0.0000001
+        tdx = g.cell / abs(dx)
+    if abs(dy) > 0.0000001
+        tdy = g.cell / abs(dy)
+    if abs(dz) > 0.0000001
+        tdz = g.cell / abs(dz)
+    tx = big
+    ty = big
+    tz = big
+    if abs(dx) > 0.0000001
+        tx = (i + max(si, 0) - px) * g.cell / dx
+    if abs(dy) > 0.0000001
+        ty = (j + max(sj, 0) - py) * g.cell / dy
+    if abs(dz) > 0.0000001
+        tz = (k + max(sk, 0) - pz) * g.cell / dz
+    fx = 0
+    fy = 0
+    fz = 0
+    repeat while t <= far
+        v = cell_get(r, i, j, k)
+        if v > 0
+            d.hit = true
+            d.i = i
+            d.j = j
+            d.k = k
+            d.x = g.x0 + (i + 0.5) * g.cell
+            d.y = g.y0 + (j + 0.5) * g.cell
+            d.z = g.z0 + (k + 0.5) * g.cell
+            d.nx = fx
+            d.ny = fy
+            d.nz = fz
+            d.dist = t
+            d.material = r.materials[v - 1].name
+            return
+        if tx < ty and tx < tz
+            t = tx
+            tx += tdx
+            i += si
+            fx = -si
+            fy = 0
+            fz = 0
+        else if ty < tz
+            t = ty
+            ty += tdy
+            j += sj
+            fx = 0
+            fy = -sj
+            fz = 0
+        else
+            t = tz
+            tz += tdz
+            k += sk
+            fx = 0
+            fy = 0
+            fz = -sk
+
+func mat_index(r: Realm, name: text) gives i: int
+    count n from 0 to len(r.materials) - 1
+        if r.materials[n].name == name
+            i = n
+            return
+    fail "world: нет материала «" + name + "» (есть: " + join(material_names(r), ", ") + ")"
+
+func chunks(n: int) gives c: int
+    c = (n + 15) / 16
+
+func cell_of(r: Realm, x: dec, y: dec, z: dec) gives i: int, j: int, k: int
+    i = -1
+    j = -1
+    k = -1
+    if not r.has_ground
+        return
+    g = r.ground
+    a = round(floor((x - g.x0) / g.cell))
+    b = round(floor((y - g.y0) / g.cell))
+    c = round(floor((z - g.z0) / g.cell))
+    if a >= 0 and a < g.nx and b >= 0 and b < g.ny and c >= 0 and c < g.nz
+        i = a
+        j = b
+        k = c
+
+func cell_get(r: Realm, i: int, j: int, k: int) gives v: int
+    v = 0
+    g = r.ground
+    if i >= 0 and i < g.nx and j >= 0 and j < g.ny and k >= 0 and k < g.nz
+        v = g.cells[(j * g.nz + k) * g.nx + i]
+
+func cell_set(r: Realm, i: int, j: int, k: int, v: int)
+    g = r.ground
+    n = (j * g.nz + k) * g.nx + i
+    g.cells[n] = v
+    found = false
+    count e from 0 to len(g.edits_i) - 1
+        if g.edits_i[e] == n
+            g.edits_v[e] = v
+            found = true
+    if not found
+        g.edits_i.add(n)
+        g.edits_v.add(v)
+    // этот кусок и соседние (если клетка на краю куска) — перерисовать
+    count di from -1 to 1
+        count dj from -1 to 1
+            count dk from -1 to 1
+                a = i + di
+                b = j + dj
+                c = k + dk
+                if a >= 0 and a < g.nx and b >= 0 and b < g.ny and c >= 0 and c < g.nz
+                    g.chunk_dirty[chunk_index(g, a / 16, b / 16, c / 16)] = true
+
+func chunk_index(g: Ground, ci: int, cj: int, ck: int) gives n: int
+    n = (cj * chunks(g.nz) + ck) * chunks(g.nx) + ci
+
+// 0…1 по четырём числам: тот же вход — то же число
+func hash01(s: int, a: int, b: int, c: int) gives v: dec
+    x = sin(s * 0.1731 + a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453
+    v = x - floor(x)
+
+// вещи и земля: вытолкнуть вещь из клеток по самой короткой оси, отскок и трение — от материала вещи
+func ground_push(r: Realm, h: dec, hit_ids: list int, hit_speed: list dec)
+    g = r.ground
+    count id from 0 to len(r.things) - 1
+        t = r.things[id]
+        if not t.alive or t.fixed
+            skip
+        b = r.phys.bodies[t.body]
+        if b.mass <= 0.0 or b.ghost
+            skip
+        hx = t.w / 2
+        hy = t.h / 2
+        hz = t.d / 2
+        i0 = max(0, round(floor((b.x - hx - g.x0) / g.cell)))
+        i1 = min(g.nx - 1, round(floor((b.x + hx - g.x0) / g.cell)))
+        j0 = max(0, round(floor((b.y - hy - g.y0) / g.cell)))
+        j1 = min(g.ny - 1, round(floor((b.y + hy - g.y0) / g.cell)))
+        k0 = max(0, round(floor((b.z - hz - g.z0) / g.cell)))
+        k1 = min(g.nz - 1, round(floor((b.z + hz - g.z0) / g.cell)))
+        if i0 > i1 or j0 > j1 or k0 > k1
+            skip
+        count j from j0 to j1
+            count k from k0 to k1
+                count i from i0 to i1
+                    if g.cells[(j * g.nz + k) * g.nx + i] == 0
+                        skip
+                    cx = g.x0 + (i + 0.5) * g.cell
+                    cy = g.y0 + (j + 0.5) * g.cell
+                    cz = g.z0 + (k + 0.5) * g.cell
+                    c2 = g.cell / 2
+                    ox = hx + c2 - abs(b.x - cx)
+                    oy = hy + c2 - abs(b.y - cy)
+                    oz = hz + c2 - abs(b.z - cz)
+                    if ox <= 0 or oy <= 0 or oz <= 0
+                        skip
+                    // не выталкивать вбок, если рядом по той оси тоже блок (иначе застревает на стыках)
+                    sx = 1
+                    if b.x < cx
+                        sx = -1
+                    sy = 1
+                    if b.y < cy
+                        sy = -1
+                    sz = 1
+                    if b.z < cz
+                        sz = -1
+                    if cell_get(r, i + sx, j, k) > 0
+                        ox = 1000000.0
+                    if cell_get(r, i, j + sy, k) > 0
+                        oy = 1000000.0
+                    if cell_get(r, i, j, k + sz) > 0
+                        oz = 1000000.0
+                    if ox >= 1000000.0 and oy >= 1000000.0 and oz >= 1000000.0
+                        oy = hy + c2 - abs(b.y - cy)
+                    sp = 0.0
+                    if oy <= ox and oy <= oz
+                        b.y += oy * sy
+                        if b.vy * sy < 0
+                            sp = abs(b.vy)
+                            b.vy = -b.vy * b.bounce
+                            if sp < 1.0
+                                b.vy = 0.0
+                        if sy > 0
+                            b.on_ground = true
+                            // трение о землю
+                            f = max(0.0, 1.0 - b.friction * 9.8 * h / max(sqrt(b.vx * b.vx + b.vz * b.vz), 0.05))
+                            b.vx *= f
+                            b.vz *= f
+                    else if ox <= oz
+                        b.x += ox * sx
+                        if b.vx * sx < 0
+                            sp = abs(b.vx)
+                            b.vx = -b.vx * b.bounce
+                    else
+                        b.z += oz * sz
+                        if b.vz * sz < 0
+                            sp = abs(b.vz)
+                            b.vz = -b.vz * b.bounce
+                    if sp > 0.5
+                        hit_ids.add(id)
+                        hit_speed.add(sp)
+
+// сетки земли: только грани между полной клеткой и пустой; кусками 16×16×16, перерисовываются изменённые
+func draw_ground(r: Realm)
+    g = r.ground
+    cx = chunks(g.nx)
+    cy = chunks(g.ny)
+    cz = chunks(g.nz)
+    count cj from 0 to cy - 1
+        count ck from 0 to cz - 1
+            count ci from 0 to cx - 1
+                n = chunk_index(g, ci, cj, ck)
+                if g.chunk_dirty[n]
+                    if g.chunk_mesh[n] < 0
+                        g.chunk_mesh[n] = mesh_new()
+                    else
+                        mesh_clear(g.chunk_mesh[n])
+                    chunk_build(r, g.chunk_mesh[n], ci, cj, ck)
+                    g.chunk_dirty[n] = false
+                draw_mesh(g.chunk_mesh[n], 0.0, 0.0, 0.0, 0.0)
+
+func chunk_build(r: Realm, m: int, ci: int, cj: int, ck: int)
+    g = r.ground
+    s = g.cell
+    count j from cj * 16 to min(g.ny, cj * 16 + 16) - 1
+        count k from ck * 16 to min(g.nz, ck * 16 + 16) - 1
+            count i from ci * 16 to min(g.nx, ci * 16 + 16) - 1
+                v = g.cells[(j * g.nz + k) * g.nx + i]
+                if v == 0
+                    skip
+                base = r.materials[v - 1].color
+                // каждая клетка чуть светлее или темнее — земля не выглядит как пластик
+                sh = 0.9 + hash01(g.seed, i, j, k) * 0.2
+                cr = min(255, round((base / 65536 % 256) * sh))
+                cg = min(255, round((base / 256 % 256) * sh))
+                cb = min(255, round((base % 256) * sh))
+                x0 = g.x0 + i * s
+                y0 = g.y0 + j * s
+                z0 = g.z0 + k * s
+                x1 = x0 + s
+                y1 = y0 + s
+                z1 = z0 + s
+                if cell_get(r, i, j + 1, k) == 0
+                    quad(m, x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0, rgb(cr, cg, cb))
+                if j > 0 and cell_get(r, i, j - 1, k) == 0
+                    quad(m, x0, y0, z0, x0, y0, z1, x1, y0, z1, x1, y0, z0, rgb(cr * 6 / 10,cg * 6 / 10,cb * 6 / 10))
+                if i == 0 or cell_get(r, i - 1, j, k) == 0
+                    quad(m, x0, y0, z0, x0, y1, z0, x0, y1, z1, x0, y0, z1, rgb(cr * 8 / 10,cg * 8 / 10,cb * 8 / 10))
+                if i == g.nx - 1 or cell_get(r, i + 1, j, k) == 0
+                    quad(m, x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0, rgb(cr * 8 / 10,cg * 8 / 10,cb * 8 / 10))
+                if k == 0 or cell_get(r, i, j, k - 1) == 0
+                    quad(m, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, rgb(cr * 9 / 10,cg * 9 / 10,cb * 9 / 10))
+                if k == g.nz - 1 or cell_get(r, i, j, k + 1) == 0
+                    quad(m, x0, y0, z1, x0, y1, z1, x1, y1, z1, x1, y0, z1, rgb(cr * 9 / 10,cg * 9 / 10,cb * 9 / 10))
+
+func quad(m: int, ax: dec, ay: dec, az: dec, bx: dec, by: dec, bz: dec, cx: dec, cy: dec, cz: dec, dx: dec, dy: dec, dz: dec, c: int)
+    mesh_add(m, ax, ay, az, bx, by, bz, cx, cy, cz, c)
+    mesh_add(m, ax, ay, az, cx, cy, cz, dx, dy, dz, c)
 
 // ---------- огонь и тепло ----------
 // Горящая вещь греет соседей тем сильнее, чем ближе (до 1 м зазора; по ветру — дальше).

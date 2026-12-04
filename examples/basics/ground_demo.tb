@@ -1,0 +1,106 @@
+// Земля из блоков, руды, огонь и поломка (бэк движка). Сверху земля, ниже камень, в глубине жилы руды.
+// Мышь — копать блок под курсором (время зависит от твёрдости), F — поджечь ящики, B — уронить ящик (разобьётся).
+// tb run ground_demo.tb shot — выкопать яму, поджечь, уронить ящик и сохранить ground_demo.png.
+use world
+use mood
+
+func main()
+    window_sharp()
+    try window_open(960, 600, "мир: земля, огонь, поломка")
+    shot = len(args()) > 0 and args()[0] == "shot"
+    w = world.new()
+    fe = try world.copy_material(w, "камень", "железная руда")
+    fe.ore = true
+    fe.color = rgb(150, 92, 70)
+    fe.rarity = 0.8
+    fe.depth_min = 1.5
+    fe.depth_max = 50.0
+    fe.vein = 1.5
+    au = try world.copy_material(w, "камень", "золото")
+    au.ore = true
+    au.color = rgb(235, 190, 60)
+    au.shine = 0.9
+    au.rarity = 0.93
+    au.depth_min = 3.0
+    au.depth_max = 50.0
+    au.vein = 1.0
+    try world.make_ground(w, 40, 12, 40, 0.5, "камень", "земля", 1.0, 11)
+    // яма-разрез, чтобы видны были слои и руды
+    count i from 0 to 13
+        count j from 0 to 7
+            count k from 0 to 9
+                x = world.dig(w, -3.5 + i * 0.5 + 0.25, -0.25 - j * 0.5, -1.0 + k * 0.5 + 0.25)
+    a = try world.add_box(w, "ящик", 0.8, 0.8, 0.8, "дерево", 3.0, 0.0, 2.0)
+    b = try world.add_box(w, "ящик", 0.8, 0.8, 0.8, "дерево", 4.2, 0.0, 2.0)
+    c = try world.add_box(w, "сейф", 0.8, 0.8, 0.8, "сталь", 5.4, 0.0, 2.0)
+    sc = mood.start("закат")
+    shadows(20)
+    frames = 0
+    digging = 0.0
+    was_f = false
+    was_b = false
+    cx = -2.0
+    cy = 8.0
+    cz = -6.0
+    repeat while window_alive()
+        dt = frame_ms() / 1000.0
+        if shot
+            dt = 1.0 / 30.0
+        frames += 1
+        if key_down("f") and not was_f or (shot and frames == 2)
+            world.set_fire(w, a)
+        was_f = key_down("f")
+        if key_down("b") and not was_b or (shot and frames == 5)
+            d = try world.add_box(w, "ящик", 0.8, 0.8, 0.8, "дерево", 1.0, 12.0, 4.0)
+        was_b = key_down("b")
+        world.view(w, cx, cy, cz, 0.5, -1.5, 2.0)
+        // копать мышью: держать кнопку, пока не выкопается
+        if mouse_down()
+            h = pick_ground(w, cx, cy, cz)
+            if h.hit
+                digging += dt
+                if digging >= world.dig_time(w, h.x, h.y, h.z, 3.0)
+                    x = world.dig(w, h.x, h.y, h.z)
+                    digging = 0.0
+        else
+            digging = 0.0
+        world.step(w, dt)
+        mood.update(sc, dt)
+        clear_window(rgb(40, 40, 60))
+        mood.draw_sky(sc, cx, cy, cz)
+        world.draw(w)
+        mood.post(sc)
+        z = round(window_scale())
+        y = 12 * z
+        each th in w.things
+            if th.alive
+                s = th.name + " (" + th.material + "): " + round(th.temp) + " C"
+                if th.burning
+                    s += " горит"
+                draw_text(12 * z, y, s, z, rgb(255, 255, 255))
+                y += 20 * z
+        if shot and frames == 75
+            save_frame("ground_demo.png")
+        if shot and frames > 76
+            stop
+
+// луч из камеры через мышь в землю
+func pick_ground(w: Realm, cx: dec, cy: dec, cz: dec) gives d: Dig
+    fx = 0.5 - cx
+    fy = -1.5 - cy
+    fz = 2.0 - cz
+    fl = sqrt(fx * fx + fy * fy + fz * fz)
+    fx = fx / fl
+    fy = fy / fl
+    fz = fz / fl
+    rl = sqrt(fz * fz + fx * fx)
+    rx = fz / rl
+    rz = -fx / rl
+    ux = -fy * rz
+    uy = fz * rx - fx * rz
+    uz = fy * rx
+    hh = window_h() * 1.0
+    f = hh * 0.866
+    sx = mouse_x() - window_w() / 2.0
+    sy = hh / 2 - mouse_y()
+    d = world.ground_ray(w, cx, cy, cz, fx * f + rx * sx + ux * sy, fy * f + uy * sy, fz * f + rz * sx + uz * sy, 60.0)

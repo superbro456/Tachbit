@@ -7,6 +7,6 @@ material "железная руда", density 5200, color 128, 123, 116, strengt
 material "золото", density 19300, color 150, 156, 166, strength 1, friction 0.4, bounce 0.2, shine 0.8, hardness 5, melts 1064, heat 0.4, value 60000, rarity 0.99, heat_cap 490, ore, depth 40, 200
 material "перо", density 50, color 156, 108, 62, strength 0.4, friction 0.5, bounce 0.3, shine 0.1, drag 0.9, hardness 2, heat 0.05, ignite 300, flame 900, burn_time 60, smoke 0.5, heat_cap 1700, burns
 снова: 5200 true 3.5 10-60 искры 2
-world_material_test.tbw, строка 2: world: нет материала «нет» (есть: сталь, дерево, камень, резина, лёд)
+world_material_test.tbw, строка 2: world: нет материала «нет» (есть: сталь, дерево, камень, земля, резина, лёд)
 лёд: 0.02
 world_material_test.tbw, строка 1: material: не знаю поле «weight»
