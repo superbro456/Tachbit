@@ -5,6 +5,7 @@ use world
 use mood
 
 func main()
+    window_sharp()      // Retina: кадр в настоящих точках экрана (на Mac вдвое чётче)
     try window_open(960, 600, "мир: материалы")
     w = world.new()
     ground = try world.add_floor(w, 40.0, "камень")
@@ -36,8 +37,9 @@ func main()
         mood.draw_sky(sc, 0.0, 2.5, -6.0)
         world.draw(w)
         mood.post(sc)
-        y = 12
+        z = round(window_scale())
+        y = 12 * z
         each th in w.things
             if th.name != "пол"
-                draw_text(12, y, th.name + " (" + th.material + ", " + th.family + "): " + round(th.mass) + " кг", 1, rgb(255, 255, 255))
-                y += 20
+                draw_text(12 * z, y, th.name + " (" + th.material + ", " + th.family + "): " + round(th.mass) + " кг", z, rgb(255, 255, 255))
+                y += 20 * z

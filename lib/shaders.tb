@@ -635,6 +635,39 @@ gpu func outline(s: screen, thick: dec, dark: dec)
         s.g = s.g * k
         s.b = s.b * k
 
+// рёбра, как в окне Blender: выпуклые углы светлее, впадины темнее, по краю предмета тонкая тёмная линия.
+// Плоскость даёт ровно 0 (1/даль на плоскости меняется линейно), поэтому земля и стены не пачкаются;
+// загиб считаем в «наклонах» (tg), он не зависит от дали — ребро ящика видно одинаково близко и далеко.
+// ridge — светлее на выпуклом (0.5), valley — темнее во впадине (0.6), line — тёмная линия по краю (0.6),
+// thick — ширина в точках (1; на Retina 2)
+gpu func edges(s: screen, ridge: dec, valley: dec, line: dec, thick: dec)
+    d = screen_depth(s.x, s.y)
+    if d > 150
+        return
+    t = max(thick, 1)
+    fl = s.h * 0.866
+    cx = d / screen_depth(s.x - t, s.y) + d / screen_depth(s.x + t, s.y) - 2
+    cy = d / screen_depth(s.x, s.y - t) + d / screen_depth(s.x, s.y + t) - 2
+    // большой скачок — это край предмета, а не загиб: линия на ближней стороне (соседи дальше, c < 0)
+    // у рамки кадра соседа нет — эту ось не считаем
+    if s.x < t or s.x >= s.w - t
+        cx = 0.0
+    if s.y < t or s.y >= s.h - t
+        cy = 0.0
+    ln = 0.0
+    if cx < -0.02 or cy < -0.02
+        ln = line
+    if abs(cx) > 0.02
+        cx = 0.0
+    if abs(cy) > 0.02
+        cy = 0.0
+    v = (cx + cy) * fl / t
+    kr = smoothstep(0.4, 2.0, -v) * ridge
+    kv = smoothstep(0.4, 2.0, v) * valley
+    s.r = (s.r + (1 - s.r) * kr) * (1 - kv) * (1 - ln)
+    s.g = (s.g + (1 - s.g) * kr) * (1 - kv) * (1 - ln)
+    s.b = (s.b + (1 - s.b) * kr) * (1 - kv) * (1 - ln)
+
 // крупные квадраты, как в старых играх: size — размер квадрата в точках
 gpu func pixelate(s: screen, size: dec)
     sz = max(size, 1)

@@ -158,6 +158,7 @@ New features are first tried as a Tachbit library. If a new word is truly needed
 - **Speed tools:** `TB_HUD=1` shows FPS, frame time and the program's own CPU time in the window; a Vulkan shader cache on disk (`~/.tachbit/cache/vulkan.bin`) removes the first-run stutter; a minimized window drops to 10 frames a second.
 - **Camera:** `lib/cam.tb` — ready-made orbit (right mouse button turns, wheel zooms), first-person and follow cameras; new words `mouse_right()`, `mouse_middle()`. The island game now has 10 islands, a workshop with unlimited gold, and day / evening / night looks (key N).
 - **Smooth 3D edges:** triangle corners are kept at 1/16 of a pixel (CPU and GPU, still pixel-exact), and TAA blends frames with sub-pixel camera shifts (Fibonacci lattice, 34 points) — on by default in programs with `gpu func` (e.g. `use mood`); `TB_TAA=0` turns it off.
+- **Edges like in Blender:** screen effect `edges` in `lib/shaders.tb` — convex corners lighter, creases darker, a thin line along object borders; on in `use mood` (field `edges`, 0 turns it off).
 - **Sun strength:** `sun_power(0…1)` — 1 is day, 0.2 a moonlit night, 0 ambient only; `lib/mood.tb` sets it (night is now really dark).
 
 ## Speed
