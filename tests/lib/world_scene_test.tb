@@ -1,0 +1,34 @@
+// lib/world.tb: сцена в файл и обратно — вещи, материалы, семейства, поворот, неподвижность, настроение, камера
+use world
+
+func main()
+    path = "world_scene_test.tbw"
+    try write_file(path, "// проба\nmood \"закат\"\ncamera 0, 2.5, -6, 0, 0.8, 2\nfloor 30, \"камень\"\nbox \"ящик\", 1, 1, 1, \"дерево\", -2.5, 0, 2   family \"ящики\"\nbox \"башня\", 0.8, 2.4, 0.8, \"камень\", 3, 0, 4   yaw 20   fixed\nball \"мяч\", 0.35, \"резина\", 0.8, 3, 2   family \"шары\"\n")
+    w = world.new()
+    try world.load(w, path)
+    dump(w)
+    try world.save(w, path)
+    w2 = world.new()
+    try world.load(w2, path)
+    dump(w2)
+    // ошибка в строке — понятное сообщение с номером строки
+    try write_file(path, "floor 30, \"камень\"\nbox \"ящик\", 1, 1, \"дерево\"\n")
+    w3 = world.new()
+    world.load(w3, path) else err
+        print(err)
+    try write_file(path, "lamp 1\n")
+    world.load(w3, path) else err
+        print(err)
+    try remove(path)
+
+func dump(w: Realm)
+    print("настроение " + w.mood + ", камера " + w.cx + " " + w.cy + " " + w.cz)
+    each t in w.things
+        x, y, z = world.where(w, world_index(w, t.name, t.material))
+        print(t.kind + " " + t.name + " (" + t.material + ", " + t.family + ") " + round(t.mass) + " кг, x " + x + " y " + y + " z " + z + ", поворот " + t.yaw + ", неподвижна " + t.fixed)
+
+func world_index(w: Realm, name: text, mat: text) gives id: int
+    count i from 0 to len(w.things) - 1
+        if w.things[i].name == name and w.things[i].material == mat
+            id = i
+            return

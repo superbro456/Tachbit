@@ -60,6 +60,10 @@ obj Thing
     ball: bool          // шар: катится (pitch, roll крутятся от скорости)
     pitch: dec
     roll: dec
+    kind: text          // как сделана (для файла сцены): "box", "ball", "floor", "model"
+    src: text           // файл модели (для "model")
+    fit: dec            // размер, к которому подогнали модель (model.fit), 0 — как в файле
+    fixed: bool         // неподвижная
 
 obj Realm
     phys: World
@@ -76,10 +80,11 @@ obj Realm
     was_down: bool
     clicked: int        // по какой вещи кликнули в этом кадре (−1 — ни по какой)
     time: dec           // сколько секунд идёт мир
+    mood: text          // настроение сцены (lib/mood.tb): "день", "закат", "вечер", "ночь", "туман"
 
 // новый мир: тяжесть вниз, четыре материала
 modpub func new() gives r: Realm
-    r = Realm(phys: physics.world(), clicked: -1)
+    r = Realm(phys: physics.world(), clicked: -1, mood: "день", cx: 0.0, cy: 2.5, cz: -6.0, lx: 0.0, ly: 0.8, lz: 2.0)
     // плотности настоящие: сосна ~500, дуб ~700, сталь 7850, гранит 2700, резина ~1100
     r.materials.add(Material(name: "сталь", density: 7850.0, strength: 1.0, friction: 0.4, bounce: 0.2, burns: false, color: rgb(150, 156, 166), shine: 0.8))
     r.materials.add(Material(name: "дерево", density: 600.0, strength: 0.4, friction: 0.5, bounce: 0.3, burns: true, color: rgb(156, 108, 62), shine: 0.1))
@@ -117,10 +122,11 @@ modpub func add_ball(r: Realm, name: text, rad: dec, mat: text, x: dec, y: dec, 
     md = try model.parse_obj(ball_obj(rad, 24), "")
     model.paint(md, m.color)
     id = try make_thing(r, name, md, mat, x, y, z, true)
+    r.things[id].kind = "ball"
 
 func make_thing(r: Realm, name: text, md: Model, mat: text, x: dec, y: dec, z: dec, ball: bool) gives id: int
     m = try material(r, mat)
-    t = Thing(name: name, material: mat, md: md, alive: true, ball: ball)
+    t = Thing(name: name, material: mat, md: md, alive: true, ball: ball, kind: "model")
     t.w, t.h, t.d = model.size(md)
     t.volume = volume_of(md)
     t.mass = t.volume * m.density
@@ -140,15 +146,18 @@ modpub func add_box(r: Realm, name: text, w: dec, h: dec, d: dec, mat: text, x: 
     md = try model.parse_obj(box_obj(w, h, d), "")
     model.paint(md, m.color)
     id = try add_model(r, name, md, mat, x, y, z)
+    r.things[id].kind = "box"
 
 // пол: неподвижная плита size × size, верх на y = 0
 modpub func add_floor(r: Realm, size: dec, mat: text) gives id: int
     id = try add_box(r, "пол", size, 0.2, size, mat, 0.0, -0.2, 0.0)
     make_fixed(r, id)
+    r.things[id].kind = "floor"
 
 // вещь больше не двигается (пол, стена, дом); вес остаётся для справки
 modpub func make_fixed(r: Realm, id: int)
     r.phys.bodies[r.things[id].body].mass = 0.0
+    r.things[id].fixed = true
 
 // поменять материал: вес, трение, отскок, блеск — всё следом
 modpub func set_material(r: Realm, id: int, mat: text)
@@ -216,6 +225,181 @@ modpub func step(r: Realm, dt: dec)
             on_hit(r, a, b, h.speed)
         if b >= 0
             on_hit(r, b, a, h.speed)
+
+// ---------- файл сцены .tbw ----------
+// Простой текст, по строке на вещь (// — пояснение):
+//   mood "закат"
+//   camera 0, 2.5, -6, 0, 0.8, 2              // где камера и куда смотрит
+//   floor 40, "камень"
+//   box "ящик", 1, 1, 1, "дерево", -2.5, 3, 2   family "ящики"
+//   ball "мяч", 0.35, "резина", 0.8, 4, 2      family "шары"
+//   model "бочка", "бочка.glb", 1.2, "дерево", 0, 0, 3   yaw 30   fixed
+// После вещи можно дописать: family "имя", yaw градусы, fixed (не двигается).
+// world.load / world.save — прочитать сцену в мир и записать мир в файл.
+
+// прочитать сцену из файла в мир (вещи добавляются к тем, что уже есть)
+modpub func load(r: Realm, path: text)
+    s = try read_file(path)
+    folder = ""
+    count i from 0 to len(path) - 1
+        if cut(path, i, i) == "/"
+            folder = cut(path, 0, i)
+    n = 0
+    each line in split(s, "\n")
+        n += 1
+        w = words(line)
+        if len(w) == 0
+            skip
+        scene_line(r, w, folder) else err
+            fail path + ", строка " + n + ": " + err
+
+func scene_line(r: Realm, w: list text, folder: text)
+    k = w[0]
+    // что ждём после слова: t — текст в кавычках, n — число
+    pat = ""
+    if k == "mood"
+        pat = "t"
+    else if k == "camera"
+        pat = "nnnnnn"
+    else if k == "floor"
+        pat = "nt"
+    else if k == "box"
+        pat = "tnnntnnn"
+    else if k == "ball"
+        pat = "tntnnn"
+    else if k == "model"
+        pat = "ttntnnn"
+    else
+        fail "не знаю «" + k + "» (бывает: mood, camera, floor, box, ball, model)"
+    count i from 1 to len(pat)
+        if i >= len(w)
+            fail k + ": мало значений, нужно " + len(pat)
+        q = starts_with(w[i], "\"")
+        if cut(pat, i - 1, i - 1) == "t" and not q
+            fail k + ": на месте " + i + " ждал текст в кавычках, а тут " + w[i]
+        if cut(pat, i - 1, i - 1) == "n"
+            if q
+                fail k + ": на месте " + i + " ждал число, а тут текст"
+            x = to_dec(w[i]) else err
+                fail k + ": не число: " + w[i]
+    if k == "mood"
+        r.mood = txt(w, 1)
+        return
+    if k == "camera"
+        r.cx = num(w, 1)
+        r.cy = num(w, 2)
+        r.cz = num(w, 3)
+        r.lx = num(w, 4)
+        r.ly = num(w, 5)
+        r.lz = num(w, 6)
+        r.has_cam = true
+        return
+    id = -1
+    if k == "floor"
+        id = try add_floor(r, num(w, 1), txt(w, 2))
+    else if k == "box"
+        id = try add_box(r, txt(w, 1), num(w, 2), num(w, 3), num(w, 4), txt(w, 5), num(w, 6), num(w, 7), num(w, 8))
+    else if k == "ball"
+        id = try add_ball(r, txt(w, 1), num(w, 2), txt(w, 3), num(w, 4), num(w, 5), num(w, 6))
+    else
+        file = txt(w, 2)
+        md = try model.load(folder + file)
+        sz = num(w, 3)
+        if sz > 0.0
+            model.fit(md, sz)
+        id = try add_model(r, txt(w, 1), md, txt(w, 4), num(w, 5), num(w, 6), num(w, 7))
+        r.things[id].src = file
+        r.things[id].fit = sz
+    rest = len(pat) + 1
+    // хвост: family "имя", yaw 30, fixed
+    i = rest
+    repeat while i < len(w)
+        if w[i] == "family"
+            if i + 1 >= len(w) or not starts_with(w[i + 1], "\"")
+                fail "после family — имя в кавычках"
+            r.things[id].family = txt(w, i + 1)
+            i += 2
+        else if w[i] == "yaw"
+            if i + 1 >= len(w) or starts_with(w[i + 1], "\"")
+                fail "после yaw — число (градусы)"
+            r.things[id].yaw = num(w, i + 1)
+            i += 2
+        else if w[i] == "fixed"
+            make_fixed(r, id)
+            i += 1
+        else
+            fail "лишнее в конце строки: " + w[i]
+
+// записать мир в файл сцены (вещи там, где стоят сейчас)
+modpub func save(r: Realm, path: text)
+    s = "// сцена мира Tachbit\n"
+    s += "mood " + quote(r.mood) + "\n"
+    s += "camera " + r.cx + ", " + r.cy + ", " + r.cz + ", " + r.lx + ", " + r.ly + ", " + r.lz + "\n"
+    each t in r.things
+        if not t.alive
+            skip
+        if t.kind == "floor"
+            s += "floor " + t.w + ", " + quote(t.material) + "\n"
+            skip
+        b = r.phys.bodies[t.body]
+        x = b.x - (t.md.min_x + t.md.max_x) / 2
+        y = b.y - t.h / 2
+        z = b.z - (t.md.min_z + t.md.max_z) / 2
+        if t.kind == "box"
+            s += "box " + quote(t.name) + ", " + t.w + ", " + t.h + ", " + t.d + ", " + quote(t.material) + ", " + x + ", " + y + ", " + z
+        else if t.kind == "ball"
+            s += "ball " + quote(t.name) + ", " + t.h / 2 + ", " + quote(t.material) + ", " + x + ", " + y + ", " + z
+        else
+            s += "model " + quote(t.name) + ", " + quote(t.src) + ", " + t.fit + ", " + quote(t.material) + ", " + x + ", " + y + ", " + z
+        if t.family != ""
+            s += "   family " + quote(t.family)
+        if t.yaw != 0.0
+            s += "   yaw " + t.yaw
+        if t.fixed
+            s += "   fixed"
+        s += "\n"
+    try write_file(path, s)
+
+// строка сцены → слова: "текст в кавычках" остаётся с кавычкой впереди, запятые — разделители
+func words(line: text) gives w: list text
+    cur = ""
+    inq = false
+    got = false
+    count i from 0 to len(line) - 1
+        ch = cut(line, i, i)
+        if inq
+            if ch == "\""
+                w.add("\"" + cur)
+                cur = ""
+                inq = false
+                got = false
+            else
+                cur += ch
+        else if ch == "\""
+            inq = true
+            cur = ""
+        else if ch == "/" and i + 1 < len(line) and cut(line, i + 1, i + 1) == "/"
+            stop
+        else if ch == " " or ch == "," or ch == "\t" or ch == "\r"
+            if got
+                w.add(cur)
+                cur = ""
+                got = false
+        else
+            cur += ch
+            got = true
+    if got
+        w.add(cur)
+
+// значения уже проверены (scene_line)
+func txt(w: list text, i: int) gives s: text
+    s = cut(w[i], 1, len(w[i]) - 1)
+
+func num(w: list text, i: int) gives v: dec
+    v = to_dec(w[i]) or 0.0
+
+func quote(s: text) gives q: text
+    q = "\"" + s + "\""
 
 // ---------- умения по умолчанию: ничего не делают. Свои — в главном файле с теми же именами ----------
 
