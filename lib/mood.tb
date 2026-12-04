@@ -92,7 +92,7 @@ modpub func update(sc: Scene, dt: dec)
 modpub func draw_sky(sc: Scene, x: dec, y: dec, z: dec)
     draw_mesh(sc.sky, x, y, z, 0.0)
 
-// эффекты на весь кадр: затенение в углах, дымка, bloom, кино-цвет, сглаживание краёв
+// эффекты на весь кадр: затенение в углах, дымка, bloom, кино-цвет
 modpub func post(sc: Scene)
     m = sc.now
     if m.ao > 0.0
@@ -101,8 +101,7 @@ modpub func post(sc: Scene)
     if m.bloom > 0.0
         screen_shader("bloom")
     screen_shader("filmic")
-    // сглаживание краёв — всегда, последним (по готовым цветам кадра)
-    screen_shader("fxaa")
+    // края сглаживает само ядро (TAA в конце кадра), FXAA не нужен
 
 // ---------- внутри ----------
 
