@@ -1,0 +1,49 @@
+// lib/world.tb: сохранение игры целиком — земля с выкопанным, вода, связи, скорости, огонь, температура, герой, свои числа, время, ветер
+use world
+
+func main()
+    w = world.new()
+    m = try world.copy_material(w, "камень", "руда")
+    m.ore = true
+    m.rarity = 0.8
+    m.depth_min = 1.0
+    m.depth_max = 9.0
+    try world.make_ground(w, 16, 8, 16, 0.5, "камень", "земля", 0.5, 3)
+    x = world.dig(w, 0.1, -0.1, 0.1)
+    try world.put_block(w, 1.1, 0.1, 1.1, "сталь")
+    q = world.add_water(w, -4.0, -4.0, -2.0, -2.0, 0.5)
+    w.waters[q].wave_h = 0.1
+    w.waters[q].flow_x = 0.5
+    w.wind_x = 2.0
+    a = try world.add_box(w, "ящик", 0.5, 0.5, 0.5, "дерево", 2.0, 0.0, 2.0)
+    world.set_fire(w, a)
+    h = try world.add_box(w, "герой", 0.4, 1.6, 0.4, "дерево", -1.0, 0.0, 2.0)
+    world.make_hero(w, h, 0.3)
+    world.set_stat(w, h, "здоровье", 80.0)
+    world.set_stat(w, h, "очки", 15.0)
+    p = try world.add_ball(w, "груз", 0.2, "сталь", 3.0, 3.0, -2.0)
+    l = try world.tie_to(w, p, 2.0, 4.0, -2.0, "rod", 1.5)
+    repeat 30 times
+        world.step(w, 1.0 / 60.0)
+    path = "world_save_test.tbw"
+    try world.save(w, path)
+    w2 = world.new()
+    try world.load(w2, path)
+    print("время " + round(w2.time * 100) / 100.0 + ", ветер " + w2.wind_x)
+    print("земля та же: " + same_ground(w, w2) + ", выкопанное пусто: «" + world.ground_at(w2, 0.1, -0.1, 0.1) + "», блок: " + world.ground_at(w2, 1.1, 0.1, 1.1))
+    print("вода: " + len(w2.waters) + ", волны " + w2.waters[0].wave_h + ", течение " + w2.waters[0].flow_x)
+    each t in w2.things
+        print(t.name + ": горит " + t.burning + ", температура ~" + round(t.temp / 100) * 100 + ", герой " + t.step_up)
+    print("здоровье " + world.stat(w2, 1, "здоровье") + ", очки " + world.stat(w2, 1, "очки") + ", связей " + len(w2.links) + " (" + w2.links[0].kind + ")")
+    b1 = w.phys.bodies[w.things[2].body]
+    b2 = w2.phys.bodies[w2.things[2].body]
+    print("скорость груза сохранилась: " + (abs(b1.vx - b2.vx) < 0.01 and abs(b1.vy - b2.vy) < 0.01))
+    try remove(path)
+
+func same_ground(a: Realm, b: Realm) gives yes: bool
+    yes = len(a.ground.cells) == len(b.ground.cells)
+    if not yes
+        return
+    count n from 0 to len(a.ground.cells) - 1
+        if a.ground.cells[n] != b.ground.cells[n]
+            yes = false

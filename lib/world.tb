@@ -85,6 +85,8 @@ obj Thing
     fixed: bool         // неподвижная
     step_up: dec        // герой: на какую ступеньку шагает сам (0 — не шагает)
     wet: dec            // насколько в воде 0…1
+    skeys: list text    // свои числа вещи для игры: "здоровье", "очки" (world.set_stat / world.stat)
+    svals: list dec
     temp: dec           // температура, °C
     burning: bool       // горит
     burn_left: dec      // сколько ещё гореть, секунд
@@ -458,7 +460,12 @@ modpub func step(r: Realm, dt: dec)
 //   material "железная руда", like "камень", density 5200, color 140, 90, 70, ore, value 3.5, rarity 0.9, depth 10, 60, vein 2, data "искры", 1
 // Поля: like, density, strength, friction, bounce, burns, color r g b, shine, drag, hardness, melts, heat,
 //       ore, value, rarity, depth от до, vein, ignite, flame, burn_time, smoke, heat_cap, data "имя" число. Без like — начинает с пустого (плотность 1000, серый).
-// world.load / world.save — прочитать сцену в мир и записать мир в файл.
+// Мир целиком (сохранение игры): time 12.5, air 20, wind 1, 0,
+//   ground 40, 12, 40, 0.5, "камень", "земля", 1, 11   (как make_ground) и edit клетка, значение — что меняли,
+//   water -3, -1, 3, 4, -1.5, density 1000, drag 0.5, temp 15, flow 1, 0, waves 0.1, 4, 1.5, color 40, 110, 150, clear 0.6
+//   tie 0, 1, "rope", 1.5 / tie_to 2, 0, 5, 0, "rod", 2   (номера вещей — по порядку в файле, с нуля)
+//   хвост вещи: vel vx, vy, vz   temp 300   fire 40 (ещё гореть, с)   hero 0.3   stat "здоровье", 80
+// world.load / world.save — прочитать сцену в мир и записать мир в файл (save пишет всё это само).
 
 // прочитать сцену из файла в мир (вещи добавляются к тем, что уже есть)
 modpub func load(r: Realm, path: text)
@@ -468,18 +475,22 @@ modpub func load(r: Realm, path: text)
         if cut(path, i, i) == "/"
             folder = cut(path, 0, i)
     n = 0
+    base = len(r.things)
     each line in split(s, "\n")
         n += 1
         w = words(line)
         if len(w) == 0
             skip
-        scene_line(r, w, folder) else err
+        scene_line(r, w, folder, base) else err
             fail path + ", строка " + n + ": " + err
 
-func scene_line(r: Realm, w: list text, folder: text)
+func scene_line(r: Realm, w: list text, folder: text, base: int)
     k = w[0]
     if k == "material"
         try material_line(r, w)
+        return
+    if k == "water"
+        try water_line(r, w)
         return
     // что ждём после слова: t — текст в кавычках, n — число
     pat = ""
@@ -495,8 +506,18 @@ func scene_line(r: Realm, w: list text, folder: text)
         pat = "tntnnn"
     else if k == "model"
         pat = "ttntnnn"
+    else if k == "time" or k == "air"
+        pat = "n"
+    else if k == "wind" or k == "edit"
+        pat = "nn"
+    else if k == "ground"
+        pat = "nnnnttnn"
+    else if k == "tie"
+        pat = "nntn"
+    else if k == "tie_to"
+        pat = "nnnntn"
     else
-        fail "не знаю «" + k + "» (бывает: mood, camera, material, floor, box, ball, model)"
+        fail "не знаю «" + k + "» (бывает: mood, camera, material, floor, box, ball, model, ground, edit, water, tie, tie_to, time, air, wind)"
     count i from 1 to len(pat)
         if i >= len(w)
             fail k + ": мало значений, нужно " + len(pat)
@@ -519,6 +540,43 @@ func scene_line(r: Realm, w: list text, folder: text)
         r.ly = num(w, 5)
         r.lz = num(w, 6)
         r.has_cam = true
+        return
+    if k == "time"
+        r.time = num(w, 1)
+        return
+    if k == "air"
+        r.air_temp = num(w, 1)
+        return
+    if k == "wind"
+        r.wind_x = num(w, 1)
+        r.wind_z = num(w, 2)
+        return
+    if k == "ground"
+        try make_ground(r, round(num(w, 1)), round(num(w, 2)), round(num(w, 3)), num(w, 4), txt(w, 5), txt(w, 6), num(w, 7), round(num(w, 8)))
+        return
+    if k == "edit"
+        // клетка земли (номер) и что в ней: 0 — пусто, иначе номер материала + 1
+        if not r.has_ground
+            fail "edit — после строки ground"
+        g = r.ground
+        c = round(num(w, 1))
+        v = round(num(w, 2))
+        if c < 0 or c >= len(g.cells) or v < 0 or v > len(r.materials)
+            fail "edit: нет такой клетки или материала"
+        cell_set(r, c % g.nx, c / (g.nx * g.nz), c / g.nx % g.nz, v)
+        return
+    if k == "tie" or k == "tie_to"
+        // номера вещей — по порядку в этом файле, с нуля
+        a = base + round(num(w, 1))
+        if a < base or a >= len(r.things)
+            fail k + ": нет вещи номер " + w[1] + " (связи пишут после вещей)"
+        if k == "tie"
+            b = base + round(num(w, 2))
+            if b < base or b >= len(r.things)
+                fail "tie: нет вещи номер " + w[2]
+            l = try tie(r, a, b, txt(w, 3), num(w, 4))
+        else
+            l = try tie_to(r, a, num(w, 2), num(w, 3), num(w, 4), txt(w, 5), num(w, 6))
         return
     id = -1
     if k == "floor"
@@ -553,6 +611,40 @@ func scene_line(r: Realm, w: list text, folder: text)
         else if w[i] == "fixed"
             make_fixed(r, id)
             i += 1
+        else if w[i] == "vel" or w[i] == "temp" or w[i] == "fire" or w[i] == "hero"
+            // состояние игры: скорость, температура, сколько ещё гореть, ступенька героя
+            f = w[i]
+            need = 1
+            if f == "vel"
+                need = 3
+            if i + need >= len(w)
+                fail "после " + f + " мало чисел"
+            count q from 1 to need
+                if starts_with(w[i + q], "\"")
+                    fail "после " + f + " — числа"
+                x = to_dec(w[i + q]) else err
+                    fail f + ": не число: " + w[i + q]
+            t = r.things[id]
+            if f == "vel"
+                b = r.phys.bodies[t.body]
+                b.vx = num(w, i + 1)
+                b.vy = num(w, i + 2)
+                b.vz = num(w, i + 3)
+            else if f == "temp"
+                t.temp = num(w, i + 1)
+            else if f == "fire"
+                t.burning = true
+                t.burn_left = num(w, i + 1)
+            else
+                make_hero(r, id, num(w, i + 1))
+            i += need + 1
+        else if w[i] == "stat"
+            if i + 2 >= len(w) or not starts_with(w[i + 1], "\"") or starts_with(w[i + 2], "\"")
+                fail "после stat — имя в кавычках и число"
+            x = to_dec(w[i + 2]) else err
+                fail "stat: не число: " + w[i + 2]
+            set_stat(r, id, txt(w, i + 1), num(w, i + 2))
+            i += 3
         else
             fail "лишнее в конце строки: " + w[i]
 
@@ -571,6 +663,31 @@ modpub func save(r: Realm, path: text)
                 same = true
         if not same
             s += line + "\n"
+    if r.time != 0.0
+        s += "time " + r.time + "\n"
+    if r.air_temp != 20.0
+        s += "air " + r.air_temp + "\n"
+    if r.wind_x != 0.0 or r.wind_z != 0.0
+        s += "wind " + r.wind_x + ", " + r.wind_z + "\n"
+    if r.has_ground
+        g = r.ground
+        s += "ground " + g.nx + ", " + (g.ny - 16) + ", " + g.nz + ", " + g.cell + ", " + quote(g.base) + ", " + quote(g.top) + ", " + g.top_depth + ", " + g.seed + "\n"
+        count e from 0 to len(g.edits_i) - 1
+            s += "edit " + g.edits_i[e] + ", " + g.edits_v[e] + "\n"
+    each q in r.waters
+        s += "water " + q.x0 + ", " + q.z0 + ", " + q.x1 + ", " + q.z1 + ", " + q.level + ", density " + q.density + ", drag " + q.drag + ", temp " + q.temp
+        if q.flow_x != 0.0 or q.flow_z != 0.0
+            s += ", flow " + q.flow_x + ", " + q.flow_z
+        if q.wave_h > 0.0
+            s += ", waves " + q.wave_h + ", " + q.wave_len + ", " + q.wave_speed
+        s += ", color " + (q.color / 65536 % 256) + ", " + (q.color / 256 % 256) + ", " + (q.color % 256) + ", clear " + q.clear + "\n"
+    // номера вещей в файле (для связей): только живые, по порядку
+    order = list int
+    each t in r.things
+        if t.alive
+            order.add(len(order))
+        else
+            order.add(-1)
     each t in r.things
         if not t.alive
             skip
@@ -593,8 +710,90 @@ modpub func save(r: Realm, path: text)
             s += "   yaw " + t.yaw
         if t.fixed
             s += "   fixed"
+        // состояние игры
+        if not t.fixed and (abs(b.vx) + abs(b.vy) + abs(b.vz) > 0.001)
+            s += "   vel " + b.vx + ", " + b.vy + ", " + b.vz
+        if abs(t.temp - r.air_temp) > 0.5
+            s += "   temp " + t.temp
+        if t.burning
+            s += "   fire " + t.burn_left
+        if t.step_up > 0.0
+            s += "   hero " + t.step_up
+        count e from 0 to len(t.skeys) - 1
+            s += "   stat " + quote(t.skeys[e]) + ", " + t.svals[e]
         s += "\n"
+    each l in r.links
+        if not l.alive or order[l.a] < 0
+            skip
+        if l.b >= 0
+            if order[l.b] >= 0
+                s += "tie " + order[l.a] + ", " + order[l.b] + ", " + quote(l.kind) + ", " + l.length + "\n"
+        else
+            s += "tie_to " + order[l.a] + ", " + l.px + ", " + l.py + ", " + l.pz + ", " + quote(l.kind) + ", " + l.length + "\n"
     try write_file(path, s)
+
+// строка water x0, z0, x1, z1, уровень, поле значение, ...
+func water_line(r: Realm, w: list text)
+    if len(w) < 6
+        fail "water: нужно x0, z0, x1, z1, уровень"
+    v = list dec
+    count i from 1 to 5
+        x = try mat_num(w, i)
+        v.add(x)
+    id = add_water(r, v[0], v[1], v[2], v[3], v[4])
+    q = r.waters[id]
+    i = 6
+    repeat while i < len(w)
+        f = w[i]
+        need = 1
+        if f == "flow"
+            need = 2
+        else if f == "waves" or f == "color"
+            need = 3
+        if i + need >= len(w)
+            fail "water: после " + f + " мало чисел"
+        a = try mat_num(w, i + 1)
+        if f == "density"
+            q.density = a
+        else if f == "drag"
+            q.drag = a
+        else if f == "temp"
+            q.temp = a
+        else if f == "clear"
+            q.clear = a
+        else if f == "flow"
+            q.flow_x = a
+            q.flow_z = try mat_num(w, i + 2)
+        else if f == "waves"
+            q.wave_h = a
+            q.wave_len = try mat_num(w, i + 2)
+            q.wave_speed = try mat_num(w, i + 3)
+        else if f == "color"
+            g = try mat_num(w, i + 2)
+            b = try mat_num(w, i + 3)
+            q.color = rgb(round(a), round(g), round(b))
+        else
+            fail "water: не знаю поле «" + f + "» (бывает: density, drag, temp, flow, waves, color, clear)"
+        i += need + 1
+
+// свои числа вещи (здоровье, очки, патроны — что нужно игре); пишутся в файл сцены
+modpub func set_stat(r: Realm, id: int, key: text, v: dec)
+    t = r.things[id]
+    count i from 0 to len(t.skeys) - 1
+        if t.skeys[i] == key
+            t.svals[i] = v
+            return
+    t.skeys.add(key)
+    t.svals.add(v)
+
+// число вещи по имени; нет — 0
+modpub func stat(r: Realm, id: int, key: text) gives v: dec
+    v = 0.0
+    t = r.things[id]
+    count i from 0 to len(t.skeys) - 1
+        if t.skeys[i] == key
+            v = t.svals[i]
+            return
 
 // материал строкой файла сцены (все поля, что не ноль)
 func material_text(m: Material) gives s: text
