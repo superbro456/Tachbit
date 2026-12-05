@@ -53,14 +53,12 @@ uint mip_lv(ivec4 t3, int k, inout int64_t w, inout int64_t h) {
     }
     return o;
 }
-void bilin(ivec4 t3, int k, int64_t U, int64_t V, uint64_t wt, int64_t sc, inout u64vec4 s) {
-    int64_t w = 1l, h = 1l;
-    uint o = mip_lv(t3, k, w, h);
-    int64_t x = fdiv(U, 1l << k) - 128l, y = fdiv(V, 1l << k) - 128l;
-    int64_t x0 = fdiv(x, 256l), y0 = fdiv(y, 256l), fx = x - x0 * 256l, fy = y - y0 * 256l;
-    fx = clamp(fdiv((fx - 128l) * 256l, sc) + 128l, 0l, 256l); fy = clamp(fdiv((fy - 128l) * 256l, sc) + 128l, 0l, 256l);
-    x0 -= fdiv(x0, w) * w;
-    y0 -= fdiv(y0, h) * h;
+void bilin(uint o, int64_t w, int64_t h, int k, int64_t U, int64_t V, uint64_t wt, int64_t sc, inout u64vec4 s) {
+    int64_t x = (U >> k) - 128l, y = (V >> k) - 128l;
+    int64_t x0 = x >> 8, y0 = y >> 8, fx = x & 255l, fy = y & 255l;
+    if (sc != 256l) { fx = clamp(fdiv((fx - 128l) * 256l, sc) + 128l, 0l, 256l); fy = clamp(fdiv((fy - 128l) * 256l, sc) + 128l, 0l, 256l); }
+    if (x0 < 0l || x0 >= w) x0 -= fdiv(x0, w) * w;
+    if (y0 < 0l || y0 >= h) y0 -= fdiv(y0, h) * h;
     int64_t x1 = x0 + 1l == w ? 0l : x0 + 1l, y1 = y0 + 1l == h ? 0l : y0 + 1l;
     for (int j = 0; j < 4; j++) {
         int64_t xx = (j & 1) != 0 ? x1 : x0, yy = (j >> 1) != 0 ? y1 : y0;
@@ -105,11 +103,13 @@ bool tex_px(int r, uvec4 P, int d, ivec2 p, out uint tp) {
     int64_t fr = f >= 256l && f < 512l && (big >> (k + 1)) > 0l ? f - 256l : 0l;
     int64_t sc = k == 0 && L < 256l ? max(L, 1l) : 256l;
     u64vec4 s = u64vec4(0ul);
+    int64_t w0 = 1l, h0 = 1l, w1 = 1l, h1 = 1l;
+    uint o0 = mip_lv(t3, k, w0, h0), o1 = fr != 0l ? mip_lv(t3, k + 1, w1, h1) : 0u;
     for (int64_t i = 0l; i < N; i++) {
         int64_t q = 2l * i + 1l - N;
         int64_t tu = U + fdiv(du * q, 2l * N), tv = V + fdiv(dv * q, 2l * N);
-        bilin(t3, k, tu, tv, uint64_t(256l - fr), sc, s);
-        if (fr != 0l) bilin(t3, k + 1, tu, tv, uint64_t(fr), 256l, s);
+        bilin(o0, w0, h0, k, tu, tv, uint64_t(256l - fr), sc, s);
+        if (fr != 0l) bilin(o1, w1, h1, k + 1, tu, tv, uint64_t(fr), 256l, s);
     }
     uint64_t tot = uint64_t(N) << 24, A = (s.x + tot / 2ul) / tot;
     if (A < 128ul) return false;
