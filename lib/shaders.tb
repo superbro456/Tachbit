@@ -166,6 +166,13 @@ gpu func pbr(p: pixel, metal: dec, rough: dec, bump: dec, tile: dec, reflect: de
         mx = (tex_r(1, u, v) * 2 - 1) * bump
         my = (tex_g(1, u, v) * 2 - 1) * bump
         mz = tex_b(1, u, v) * 2 - 1
+        // вдали рельеф усреднён (копии картинки): нормаль короче 1 — мелкие бугры уже не видны точкой,
+        // зато блеск от них размыт. Шероховатость растёт на столько же (Toksvig) — блики вдали не рябят
+        rx = mx / max(bump, 0.0001)
+        ry = my / max(bump, 0.0001)
+        ml = sqrt(rx * rx + ry * ry + mz * mz)
+        if ml > 0.0001 and ml < 0.995
+            rough = min(1, sqrt(rough * rough + (1 - ml) / ml * min(bump, 1)))
         // касательная поперёк нормали, третья ось — нормаль × касательная
         d = p.tx * nx + p.ty * ny + p.tz * nz
         tx = p.tx - nx * d
