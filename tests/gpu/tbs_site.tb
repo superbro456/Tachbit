@@ -1,0 +1,21 @@
+// .tbs как сайт: единицы em/rem, тень со сдвигом, пунктир, анимация появления, active/focus, below.N
+use ui
+use view
+
+func main()
+    try window_open(1100, 640, "tbs: сайт")
+    u = ui.start()
+    v = view.file("examples/apps/site_look/site.tbs")
+    frames = 0
+    repeat while window_alive() and frames < 4
+        ui.frame(u)
+        clear_window(u.bg)
+        view.screen(u, v, "site")
+        ui.end_frame(u)
+        frames += 1
+    if len(v.errors) > 0
+        print("ошибки разметки: " + len(v.errors))
+        each e in v.errors
+            print(e)
+    else
+        print("сайт нарисован")

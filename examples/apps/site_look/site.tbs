@@ -1,0 +1,80 @@
+// Новое в .tbs как в CSS: em/rem/vh/vw, active.* и focus.*, тень со сдвигом,
+// рамка пунктиром, анимации появления (animate) и несколько границ ширины (below.N.*).
+// Имена свойств временные.
+
+style plan from card
+    backcolor: white
+    corner.radius: 1.25em
+    corner.width: 0
+    shadow: 0 10 30 rgba(15, 23, 42, 0.16), 0 2 6 rgba(15, 23, 42, 0.08)
+    animate: slide-up
+    animate.time: 0.5s
+
+style go from btn
+    backcolor: #4f46e5
+    color: white
+    shape: pill
+    height: 2.75rem
+    font: bold
+    transition: 150
+    hover.backcolor: #6366f1
+    active.backcolor: #3730a3
+    active.shadow: none
+    shadow: 0 6 16 rgba(79, 70, 229, 0.35)
+
+screen site 3x4
+    theme: solid
+    backcolor: #f1f5f9
+    rows: 70 64 * 60
+    pad: 32
+    gap: 24
+
+    title (A1:C1)
+        text: Выберите тариф
+        size: 2em
+        font: heavy
+        color: #0f172a
+        below.700.size: 1.4em
+        animate: fade-in
+
+    plan p1 (A2:A3)
+    heading (A2)
+        text: Старт
+        color: #0f172a
+    text (A3)
+        text: Бесплатно — пять уроков и чат
+        color: #475569
+
+    plan p2 (B2:B3)
+        animate.delay: 120ms
+        corner.width: 2
+        corner.color: #4f46e5
+        corner.style: dashed
+    heading (B2)
+        text: Ученик
+        color: #4f46e5
+    text (B3)
+        text: $12 в месяц — все курсы
+        color: #475569
+
+    plan p3 (C2:C3)
+        animate.delay: 240ms
+        backcolor: #0f172a
+    heading (C2)
+        text: Команда
+        color: white
+    text (C3)
+        text: по запросу — для школ
+        color: #94a3b8
+
+    field mail (A4:B4)
+        hint: ваша почта
+        backcolor: white
+        color: #0f172a
+        corner.color: #cbd5e1
+        corner.radius: 12
+        focus.corner.color: #4f46e5
+        focus.backcolor: #eef2ff
+    go send (C4)
+        text: Подписаться
+        animate: pulse

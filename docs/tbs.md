@@ -96,7 +96,7 @@ screen main 4x7          // экран main: 4 столбца, 7 строк
 
 ## Общие свойства (как в CSS)
 
-Можно писать наши имена или имена из CSS: справа — то же самое по-CSS-ному. Размеры — в точках (`12` или `12px`) или в процентах.
+Можно писать наши имена или имена из CSS: справа — то же самое по-CSS-ному. Размеры — в точках (`12` или `12px`), в процентах, или как в CSS: `1.5em` и `2rem` (по 16 точек), `10vh` и `50vw` (доля высоты и ширины окна).
 
 | Свойство | CSS | Что |
 |---|---|---|
@@ -120,7 +120,8 @@ screen main 4x7          // экран main: 4 столбца, 7 строк
 | `decoration` | `text-decoration` | `underline`, `line-through` |
 | `wrap` | `white-space` | `yes` — длинный текст переносится по словам (абзац) |
 | `opacity` | `opacity` | прозрачность: `0.5` или `50%` |
-| `shadow` | `box-shadow` | тень: `none`, `small`, `medium`, `big` |
+| `shadow` | `box-shadow` | тень: `none`, `small`, `medium`, `big` — или как в CSS: `0 8 24 rgba(0, 0, 0, 0.2)` (сдвиг вправо, сдвиг вниз, размытие, [разлив], цвет); несколько теней через запятую |
+| `corner.style` | `border-style` | у `card`: `dashed` — рамка пунктиром, `dotted` — точками (толщина — `corner.width`) |
 | `visible` | `display: none`, `visibility: hidden` | `no` — вещь спрятана |
 | `layer` | `z-index` | слой: больше — выше |
 | `overflow` | `overflow` | у `card`: вещи внутри обрезаны её скруглёнными краями (так по умолчанию); `visible` — не обрезать |
@@ -128,6 +129,11 @@ screen main 4x7          // экран main: 4 столбца, 7 строк
 | `tip` | `title` | подсказка, если задержать мышь |
 | `disabled` | `disabled` | `yes` — кнопку не нажать (серая) |
 | `hover.color`, `hover.backcolor`, `hover.corner.color` ... | `:hover { ... }` | любое свойство с `hover.` — когда мышь над вещью |
+| `active.backcolor` ... | `:active { ... }` | пока на вещь нажимают мышью |
+| `focus.corner.color`, `focus.backcolor` ... | `:focus { ... }` | у `field` и `area`, пока в них печатают |
+| `below.700.size` ... | `@media (max-width: 700px)` | любое свойство с `below.N.` — пока место экрана уже N точек; границ сколько угодно, из подходящих берётся самая узкая |
+| `animate` | `animation` | появление: `fade-in`, `slide-up`, `slide-down`, `slide-left`, `slide-right`; `pulse` — мягко «дышит» всё время. Вещи внутри `card` появляются вместе с ней |
+| `animate.time`, `animate.delay` | `animation-duration`, `animation-delay` | сколько длится и сколько ждать перед началом: `400`, `400ms`, `0.4s` |
 | `look` | — | вид кнопки: `main`, `second`, `soft`, `ghost`, `danger` |
 | `accent` | `accent-color` | цветное у поля, ползунка, переключателя |
 | `style` | `class` | взять свойства из стиля |
@@ -210,6 +216,32 @@ screen glass 3x4
 ```
 
 Весь пример — экран `glass` в `examples/apps/tbs_demo/app.tbs` (`TBS_PAGE=glass tb run examples/apps/tbs_demo/main.tb`).
+
+### Как на сайте: тени, пунктир, состояния, анимации
+
+```
+style plan from card
+    corner.radius: 1.25em
+    shadow: 0 10 30 rgba(15, 23, 42, 0.16), 0 2 6 rgba(15, 23, 42, 0.08)
+    animate: slide-up
+    animate.time: 0.5s
+
+screen site 3x4
+    title (A1:C1)
+        size: 2em
+        below.700.size: 1.4em
+    plan p2 (B2:B3)
+        animate.delay: 120ms
+        corner.style: dashed
+    field mail (A4:B4)
+        focus.corner.color: #4f46e5
+    btn send (C4)
+        active.backcolor: #3730a3
+        animate: pulse
+```
+
+Весь пример — `examples/apps/site_look/site.tbs`. Пока нет: flex-ряда (вещи по-прежнему стоят в сетке или в точках),
+прокрутки внутри карточки и выделения обычного текста мышью.
 
 ## Обрезка: картинки и карточки со скруглёнными углами
 

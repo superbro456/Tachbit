@@ -106,6 +106,16 @@ obj TbsView
     scroll: dict text int    // прокрутка экрана (узкий режим, fill), в настоящих точках
     glass: bool              // экран рисуется стеклом: у вещей свои значения по умолчанию (glass_default)
     live: dict text text     // свойства, которые поменяла программа: "id|ключ" → значение (view.put_prop)
+    act: bool                // на вещь сейчас нажимают мышью: свойства active.*
+    foc: bool                // в поле сейчас печатают: свойства focus.*
+    bps: list int            // границы ширины из below.N.* (по возрастанию)
+    wpt: int                 // ширина места экрана в точках (для below.N.*)
+    born: dict text int      // анимация animate: когда вещь появилась (time_ms)
+    seen: dict text int      // в каком кадре вещь рисовали последний раз
+    inh: bool                // вещь внутри карточки с animate: берёт её анимацию
+    iop: int
+    idx: int
+    idy: int
 
 // цвета и размеры ui, которые вещь меняет на время своего рисования
 obj TbsKeep
@@ -195,6 +205,7 @@ func parse(v: TbsView, src: text)
     v.screens.clear()
     v.styles.clear()
     v.errors.clear()
+    v.bps.clear()
     v.said = false
     lines = split(src, "\n")
     sc = -1
@@ -248,6 +259,7 @@ func parse(v: TbsView, src: text)
                 oops(v, n, "в стиле пишутся свойства: ключ: значение")
                 skip
             key, val = canon(key, val)
+            note_bp(v, key)
             v.styles[st].props[key] = val
             skip
         if sc < 0
@@ -257,6 +269,7 @@ func parse(v: TbsView, src: text)
         if isprop
             if cur >= 0 and ind > s.items[cur].ind
                 key, val = canon(key, val)
+                note_bp(v, key)
                 if not known_prop(key)
                     oops(v, n, "такого свойства нет: " + key + " — все свойства в docs/tbs.md")
                 s.items[cur].props[key] = val
@@ -405,22 +418,16 @@ func needs_id(k: text)
     return false
 
 func known_prop(k0: text)
-    k = k0
-    if starts_with(k, "hover.")
-        k = cut(k, 6, len(k) - 1)
-    each w in ["text", "color", "backcolor", "corner.radius", "corner.color", "corner.width", "size", "font", "align", "look", "hint", "value", "on", "min", "max", "items", "style", "accent", "width", "height", "scale", "padding", "margin", "opacity", "shadow", "visible", "cursor", "tip", "disabled", "spacing", "transform", "decoration", "wrap", "line.height", "min.width", "max.width", "min.height", "max.height", "layer", "src", "fit", "narrow", "order", "span", "backimage", "backfit", "backdim", "blur", "glow", "text.shadow", "transition", "from", "icon", "icon.color", "icon.side", "arrow", "shape", "spot", "spot.at", "ring", "status", "badge", "thick", "track", "overflow"]
+    pre, k = peel(k0)
+    each w in ["text", "color", "backcolor", "corner.radius", "corner.color", "corner.width", "size", "font", "align", "look", "hint", "value", "on", "min", "max", "items", "style", "accent", "width", "height", "scale", "padding", "margin", "opacity", "shadow", "visible", "cursor", "tip", "disabled", "spacing", "transform", "decoration", "wrap", "line.height", "min.width", "max.width", "min.height", "max.height", "layer", "src", "fit", "narrow", "order", "span", "backimage", "backfit", "backdim", "blur", "glow", "text.shadow", "transition", "from", "icon", "icon.color", "icon.side", "arrow", "shape", "spot", "spot.at", "ring", "status", "badge", "thick", "track", "overflow", "animate", "animate.time", "animate.delay", "corner.style"]
         if w == k
             return true
     return false
 
 // имена из CSS и HTML → наши: background-color → backcolor, border-radius → corner.radius ...
 func canon(key: text, val: text) gives k: text, v: text
-    k = replace(key, "_", "-")
+    hov, k = peel(replace(key, "_", "-"))
     v = val
-    hov = ""
-    if starts_with(k, "hover.") or starts_with(k, ":hover.")
-        hov = "hover."
-        k = cut(k, find(k, ".") + 1, len(k) - 1)
     if k == "background" or k == "background-color" or k == "back.color" or k == "bg"
         k = "backcolor"
     else if k == "border-radius" or k == "radius" or k == "corner"
@@ -471,6 +478,16 @@ func canon(key: text, val: text) gives k: text, v: text
         k = "transition"
     else if k == "z-index"
         k = "layer"
+    else if k == "border-style" or k == "border.style"
+        k = "corner.style"
+    else if k == "animation" or k == "animation-name"
+        k = "animate"
+    else if k == "animation-duration"
+        k = "animate.time"
+        v = ms_of(v)
+    else if k == "animation-delay"
+        k = "animate.delay"
+        v = ms_of(v)
     else if k == "extends" or k == "inherit" or k == "copy"
         k = "from"
     else if k == "title" or k == "tooltip"
@@ -490,6 +507,53 @@ func canon(key: text, val: text) gives k: text, v: text
         else
             v = "yes"
     k = hov + k
+
+// приставки свойства: below.600. (узкое окно) и состояние hover. / active. / focus. (можно с двоеточием, как в CSS)
+// below.600.hover.color → pre = "below.600.hover.", k = "color"
+func peel(k0: text) gives pre: text, k: text
+    pre = ""
+    k = k0
+    if starts_with(k, "below.")
+        t = cut(k, 6, len(k) - 1)
+        d = find(t, ".")
+        if d > 0 and is_number(no_px(cut(t, 0, d - 1))) and d + 1 <= len(t) - 1
+            pre = "below." + no_px(cut(t, 0, d - 1)) + "."
+            k = cut(t, d + 1, len(t) - 1)
+    each st in ["hover", "active", "focus"]
+        if (starts_with(k, st + ".") or starts_with(k, ":" + st + ".")) and len(k) > len(st) + 2
+            pre = pre + st + "."
+            k = cut(k, find(k, ".") + 1, len(k) - 1)
+
+// 0.4s → 400, 300ms → 300
+func ms_of(s: text)
+    t = lower(trim(s))
+    if ends_with(t, "ms")
+        return trim(cut(t, 0, len(t) - 3))
+    if ends_with(t, "s") and len(t) > 1
+        d = to_dec(cut(t, 0, len(t) - 2)) or 0.0
+        return "" + round(d * 1000)
+    return t
+
+// below.600.* — запомнить границу 600 (список по возрастанию, без повторов)
+func note_bp(v: TbsView, key: text)
+    if not starts_with(key, "below.")
+        return
+    t = cut(key, 6, len(key) - 1)
+    d = find(t, ".")
+    if d <= 0
+        return
+    n = to_int(cut(t, 0, d - 1)) or 0
+    if n <= 0
+        return
+    each b in v.bps
+        if b == n
+            return
+    v.bps.add(n)
+    i = len(v.bps) - 1
+    repeat while i > 0 and v.bps[i - 1] > n
+        v.bps[i] = v.bps[i - 1]
+        v.bps[i - 1] = n
+        i -= 1
 
 // url(bg.png) или "bg.png" → bg.png
 func url_of(s: text)
@@ -676,6 +740,7 @@ func screen_body(u: Ui, v: TbsView, name: text)
         ui.txt(u, bx + ui.px(u, 12), by + ui.px(u, 12), "в .tbs нет экрана " + name, u.red)
         return
     s = v.screens[si]
+    v.wpt = round(bw / u.k)
     s.bx = bx
     s.by = by
     s.bw = bw
@@ -770,12 +835,19 @@ func draw_in(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int, box
         return
     c = s.items[box]
     clip_round(c.kx, c.ky, c.kw, c.kh, c.kr)
+    if prop(v, c, "animate") != "" and prop(v, it, "animate") == ""
+        // карточка появляется с анимацией — вещи в ней вместе с ней
+        v.iop, v.idx, v.idy = anim_of(u, v, c)
+        v.inh = true
     draw_any(u, v, it, x, y, w, h)
+    v.inh = false
     clip_end()
 
 // общее для всех вещей: видна ли, margin, min/max размеры, наведение (hover.*), тень, курсор, подсказка
 func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int)
     v.hov = false
+    v.act = false
+    v.foc = false
     it.ex = x0
     it.ey = y0
     it.ew = w0
@@ -811,6 +883,27 @@ func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int
     if w <= 0 or h <= 0
         return
     v.hov = ui.free(u) and ui.inside(u, x, y, w, h)
+    v.act = v.hov and u.down
+    v.foc = u.focus != "" and u.focus == "tbs:" + it.id
+    // animate: fade-in, slide-up ... — появление; pulse — дышит всё время
+    aop = 255
+    adx = 0
+    ady = 0
+    if prop(v, it, "animate") != ""
+        aop, adx, ady = anim_of(u, v, it)
+    else if v.inh
+        aop = v.iop
+        adx = v.idx
+        ady = v.idy
+    if aop <= 0
+        v.hov = false
+        v.act = false
+        v.foc = false
+        return
+    x += adx
+    y += ady
+    if aop < 255
+        group_begin(aop)
     if v.hov and prop(v, it, "cursor") != ""
         ui.cursor(u, prop(v, it, "cursor"))
     if prop(v, it, "tip") != ""
@@ -829,7 +922,9 @@ func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int
             gc = u.accent
         gx, gy, gw, gh = body_rect(u, it, x, y, w, h)
         draw_shadow(gx, gy, gw, gh, r, ui.px(u, 18), ui.alpha_of(gc, 120))
-    if sh != "" and sh != "none" and sh != "no"
+    if find(sh, " ") > 0 and sh != "none"
+        css_shadow(u, v, it, x, y, w, h, sh)
+    else if sh != "" and sh != "none" and sh != "no"
         depth = 1
         if sh == "medium"
             depth = 2
@@ -860,7 +955,11 @@ func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int
             gradient(u, x + bw, y + bw, w - 2 * bw, h - 2 * bw, max(0, r - bw), spec, op)
         else
             fill = alpha_mul(color(u, spec, u.panel), op)
-            if alpha_of_c(fill) < 255
+            cs = prop(v, it, "corner.style")
+            if (cs == "dashed" or cs == "dotted") and bw > 0
+                ui.rbox(u, x, y, w, h, r, fill)
+                dashes(x, y, w, h, r, bw, border, cs == "dotted")
+            else if alpha_of_c(fill) < 255
                 // полупрозрачная карточка: заливка отдельно, рамка тонким кольцом поверх
                 ui.rbox(u, x, y, w, h, r, fill)
                 if bw > 0
@@ -892,7 +991,134 @@ func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int
         if prop(v, it, "backimage") != ""
             pic(u, v, prop(v, it, "backimage"), x, y, w, h, prop(v, it, "backfit"), 0)
         draw_item(u, v, it, x, y, w, h)
+    if aop < 255
+        group_end()
     v.hov = false
+    v.act = false
+    v.foc = false
+
+// появление вещи (animate): прозрачность 0..255 и сдвиг в настоящих точках.
+// animate.time — сколько мс (по умолчанию 450, у pulse — круг 1600), animate.delay — подождать перед началом
+func anim_of(u: Ui, v: TbsView, it: TbsItem) gives op: int, dx: int, dy: int
+    op = 255
+    dx = 0
+    dy = 0
+    an = lower(prop(v, it, "animate"))
+    if an == "" or an == "none" or an == "no"
+        return
+    key = "a" + it.line
+    now = time_ms()
+    if not v.seen.has(key) or v.seen[key] < v.tick - 1
+        v.born[key] = now          // вещь только что показалась (или вернулась на экран)
+    v.seen[key] = v.tick
+    dflt = 450
+    if an == "pulse"
+        dflt = 1600
+    T = max(1, to_int(ms_of(prop(v, it, "animate.time"))) or dflt)
+    e = now - v.born[key] - (to_int(ms_of(prop(v, it, "animate.delay"))) or 0)
+    u.busy_ms = now
+    if an == "pulse"
+        // мягко дышит: прозрачность 100% → 70% → 100%
+        f = (e % T) * 1.0 / T
+        op = round(255 - 77 * (1 - cos(f * 6.2831853)) / 2)
+        return
+    if e < 0
+        op = 0
+        return
+    if e >= T
+        return
+    t = e * 1.0 / T
+    p = 1 - (1 - t) * (1 - t) * (1 - t)   // быстро в начале, мягко в конце (ease-out)
+    op = round(255 * p)
+    d = ui.px(u, 24) * (1 - p)
+    if an == "slide-up"
+        dy = round(d)
+    else if an == "slide-down"
+        dy = -round(d)
+    else if an == "slide-left"
+        dx = round(d)
+    else if an == "slide-right"
+        dx = -round(d)
+    else if an != "fade-in" and an != "fade"
+        op = 255
+
+// shadow: 0 8 24 rgba(0, 0, 0, 0.2) — как box-shadow в CSS: сдвиг x, сдвиг y, размытие, [разлив], цвет.
+// Несколько теней через запятую; inset не умеем — такая тень пропускается
+func css_shadow(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int, spec: text)
+    r = ui.px(u, num(v, it, "corner.radius", 10))
+    if it.kind == "card"
+        r = ui.px(u, num(v, it, "corner.radius", 14))
+    each one in split_top(spec)
+        ns = list int
+        c = u.shadow
+        skip_it = false
+        each wd in words_top(one)
+            q = no_px(wd)
+            if lower(wd) == "inset"
+                skip_it = true
+            else if is_place(q) and not ends_with(q, "%")
+                ns.add(to_int(q) or 0)
+            else
+                c = color(u, wd, u.shadow)
+        if skip_it or len(ns) < 2
+            skip
+        bl = 0
+        sp = 0
+        if len(ns) >= 3
+            bl = max(0, ns[2])
+        if len(ns) >= 4
+            sp = ns[3]
+        S = ui.px(u, sp)
+        draw_shadow(x + ui.px(u, ns[0]) - S, y + ui.px(u, ns[1]) - S, w + 2 * S, h + 2 * S, r + S, max(1, ui.px(u, bl)), c)
+
+// слова через пробел, но rgba(0, 0, 0, 0.2) — одно слово
+func words_top(s: text) gives res: list text
+    depth = 0
+    cur = ""
+    each ch in s
+        if ch == "("
+            depth += 1
+        else if ch == ")"
+            depth -= 1
+        if (ch == " " or ch == "\t") and depth == 0
+            if cur != ""
+                res.add(cur)
+            cur = ""
+        else
+            cur += ch
+    if cur != ""
+        res.add(cur)
+
+// рамка пунктиром (corner.style: dashed) или точками (dotted); углы — сплошной дугой
+func dashes(x: int, y: int, w: int, h: int, r: int, bw: int, c: int, dots: bool)
+    L = bw * 4
+    g = bw * 3
+    if dots
+        L = bw
+        g = bw * 2
+    dash_line(x + r, y, w - 2 * r, bw, true, L, g, c)
+    dash_line(x + r, y + h - bw, w - 2 * r, bw, true, L, g, c)
+    dash_line(x, y + r, h - 2 * r, bw, false, L, g, c)
+    dash_line(x + w - bw, y + r, h - 2 * r, bw, false, L, g, c)
+    if r > 0
+        rr = max(1, r - bw / 2)
+        draw_arc(x + r, y + r, rr, bw, 270, 90, c)
+        draw_arc(x + w - r, y + r, rr, bw, 0, 90, c)
+        draw_arc(x + w - r, y + h - r, rr, bw, 90, 90, c)
+        draw_arc(x + r, y + h - r, rr, bw, 180, 90, c)
+
+// отрезок длины n из чёрточек длины L с промежутками около g (ровно по краям)
+func dash_line(x: int, y: int, n: int, bw: int, across: bool, L: int, g: int, c: int)
+    if n <= 0
+        return
+    k = max(1, (n + g) / (L + g))
+    step = n * 1.0 / k
+    count i from 0 to k - 1
+        a = round(i * step + (step - L) / 2)
+        if across
+            draw_rect(x + a, y, L, bw, c)
+        else
+            draw_rect(x, y + a, bw, L, c)
 
 // --- косметика: прозрачность, градиенты, фон-картинка, плавное наведение ---
 
@@ -916,6 +1142,9 @@ func hover_p(u: Ui, v: TbsView, it: TbsItem)
 
 // цвет свойства с плавным переходом к hover.*
 func hover_color(u: Ui, v: TbsView, it: TbsItem, key: text, dflt: int)
+    sv = state_val(v, it, key)
+    if sv != "" and not is_gradient(sv)
+        return color(u, sv, dflt)
     base = color(u, prop_raw(v, it, key), dflt)
     hv = prop_raw(v, it, "hover." + key)
     if hv == "" or is_gradient(hv)
@@ -930,6 +1159,9 @@ func hover_color(u: Ui, v: TbsView, it: TbsItem, key: text, dflt: int)
 
 // значение цвета/градиента: при наведении — hover.*, если есть (градиент меняется сразу)
 func hover_spec(u: Ui, v: TbsView, it: TbsItem, key: text)
+    sv = state_val(v, it, key)
+    if sv != ""
+        return sv
     hv = prop_raw(v, it, "hover." + key)
     if hv != "" and (is_gradient(hv) or is_gradient(prop_raw(v, it, key)))
         return prop(v, it, key)
@@ -1466,13 +1698,39 @@ func rect(xs: list int, ys: list int, it: TbsItem) gives x: int, y: int, w: int,
 
 // свойство вещи: своё, иначе из её стиля (style: имя), иначе ""
 func prop(v: TbsView, it: TbsItem, key: text)
+    sv = state_val(v, it, key)
+    if sv != ""
+        return sv
     if v.hov
         h = prop_raw(v, it, "hover." + key)
         if h != ""
             return h
     return prop_raw(v, it, key)
 
+// active.* (нажимают мышью) и focus.* (в поле печатают) — сильнее hover.*
+func state_val(v: TbsView, it: TbsItem, key: text)
+    if v.act
+        a = prop_raw(v, it, "active." + key)
+        if a != ""
+            return a
+    if v.foc
+        f = prop_raw(v, it, "focus." + key)
+        if f != ""
+            return f
+    return ""
+
+// below.600.size: 14 — пока место экрана уже 600 точек, size = 14 (как @media max-width).
+// Из нескольких подходящих берётся самая узкая граница
 func prop_raw(v: TbsView, it: TbsItem, key: text)
+    if len(v.bps) > 0 and not starts_with(key, "below.")
+        each b in v.bps
+            if v.wpt < b
+                r0 = prop_one(v, it, "below." + b + "." + key)
+                if r0 != ""
+                    return r0
+    return prop_one(v, it, key)
+
+func prop_one(v: TbsView, it: TbsItem, key: text)
     r = own_prop(v, it, key, 0)
     if r != ""
         return r
@@ -1583,10 +1841,28 @@ func num(v: TbsView, it: TbsItem, key: text, dflt: int)
     return to_int(p) or dflt
 
 // 12px → 12
+// 1.5em, 2rem → по 16 точек; 10vh, 50vw → доля окна в точках
 func no_px(s: text)
     t = trim(s)
     if ends_with(t, "px") and len(t) > 2
         return cut(t, 0, len(t) - 3)
+    if len(t) > 2 and (ends_with(t, "em") or ends_with(t, "vh") or ends_with(t, "vw"))
+        n = 2
+        if ends_with(t, "rem")
+            n = 3
+        if len(t) <= n
+            return t
+        q = cut(t, 0, len(t) - n - 1)
+        d = to_dec(q) else e
+            return t
+        if ends_with(t, "em")
+            return "" + round(d * 16)
+        k = window_scale()
+        if k <= 0
+            k = 1.0
+        if ends_with(t, "vh")
+            return "" + round(d * window_h() / k / 100)
+        return "" + round(d * window_w() / k / 100)
     return t
 
 // 0.5, 50%, 50 → проценты 0..100
@@ -1659,6 +1935,8 @@ func apply(u: Ui, v: TbsView, it: TbsItem, look: text)
         u.raised = color(u, bg, u.raised)
         u.fieldbg = color(u, bg, u.fieldbg)
     u.line = color(u, prop(v, it, "corner.color"), u.line)
+    if v.foc and state_val(v, it, "corner.color") != ""
+        u.accent = u.line        // рамка поля с фокусом рисуется цветом accent
     if prop(v, it, "corner.radius") != ""
         u.radius = ui.px(u, num(v, it, "corner.radius", 10))
     if prop(v, it, "size") != ""
