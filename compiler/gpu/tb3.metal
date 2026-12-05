@@ -60,33 +60,47 @@ vertex TbV tb_vert3(uint vid [[vertex_id]], uint iid [[instance_id]], constant T
 }
 // треугольник сетки с картинкой (mesh_image): то же, что tbt.frag — W = (2^24 - глубина) >> 4, u = (плоскость u·W) / W
 static long tb_i64(int lo, int hi) { return (long(hi) << 32) | long(uint(lo)); }
-// анизотропная фильтрация: то же, что tb_tex_px в runtime.h (уменьшенные копии + до 16 проб вдоль следа точки)
 static long tb_lmax(long a, long b) { return a > b ? a : b; }
 static long tb_lmin(long a, long b) { return a < b ? a : b; }
-static long tb_l20(long q) { return q < -1048576L ? -1048576L : q > 1048576L ? 1048576L : q; }
+static long tb_l24(long q) { return q < -16777216L ? -16777216L : q > 16777216L ? 16777216L : q; }
+// анизотропная фильтрация: то же, что tb_tex_px в runtime.h (уменьшенные копии, плавно между точками и копиями,
+// до 16 проб вдоль следа точки)
 static ulong tb_isq64(ulong n) {
     ulong r = ulong(sqrt(float(n)));
     while (r * r > n) r--;
     while ((r + 1UL) * (r + 1UL) <= n) r++;
     return r;
 }
-static uint tb_mip_at(const device uint *img, int4 t3, int k, long U, long V) {
+static uint tb_mip_lv(int4 t3, int k, thread long &w, thread long &h) {
     uint o = uint(t3.x);
-    long w = long(uint(t3.y)), h = long(uint(t3.z));
+    w = long(uint(t3.y)); h = long(uint(t3.z));
     if (k > 0) {
         o = uint(t3.w);
         for (int j = 1; j < k; j++) o += uint(tb_lmax(w >> j, 1L) * tb_lmax(h >> j, 1L));
         w = tb_lmax(w >> k, 1L); h = tb_lmax(h >> k, 1L);
     }
-    long u = tb_fdiv(U, 16L << k), v = tb_fdiv(V, 16L << k);
-    u -= tb_fdiv(u, w) * w;   // повтор картинки: остаток всегда 0…w-1
-    v -= tb_fdiv(v, h) * h;
-    return img[o + uint(v) * uint(w) + uint(u)];
+    return o;
+}
+static void tb_bilin(const device uint *img, int4 t3, int k, long U, long V, ulong wt, thread ulong *s) {
+    long w = 1L, h = 1L;
+    uint o = tb_mip_lv(t3, k, w, h);
+    long x = tb_fdiv(U, 1L << k) - 128L, y = tb_fdiv(V, 1L << k) - 128L;
+    long x0 = tb_fdiv(x, 256L), y0 = tb_fdiv(y, 256L), fx = x - x0 * 256L, fy = y - y0 * 256L;
+    x0 -= tb_fdiv(x0, w) * w;
+    y0 -= tb_fdiv(y0, h) * h;
+    long x1 = x0 + 1L == w ? 0L : x0 + 1L, y1 = y0 + 1L == h ? 0L : y0 + 1L;
+    for (int j = 0; j < 4; j++) {
+        long xx = (j & 1) != 0 ? x1 : x0, yy = (j >> 1) != 0 ? y1 : y0;
+        ulong g = ulong((j & 1) != 0 ? fx : 256L - fx) * ulong((j >> 1) != 0 ? fy : 256L - fy) * wt;
+        uint t = img[o + uint(yy) * uint(w) + uint(xx)];
+        ulong a = ulong(t >> 24) * g;
+        s[0] += a; s[1] += ulong((t >> 16) & 255u) * a; s[2] += ulong((t >> 8) & 255u) * a; s[3] += ulong(t & 255u) * a;
+    }
 }
 static long tb_tex_at(long a, long b, long c, int d, long X, long Y) {
     long W = long((16777216 - d) >> 4);
     if (W < 1L) W = 1L;
-    return tb_fdiv((c + a * X + b * Y) >> 6, W);
+    return tb_fdiv(((c + a * X + b * Y) >> 6) * 16L, W);
 }
 static int tb_dep(uint4 P, int x, int y) {
     uint kk = P.z + P.x * uint(2 * x + 1) + P.y * uint(2 * y + 1);
@@ -97,32 +111,36 @@ static bool tb_tex_px(const device uint *img, const device int4 *tex, int r, uin
     long au = tb_i64(t0.x, t0.y), bu = tb_i64(t0.z, t0.w), cu = tb_i64(t1.x, t1.y), av = tb_i64(t1.z, t1.w), bv = tb_i64(t2.x, t2.y), cv = tb_i64(t2.z, t2.w);
     long X = long(2 * p.x + 1), Y = long(2 * p.y + 1);
     long U = tb_tex_at(au, bu, cu, d, X, Y), V = tb_tex_at(av, bv, cv, d, X, Y);
-    if (t3.w != 0) {
-        int dx = tb_dep(P, p.x + 1, p.y), dy = tb_dep(P, p.x, p.y + 1);
-        long ux = tb_l20(tb_tex_at(au, bu, cu, dx, X + 2L, Y) - U), vx = tb_l20(tb_tex_at(av, bv, cv, dx, X + 2L, Y) - V);
-        long uy = tb_l20(tb_tex_at(au, bu, cu, dy, X, Y + 2L) - U), vy = tb_l20(tb_tex_at(av, bv, cv, dy, X, Y + 2L) - V);
-        long lx = ux * ux + vx * vx, ly = uy * uy + vy * vy;
-        long mj = lx > ly ? lx : ly, mn = lx > ly ? ly : lx, du = lx > ly ? ux : uy, dv = lx > ly ? vx : vy;
-        if (mj > 256L) {
-            long L = long(tb_isq64(ulong(mj))), S = long(tb_isq64(ulong(mn))), m = tb_lmax(S, 16L);
-            long N = tb_lmin((L + m - 1L) / m, 16L);
-            long f = tb_lmax(L / N, S), big = tb_lmax(long(uint(t3.y)), long(uint(t3.z)));
-            int k = 0;
-            while (f >= 32L && (big >> (k + 1)) > 0L) { f >>= 1; k++; }
-            uint sr = 0u, sg = 0u, sb = 0u, sa = 0u;
-            for (long i = 0L; i < N; i++) {
-                long q = 2L * i + 1L - N;
-                uint t = tb_mip_at(img, t3, k, U + tb_fdiv(du * q, 2L * N), V + tb_fdiv(dv * q, 2L * N)), a = t >> 24;
-                sa += a; sr += ((t >> 16) & 255u) * a; sg += ((t >> 8) & 255u) * a; sb += (t & 255u) * a;
-            }
-            uint A = (sa + uint(N) / 2u) / uint(N);
-            if (A < 128u) return false;
-            tp = A << 24 | ((sr + sa / 2u) / sa) << 16 | ((sg + sa / 2u) / sa) << 8 | ((sb + sa / 2u) / sa);
-            return true;
-        }
+    long w = long(uint(t3.y)), h = long(uint(t3.z));
+    if (t3.w == 0) {   // TB_ANISO=0: одна ближайшая точка
+        long u = tb_fdiv(U, 256L), v = tb_fdiv(V, 256L);
+        u -= tb_fdiv(u, w) * w;
+        v -= tb_fdiv(v, h) * h;
+        tp = img[uint(t3.x) + uint(v) * uint(w) + uint(u)];
+        return (tp >> 24) >= 128u;
     }
-    tp = tb_mip_at(img, t3, 0, U, V);
-    return (tp >> 24) >= 128u;
+    int dx = tb_dep(P, p.x + 1, p.y), dy = tb_dep(P, p.x, p.y + 1);
+    long ux = tb_l24(tb_tex_at(au, bu, cu, dx, X + 2L, Y) - U), vx = tb_l24(tb_tex_at(av, bv, cv, dx, X + 2L, Y) - V);
+    long uy = tb_l24(tb_tex_at(au, bu, cu, dy, X, Y + 2L) - U), vy = tb_l24(tb_tex_at(av, bv, cv, dy, X, Y + 2L) - V);
+    long lx = ux * ux + vx * vx, ly = uy * uy + vy * vy;
+    long mj = lx > ly ? lx : ly, mn = lx > ly ? ly : lx, du = lx > ly ? ux : uy, dv = lx > ly ? vx : vy;
+    long L = long(tb_isq64(ulong(mj))), S = long(tb_isq64(ulong(mn))), m = tb_lmax(S, 256L);
+    long N = tb_lmin(tb_lmax((L + m - 1L) / m, 1L), 16L);
+    long f = tb_lmax(L / N, S), big = tb_lmax(w, h);
+    int k = 0;
+    while (f >= 512L && (big >> (k + 1)) > 0L) { f >>= 1; k++; }
+    long fr = f >= 256L && f < 512L && (big >> (k + 1)) > 0L ? f - 256L : 0L;
+    ulong s[4] = { 0, 0, 0, 0 };
+    for (long i = 0L; i < N; i++) {
+        long q = 2L * i + 1L - N;
+        long tu = U + tb_fdiv(du * q, 2L * N), tv = V + tb_fdiv(dv * q, 2L * N);
+        tb_bilin(img, t3, k, tu, tv, ulong(256L - fr), s);
+        if (fr != 0L) tb_bilin(img, t3, k + 1, tu, tv, ulong(fr), s);
+    }
+    ulong tot = ulong(N) << 24, A = (s[0] + tot / 2UL) / tot;
+    if (A < 128UL) return false;
+    tp = uint(A << 24 | ((s[1] + s[0] / 2UL) / s[0]) << 16 | ((s[2] + s[0] / 2UL) / s[0]) << 8 | ((s[3] + s[0] / 2UL) / s[0]));
+    return true;
 }
 fragment TbOut tb_fragt(TbV v [[stage_in]], const device uint *img [[buffer(1)]], const device uint4 *pl [[buffer(2)]],
                         const device int4 *tex [[buffer(5)]]) {

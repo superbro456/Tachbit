@@ -26,30 +26,44 @@ int64_t fdiv(int64_t a, int64_t b) {
     return -int64_t((uint64_t(-a) + uint64_t(b) - 1ul) / uint64_t(b));
 }
 int64_t i64(int lo, int hi) { return (int64_t(hi) << 32) | int64_t(uint(lo)); }
-// анизотропная фильтрация: то же, что tb_tex_px в runtime.h (уменьшенные копии + до 16 проб вдоль следа точки)
+// анизотропная фильтрация: то же, что tb_tex_px в runtime.h (уменьшенные копии, плавно между точками и копиями,
+// до 16 проб вдоль следа точки)
 uint64_t isq64(uint64_t n) {
     uint64_t r = uint64_t(sqrt(float(n)));
     while (r * r > n) r--;
     while ((r + 1ul) * (r + 1ul) <= n) r++;
     return r;
 }
-uint mip_at(ivec4 t3, int k, int64_t U, int64_t V) {
+uint mip_lv(ivec4 t3, int k, inout int64_t w, inout int64_t h) {
     uint o = uint(t3.x);
-    int64_t w = int64_t(uint(t3.y)), h = int64_t(uint(t3.z));
+    w = int64_t(uint(t3.y)); h = int64_t(uint(t3.z));
     if (k > 0) {
         o = uint(t3.w);
         for (int j = 1; j < k; j++) o += uint(max(w >> j, 1l) * max(h >> j, 1l));
         w = max(w >> k, 1l); h = max(h >> k, 1l);
     }
-    int64_t u = fdiv(U, 16l << k), v = fdiv(V, 16l << k);
-    u -= fdiv(u, w) * w;   // повтор картинки: остаток всегда 0…w-1
-    v -= fdiv(v, h) * h;
-    return img.px[o + uint(v) * uint(w) + uint(u)];
+    return o;
+}
+void bilin(ivec4 t3, int k, int64_t U, int64_t V, uint64_t wt, inout u64vec4 s) {
+    int64_t w = 1l, h = 1l;
+    uint o = mip_lv(t3, k, w, h);
+    int64_t x = fdiv(U, 1l << k) - 128l, y = fdiv(V, 1l << k) - 128l;
+    int64_t x0 = fdiv(x, 256l), y0 = fdiv(y, 256l), fx = x - x0 * 256l, fy = y - y0 * 256l;
+    x0 -= fdiv(x0, w) * w;
+    y0 -= fdiv(y0, h) * h;
+    int64_t x1 = x0 + 1l == w ? 0l : x0 + 1l, y1 = y0 + 1l == h ? 0l : y0 + 1l;
+    for (int j = 0; j < 4; j++) {
+        int64_t xx = (j & 1) != 0 ? x1 : x0, yy = (j >> 1) != 0 ? y1 : y0;
+        uint64_t g = uint64_t((j & 1) != 0 ? fx : 256l - fx) * uint64_t((j >> 1) != 0 ? fy : 256l - fy) * wt;
+        uint t = img.px[o + uint(yy) * uint(w) + uint(xx)];
+        uint64_t a = uint64_t(t >> 24) * g;
+        s.x += a; s.y += uint64_t((t >> 16) & 255u) * a; s.z += uint64_t((t >> 8) & 255u) * a; s.w += uint64_t(t & 255u) * a;
+    }
 }
 int64_t tex_at(int64_t a, int64_t b, int64_t c, int d, int64_t X, int64_t Y) {
     int64_t W = int64_t((16777216 - d) >> 4);
     if (W < 1l) W = 1l;
-    return fdiv((c + a * X + b * Y) >> 6, W);
+    return fdiv(((c + a * X + b * Y) >> 6) * 16l, W);
 }
 int dep(uvec4 P, int x, int y) {
     uint kk = P.z + P.x * uint(2 * x + 1) + P.y * uint(2 * y + 1);
@@ -60,32 +74,36 @@ bool tex_px(int r, uvec4 P, int d, ivec2 p, out uint tp) {
     int64_t au = i64(t0.x, t0.y), bu = i64(t0.z, t0.w), cu = i64(t1.x, t1.y), av = i64(t1.z, t1.w), bv = i64(t2.x, t2.y), cv = i64(t2.z, t2.w);
     int64_t X = int64_t(2 * p.x + 1), Y = int64_t(2 * p.y + 1);
     int64_t U = tex_at(au, bu, cu, d, X, Y), V = tex_at(av, bv, cv, d, X, Y);
-    if (t3.w != 0) {
-        int dx = dep(P, p.x + 1, p.y), dy = dep(P, p.x, p.y + 1);
-        int64_t ux = clamp(tex_at(au, bu, cu, dx, X + 2l, Y) - U, -1048576l, 1048576l), vx = clamp(tex_at(av, bv, cv, dx, X + 2l, Y) - V, -1048576l, 1048576l);
-        int64_t uy = clamp(tex_at(au, bu, cu, dy, X, Y + 2l) - U, -1048576l, 1048576l), vy = clamp(tex_at(av, bv, cv, dy, X, Y + 2l) - V, -1048576l, 1048576l);
-        int64_t lx = ux * ux + vx * vx, ly = uy * uy + vy * vy;
-        int64_t mj = lx > ly ? lx : ly, mn = lx > ly ? ly : lx, du = lx > ly ? ux : uy, dv = lx > ly ? vx : vy;
-        if (mj > 256l) {
-            int64_t L = int64_t(isq64(uint64_t(mj))), S = int64_t(isq64(uint64_t(mn))), m = max(S, 16l);
-            int64_t N = min((L + m - 1l) / m, 16l);
-            int64_t f = max(L / N, S), big = max(int64_t(uint(t3.y)), int64_t(uint(t3.z)));
-            int k = 0;
-            while (f >= 32l && (big >> (k + 1)) > 0l) { f >>= 1; k++; }
-            uint sr = 0u, sg = 0u, sb = 0u, sa = 0u;
-            for (int64_t i = 0l; i < N; i++) {
-                int64_t q = 2l * i + 1l - N;
-                uint t = mip_at(t3, k, U + fdiv(du * q, 2l * N), V + fdiv(dv * q, 2l * N)), a = t >> 24;
-                sa += a; sr += ((t >> 16) & 255u) * a; sg += ((t >> 8) & 255u) * a; sb += (t & 255u) * a;
-            }
-            uint A = (sa + uint(N) / 2u) / uint(N);
-            if (A < 128u) return false;
-            tp = A << 24 | ((sr + sa / 2u) / sa) << 16 | ((sg + sa / 2u) / sa) << 8 | ((sb + sa / 2u) / sa);
-            return true;
-        }
+    int64_t w = int64_t(uint(t3.y)), h = int64_t(uint(t3.z));
+    if (t3.w == 0) {   // TB_ANISO=0: одна ближайшая точка
+        int64_t u = fdiv(U, 256l), v = fdiv(V, 256l);
+        u -= fdiv(u, w) * w;
+        v -= fdiv(v, h) * h;
+        tp = img.px[uint(t3.x) + uint(v) * uint(w) + uint(u)];
+        return (tp >> 24) >= 128u;
     }
-    tp = mip_at(t3, 0, U, V);
-    return (tp >> 24) >= 128u;
+    int dx = dep(P, p.x + 1, p.y), dy = dep(P, p.x, p.y + 1);
+    int64_t ux = clamp(tex_at(au, bu, cu, dx, X + 2l, Y) - U, -16777216l, 16777216l), vx = clamp(tex_at(av, bv, cv, dx, X + 2l, Y) - V, -16777216l, 16777216l);
+    int64_t uy = clamp(tex_at(au, bu, cu, dy, X, Y + 2l) - U, -16777216l, 16777216l), vy = clamp(tex_at(av, bv, cv, dy, X, Y + 2l) - V, -16777216l, 16777216l);
+    int64_t lx = ux * ux + vx * vx, ly = uy * uy + vy * vy;
+    int64_t mj = lx > ly ? lx : ly, mn = lx > ly ? ly : lx, du = lx > ly ? ux : uy, dv = lx > ly ? vx : vy;
+    int64_t L = int64_t(isq64(uint64_t(mj))), S = int64_t(isq64(uint64_t(mn))), m = max(S, 256l);
+    int64_t N = clamp((L + m - 1l) / m, 1l, 16l);
+    int64_t f = max(L / N, S), big = max(w, h);
+    int k = 0;
+    while (f >= 512l && (big >> (k + 1)) > 0l) { f >>= 1; k++; }
+    int64_t fr = f >= 256l && f < 512l && (big >> (k + 1)) > 0l ? f - 256l : 0l;
+    u64vec4 s = u64vec4(0ul);
+    for (int64_t i = 0l; i < N; i++) {
+        int64_t q = 2l * i + 1l - N;
+        int64_t tu = U + fdiv(du * q, 2l * N), tv = V + fdiv(dv * q, 2l * N);
+        bilin(t3, k, tu, tv, uint64_t(256l - fr), s);
+        if (fr != 0l) bilin(t3, k + 1, tu, tv, uint64_t(fr), s);
+    }
+    uint64_t tot = uint64_t(N) << 24, A = (s.x + tot / 2ul) / tot;
+    if (A < 128ul) return false;
+    tp = uint(A << 24 | ((s.y + s.x / 2ul) / s.x) << 16 | ((s.z + s.x / 2ul) / s.x) << 8 | ((s.w + s.x / 2ul) / s.x));
+    return true;
 }
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
