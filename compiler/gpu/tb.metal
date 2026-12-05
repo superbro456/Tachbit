@@ -57,12 +57,52 @@ static uint tb_kcov(int2 p, constant TbK &kc) {
     int dx = 2 * (p.x - ox) + 1, dy = 2 * (p.y - oy) + 1;
     return tb_round_cov(uint(dx * dx + dy * dy), r);
 }
+// градиент и дуга (draw_gradient, draw_arc): те же целые формулы, что tb_fancy_px в runtime.h
+static uint tb_rrcov(int2 p, int4 k, int r) {
+    int ox, oy;
+    if (p.x < k.x + r) ox = k.x + r; else if (p.x >= k.z - r) ox = k.z - r; else return 255u;
+    if (p.y < k.y + r) oy = k.y + r; else if (p.y >= k.w - r) oy = k.w - r; else return 255u;
+    int dx = 2 * (p.x - ox) + 1, dy = 2 * (p.y - oy) + 1;
+    return tb_round_cov(uint(dx * dx + dy * dy), r);
+}
+static uint tb_cap_cov(int2 p, int cx16, int cy16, int W) {
+    int dx = 16 * p.x + 8 - cx16, dy = 16 * p.y + 8 - cy16, lim = 16 * (W / 2 + 2);
+    if (dx <= -lim || dx >= lim || dy <= -lim || dy >= lim) return 0u;
+    int v = clamp(W * 32 + 32 - int(tb_isq(uint(dx * dx + dy * dy) * 16u)), 0, 64);
+    return uint((v * 255 + 32) / 64);
+}
+static uint tb_fancy(int2 p, uint at, int2 o, thread uint &c, const device uint4 *pl) {
+    uint4 P0 = pl[at], P1 = pl[at + 1u], P2 = pl[at + 2u];
+    if (o.x == 0) {
+        long e = long(int(P0.x)) * long(2 * p.x + 1) + long(int(P0.y)) * long(2 * p.y + 1) + ((long(int(P0.w)) << 32) + long(P0.z));
+        uint t = uint(clamp(e >> 16, long(0), long(4096)));
+        uint o2 = 0u;
+        for (uint sh = 0u; sh <= 24u; sh += 8u) o2 |= ((((c >> sh) & 255u) * (4096u - t) + ((P2.y >> sh) & 255u) * t + 2048u) >> 12) << sh;
+        c = o2;
+        uint a = 255u - (o2 >> 24);
+        if (P2.x != 0u) a = (a * tb_rrcov(p, int4(P1), int(P2.x)) + 127u) / 255u;
+        return a;
+    }
+    int dx = 2 * p.x + 1 - int(P0.x), dy = 2 * p.y + 1 - int(P0.y), R = int(P0.z), W = int(P0.w);
+    int q = dx * dx + dy * dy;
+    if (q > 4194303) return 0u;
+    int v = clamp(W * 32 + 32 - abs(int(tb_isq(uint(q) * 1024u)) - 64 * R), 0, 64);
+    uint cov = uint((v * 255 + 32) / 64);
+    if ((o.y & 1) == 0) {
+        int cs = int(P1.x) * dy - int(P1.y) * dx, ce = dx * int(P1.w) - dy * int(P1.z);
+        bool inside = (o.y & 2) != 0 ? !(cs < 0 && ce < 0) : (cs >= 0 && ce >= 0);
+        if (!inside) cov = 0u;
+        cov = max(cov, max(tb_cap_cov(p, int(P2.x), int(P2.y), W), tb_cap_cov(p, int(P2.z), int(P2.w), W)));
+    }
+    return ((255u - (c >> 24)) * cov + 127u) / 255u;
+}
 fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], const device uint *img [[buffer(1)]],
                        const device uint4 *pl [[buffer(2)]], constant TbK &kc [[buffer(14)]]) {
     int2 p = int2(v.pos.xy);
     uint m = v.cm.y, k = m >> 30;
     float depth = 0.0;
     uint a = 255u;   // прямоугольник и круг: старший байт цвета — прозрачность (rgba)
+    uint c = v.cm.x;
     if ((k == 0u && m == 0u) || k == 1u) a = 255u - (v.cm.x >> 24);
     if (m != 0u && k == 0u) {   // треугольник: m = 1 — плоский, m = 2 | (место << 2) — из сетки (3D), m = 3 — сетка с видеокарты (tb_vert3)
         if (!tb_edge(v.q.xy, v.q.zw, p) || !tb_edge(v.q.zw, v.o, p) || !tb_edge(v.o, v.q.xy, p)) discard_fragment();
@@ -73,7 +113,8 @@ fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], c
         }
     } else if (k == 1u) {
         int i = p.x - v.o.x, j = p.y - v.o.y;
-        if ((m & (3u << 28)) == 0u) {
+        if ((m & (3u << 28)) == (3u << 28)) a = tb_fancy(p, m & 0x0FFFFFFFu, v.o, c, pl);   // градиент или дуга
+        else if ((m & (3u << 28)) == 0u) {
             int r = int(m & 0x3FFFFFu);
             if (i * i + j * j > r * r + r) discard_fragment();
         } else {   // сглаженный угол (бит 29) или угол тени (бит 28): центр v.o — угол между точками
@@ -89,7 +130,6 @@ fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], c
         if ((b & (0x80u >> uint(cx))) == 0u) discard_fragment();
     }
     if (a == 0u) discard_fragment();
-    uint c = v.cm.x;
     if (k == 3u) {
         uint px = img[v.cm.x + uint(p.y - v.o.y) * (m & 0x3FFFFFu) + uint(p.x - v.o.x)];
         a = px >> 24;

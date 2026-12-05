@@ -438,6 +438,10 @@ modpub func smooth_curve(x0: dec, y0: dec, ax: dec, ay: dec, bx: dec, by: dec, x
 modpub func arc(cx: dec, cy: dec, r: dec, at0: dec, part: dec, width: dec, c: int)
     if part <= 0.0 or r <= 0.0
         return
+    // ядро рисует дугу одной фигурой (draw_arc, и на видеокарте); по точкам — только очень большие
+    if r + width / 2.0 + 2.0 <= 1000.0
+        draw_arc(round(cx), round(cy), round(r), max(1, round(width)), at0 * 360.0, part * 360.0, c)
+        return
     a0 = 255 - bit_and(shift_right(c, 24), 255)
     rgbc = bit_and(c, 16777215)
     hw = width / 2.0

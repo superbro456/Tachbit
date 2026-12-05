@@ -1,4 +1,4 @@
-// шрифты TTF: load_font, draw_font, text_width; сглаженные буквы видеокарта и процессор рисуют одинаково
+// шрифты TTF: load_font, draw_font (кернинг, место с долями точки), text_width; сглаженные буквы видеокарта и процессор рисуют одинаково
 func main()
     try window_open(640, 360, "GPU: шрифты")
     paths = ["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", "C:/Windows/Fonts/segoeui.ttf"]
@@ -27,4 +27,6 @@ func main()
         draw_font(f0, 10 + w + 20, y + 30, "две\nстроки", 18, rgb(255, 255, 255))
         draw_font(f0, 10, 250, "Тёмный текст на светлом фоне", 16, rgb(30, 30, 40))
         draw_font(f0, -20, 300, "край окна слева и справа  край окна слева и справа  край окна", 20, rgb(200, 60, 60))
+        // плывущий текст: x и y с долями точки
+        draw_font(f0, 300.25 + frames * 0.5, 255.75 - frames * 0.25, "Плывёт AVATAR Та", 18, rgb(40, 90, 200))
         frames += 1

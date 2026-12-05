@@ -1,0 +1,32 @@
+// WebP (без потерь, с потерями, с прозрачностью) и плавное увеличение image_scaled:
+// видеокарта рисует так же, как процессор
+func main()
+    try window_open(360, 220, "GPU: WebP")
+    hero = load_image("tests/gpu/hero.png") or -1
+    lossless = load_image("tests/gpu/hero_l.webp") or -1
+    lossy = load_image("tests/gpu/hero_q.webp") or -1
+    tile = load_image("tests/gpu/tile_q.webp") or -1
+    broken = load_image("tests/gpu/broken.webp") else err
+        print("обрезанный файл: " + err)
+        broken = -1
+    print("WebP: " + image_w(lossless) + "×" + image_h(lossless) + ", " + image_w(lossy) + "×" + image_h(lossy) + ", " + image_w(tile) + "×" + image_h(tile))
+    big = image_scaled(hero, 120, 120) or -1
+    big_q = image_scaled(lossy, 120, 120) or -1
+    small = image_scaled(tile, 20, 20) or -1
+    set_fps(0)
+    frame = 0
+    repeat while window_alive()
+        frame += 1
+        if frame > 6
+            stop
+        clear_window(rgb(40, 44, 60))
+        draw_image(tile, 0, 0)
+        draw_image(lossless, 70, 4)
+        draw_image(lossy, 100, 4)
+        draw_image_alpha(lossy, 130, 4)
+        draw_image(big, 10, 90)
+        draw_image(big_q, 140, 90)
+        draw_image(small, 280, 10)
+        if frame == 5 and len(args()) > 0
+            save_frame(args()[0])
+    print("WebP нарисован")

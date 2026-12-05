@@ -301,7 +301,7 @@ static const char *const tb_lang_tab[] = {
     "функции C зовут внутри danger: C может испортить память, Tachbit её не проверит", "C functions are called inside danger: C can spoil memory, Tachbit will not check it",
     "внутри temp background нельзя: память блока удалится, пока функция ещё работает", "background is not allowed inside temp: the block memory would be deleted while the function still works",
     "в by vec переменную, которую копишь через += или -=, нельзя читать внутри цикла", "in by vec a variable accumulated with += or -= cannot be read inside the loop",
-    "image_from_mem(адрес, байт)  →  номер картинки (PNG, JPEG, BMP, GIF из памяти)", "image_from_mem(address, bytes)  →  picture number (PNG, JPEG, BMP, GIF from memory)",
+    "image_from_mem(адрес, байт)  →  номер картинки (PNG, JPEG, BMP, GIF, WebP из памяти)", "image_from_mem(address, bytes)  →  picture number (PNG, JPEG, BMP, GIF, WebP from memory)",
     "mesh_add_uv(сетка, x1, y1, z1, u1, v1, x2, y2, z2, u2, v2, x3, y3, z3, u3, v3)", "mesh_add_uv(mesh, x1, y1, z1, u1, v1, x2, y2, z2, u2, v2, x3, y3, z3, u3, v3)",
     "point_light(номер 0…7, x, y, z, цвет, дальность) — лампа светит во все стороны", "point_light(number 0…7, x, y, z, color, range) — a lamp shining in all directions",
     "fog(цвет, с какого расстояния, где уже весь цвет) — fog(0, 0, 0) убирает туман", "fog(color, from what distance, where it is all color) — fog(0, 0, 0) removes fog",
@@ -330,6 +330,14 @@ static const char *const tb_lang_tab[] = {
     "clip_rect(x, y, ширина, высота)  — дальше 2D рисуется только внутри (вкладываются; clip_end — снять)", "clip_rect(x, y, width, height)  — draw 2D only inside from now on (nests; clip_end removes)",
     "clip_round(x, y, ширина, высота, радиус)  — как clip_rect, и углы скруглены", "clip_round(x, y, width, height, radius)  — like clip_rect, with rounded corners",
     "clip_end()  — снять последнюю обрезку clip_rect", "clip_end()  — remove the last clip_rect",
+    "draw_gradient(x, y, w, h, r, цвет1, цвет2, угол)  — плавный переход цветов, как linear-gradient в CSS (180 — сверху вниз)", "draw_gradient(x, y, w, h, r, colour1, colour2, angle)  — smooth colour blend, like CSS linear-gradient (180 — top to bottom)",
+    "draw_arc(cx, cy, r, толщина, откуда, сколько, цвет)  — дуга кольцом, углы в градусах (0 — сверху, по часовой)", "draw_arc(cx, cy, r, width, from, sweep, colour)  — ring arc, angles in degrees (0 — top, clockwise)",
+    "image_new(w, h)  →  номер новой пустой (прозрачной) картинки", "image_new(w, h)  →  number of a new empty (transparent) picture",
+    "draw_into(картинка)  — дальше 2D рисуется в картинку; draw_into(-1) — снова на экран", "draw_into(picture)  — draw 2D into the picture from now on; draw_into(-1) — back to the screen",
+    "group_begin(непрозрачность 0..255)  — дальше рисуется группа; group_end() кладёт её целиком полупрозрачной", "group_begin(opacity 0..255)  — draw a group from now on; group_end() lays it down as one see-through piece",
+    "group_end()  — положить группу из group_begin на экран", "group_end()  — lay the group from group_begin onto the screen",
+    "draw_image_turn(картинка, cx, cy, угол, масштаб)  — картинка с центром (cx, cy), повёрнутая (градусы) и увеличенная", "draw_image_turn(picture, cx, cy, angle, scale)  — picture centred at (cx, cy), turned (degrees) and scaled",
+    "слишком много слоёв друг в друге (до 16)", "too many layers inside each other (up to 16)",
     "mesh_image(сетка, картинка) — картинка из load_image; -1 — без картинки", "mesh_image(mesh, picture) — a picture from load_image; -1 — no picture",
     "screen_shader(\"glow\") — пропустить весь кадр через gpu func с s: screen", "screen_shader(\"glow\") — pass the whole frame through a gpu func with s: screen",
     "save_frame(\"картина.png\") — сохранить кадр в PNG, когда он покажется (на window_alive)", "save_frame(\"picture.png\") — save the frame as PNG when it is shown (at window_alive)",
@@ -492,7 +500,9 @@ static const char *const tb_lang_tab[] = {
     "у obj ниже с отступом пишутся качества: name: text", "an obj has its fields below, indented: name: text",
     ".clear() нельзя, пока по списку идёт each ... by N", ".clear() is not allowed while each ... by N goes over the list",
     "число не влезает в поле u32: от 0 до 4 294 967 295", "the number does not fit in a u32 field: from 0 to 4 294 967 295",
-    "формат картинки не знаю (умею PNG, JPEG, BMP, GIF)", "unknown picture format (PNG, JPEG, BMP, GIF are supported)",
+    "формат картинки не знаю (умею PNG, JPEG, BMP, GIF, WebP)", "unknown picture format (PNG, JPEG, BMP, GIF, WebP are supported)",
+    "WebP повреждён", "the WebP file is damaged",
+    "WebP: прозрачность повреждена", "WebP: the transparency is damaged",
     "менять можно только переменную, u.age или nums[i]", "you can change only a variable, u.age or nums[i]",
     "внутри lock fail нельзя: замок останется закрытым", "fail is not allowed inside lock: the lock would stay closed",
     "после fail пишется текст ошибки: fail \"нет файла\"", "after fail comes the error text: fail \"no file\"",
@@ -4980,22 +4990,909 @@ TB_API uint32_t *tb_gif(const unsigned char *d, size_t n, int *pw, int *ph, cons
     }
     return 0;
 }
+// ---- WebP: без потерь (VP8L), с потерями (VP8), прозрачность (ALPH), первый кадр анимации ----
+// Таблицы вероятностей VP8 — из описания формата (RFC 6386), как в libwebp (BSD).
+static const uint8_t tb_wp_cp0[1056] = {
+128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,
+253,136,254,255,228,219,128,128,128,128,128,189,129,242,255,227,213,255,219,128,128,128,106,126,227,252,214,209,255,255,128,128,128,
+1,98,248,255,236,226,255,255,128,128,128,181,133,238,254,221,234,255,154,128,128,128,78,134,202,247,198,180,255,219,128,128,128,
+1,185,249,255,243,255,128,128,128,128,128,184,150,247,255,236,224,128,128,128,128,128,77,110,216,255,236,230,128,128,128,128,128,
+1,101,251,255,241,255,128,128,128,128,128,170,139,241,252,236,209,255,255,128,128,128,37,116,196,243,228,255,255,255,128,128,128,
+1,204,254,255,245,255,128,128,128,128,128,207,160,250,255,238,128,128,128,128,128,128,102,103,231,255,211,171,128,128,128,128,128,
+1,152,252,255,240,255,128,128,128,128,128,177,135,243,255,234,225,128,128,128,128,128,80,129,211,255,194,224,128,128,128,128,128,
+1,1,255,128,128,128,128,128,128,128,128,246,1,255,128,128,128,128,128,128,128,128,255,128,128,128,128,128,128,128,128,128,128,
+198,35,237,223,193,187,162,160,145,155,62,131,45,198,221,172,176,220,157,252,221,1,68,47,146,208,149,167,221,162,255,223,128,
+1,149,241,255,221,224,255,255,128,128,128,184,141,234,253,222,220,255,199,128,128,128,81,99,181,242,176,190,249,202,255,255,128,
+1,129,232,253,214,197,242,196,255,255,128,99,121,210,250,201,198,255,202,128,128,128,23,91,163,242,170,187,247,210,255,255,128,
+1,200,246,255,234,255,128,128,128,128,128,109,178,241,255,231,245,255,255,128,128,128,44,130,201,253,205,192,255,255,128,128,128,
+1,132,239,251,219,209,255,165,128,128,128,94,136,225,251,218,190,255,255,128,128,128,22,100,174,245,186,161,255,199,128,128,128,
+1,182,249,255,232,235,128,128,128,128,128,124,143,241,255,227,234,128,128,128,128,128,35,77,181,251,193,211,255,205,128,128,128,
+1,157,247,255,236,231,255,255,128,128,128,121,141,235,255,225,227,255,255,128,128,128,45,99,188,251,195,217,255,224,128,128,128,
+1,1,251,255,213,255,128,128,128,128,128,203,1,248,255,255,128,128,128,128,128,128,137,1,177,255,224,255,128,128,128,128,128,
+253,9,248,251,207,208,255,192,128,128,128,175,13,224,243,193,185,249,198,255,255,128,73,17,171,221,161,179,236,167,255,234,128,
+1,95,247,253,212,183,255,255,128,128,128,239,90,244,250,211,209,255,255,128,128,128,155,77,195,248,188,195,255,255,128,128,128,
+1,24,239,251,218,219,255,205,128,128,128,201,51,219,255,196,186,128,128,128,128,128,69,46,190,239,201,218,255,228,128,128,128,
+1,191,251,255,255,128,128,128,128,128,128,223,165,249,255,213,255,128,128,128,128,128,141,124,248,255,255,128,128,128,128,128,128,
+1,16,248,255,255,128,128,128,128,128,128,190,36,230,255,236,255,128,128,128,128,128,149,1,255,128,128,128,128,128,128,128,128,
+1,226,255,128,128,128,128,128,128,128,128,247,192,255,128,128,128,128,128,128,128,128,240,128,255,128,128,128,128,128,128,128,128,
+1,134,252,255,255,128,128,128,128,128,128,213,62,250,255,255,128,128,128,128,128,128,55,93,255,128,128,128,128,128,128,128,128,
+128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,
+202,24,213,235,186,191,220,160,240,175,255,126,38,182,232,169,184,228,174,255,187,128,61,46,138,219,151,178,240,170,255,216,128,
+1,112,230,250,199,191,247,159,255,255,128,166,109,228,252,211,215,255,174,128,128,128,39,77,162,232,172,180,245,178,255,255,128,
+1,52,220,246,198,199,249,220,255,255,128,124,74,191,243,183,193,250,221,255,255,128,24,71,130,219,154,170,243,182,255,255,128,
+1,182,225,249,219,240,255,224,128,128,128,149,150,226,252,216,205,255,171,128,128,128,28,108,170,242,183,194,254,223,255,255,128,
+1,81,230,252,204,203,255,192,128,128,128,123,102,209,247,188,196,255,233,128,128,128,20,95,153,243,164,173,255,203,128,128,128,
+1,222,248,255,216,213,128,128,128,128,128,168,175,246,252,235,205,255,255,128,128,128,47,116,215,255,211,212,255,255,128,128,128,
+1,121,236,253,212,214,255,255,128,128,128,141,84,213,252,201,202,255,219,128,128,128,42,80,160,240,162,185,255,205,128,128,128,
+1,1,255,128,128,128,128,128,128,128,128,244,1,255,128,128,128,128,128,128,128,128,238,1,255,128,128,128,128,128,128,128,128};
+static const uint8_t tb_wp_cup[1056] = {
+255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+176,246,255,255,255,255,255,255,255,255,255,223,241,252,255,255,255,255,255,255,255,255,249,253,253,255,255,255,255,255,255,255,255,
+255,244,252,255,255,255,255,255,255,255,255,234,254,254,255,255,255,255,255,255,255,255,253,255,255,255,255,255,255,255,255,255,255,
+255,246,254,255,255,255,255,255,255,255,255,239,253,254,255,255,255,255,255,255,255,255,254,255,254,255,255,255,255,255,255,255,255,
+255,248,254,255,255,255,255,255,255,255,255,251,255,254,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+255,253,254,255,255,255,255,255,255,255,255,251,254,254,255,255,255,255,255,255,255,255,254,255,254,255,255,255,255,255,255,255,255,
+255,254,253,255,254,255,255,255,255,255,255,250,255,254,255,254,255,255,255,255,255,255,254,255,255,255,255,255,255,255,255,255,255,
+255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+217,255,255,255,255,255,255,255,255,255,255,225,252,241,253,255,255,254,255,255,255,255,234,250,241,250,253,255,253,254,255,255,255,
+255,254,255,255,255,255,255,255,255,255,255,223,254,254,255,255,255,255,255,255,255,255,238,253,254,254,255,255,255,255,255,255,255,
+255,248,254,255,255,255,255,255,255,255,255,249,254,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+255,253,255,255,255,255,255,255,255,255,255,247,254,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+255,253,254,255,255,255,255,255,255,255,255,252,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+255,254,254,255,255,255,255,255,255,255,255,253,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+255,254,253,255,255,255,255,255,255,255,255,250,255,255,255,255,255,255,255,255,255,255,254,255,255,255,255,255,255,255,255,255,255,
+255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+186,251,250,255,255,255,255,255,255,255,255,234,251,244,254,255,255,255,255,255,255,255,251,251,243,253,254,255,254,255,255,255,255,
+255,253,254,255,255,255,255,255,255,255,255,236,253,254,255,255,255,255,255,255,255,255,251,253,253,254,254,255,255,255,255,255,255,
+255,254,254,255,255,255,255,255,255,255,255,254,254,254,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+255,254,255,255,255,255,255,255,255,255,255,254,254,255,255,255,255,255,255,255,255,255,254,255,255,255,255,255,255,255,255,255,255,
+255,255,255,255,255,255,255,255,255,255,255,254,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+248,255,255,255,255,255,255,255,255,255,255,250,254,252,254,255,255,255,255,255,255,255,248,254,249,253,255,255,255,255,255,255,255,
+255,253,253,255,255,255,255,255,255,255,255,246,253,253,255,255,255,255,255,255,255,255,252,254,251,254,254,255,255,255,255,255,255,
+255,254,252,255,255,255,255,255,255,255,255,248,254,253,255,255,255,255,255,255,255,255,253,255,254,254,255,255,255,255,255,255,255,
+255,251,254,255,255,255,255,255,255,255,255,245,251,254,255,255,255,255,255,255,255,255,253,253,254,255,255,255,255,255,255,255,255,
+255,251,253,255,255,255,255,255,255,255,255,252,253,254,255,255,255,255,255,255,255,255,255,254,255,255,255,255,255,255,255,255,255,
+255,252,255,255,255,255,255,255,255,255,255,249,255,254,255,255,255,255,255,255,255,255,255,255,254,255,255,255,255,255,255,255,255,
+255,255,253,255,255,255,255,255,255,255,255,250,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+255,255,255,255,255,255,255,255,255,255,255,254,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255};
+static const uint8_t tb_wp_bmp[900] = {
+231,120,48,89,115,113,120,152,112,152,179,64,126,170,118,46,70,95,175,69,143,80,85,82,72,155,103,56,58,10,171,218,189,
+17,13,152,114,26,17,163,44,195,21,10,173,121,24,80,195,26,62,44,64,85,144,71,10,38,171,213,144,34,26,170,46,55,
+19,136,160,33,206,71,63,20,8,114,114,208,12,9,226,81,40,11,96,182,84,29,16,36,134,183,89,137,98,101,106,165,148,
+72,187,100,130,157,111,32,75,80,66,102,167,99,74,62,40,234,128,41,53,9,178,241,141,26,8,107,74,43,26,146,73,166,
+49,23,157,65,38,105,160,51,52,31,115,128,104,79,12,27,217,255,87,17,7,87,68,71,44,114,51,15,186,23,47,41,14,
+110,182,183,21,17,194,66,45,25,102,197,189,23,18,22,88,88,147,150,42,46,45,196,205,43,97,183,117,85,38,35,179,61,
+39,53,200,87,26,21,43,232,171,56,34,51,104,114,102,29,93,77,39,28,85,171,58,165,90,98,64,34,22,116,206,23,34,
+43,166,73,107,54,32,26,51,1,81,43,31,68,25,106,22,64,171,36,225,114,34,19,21,102,132,188,16,76,124,62,18,78,
+95,85,57,50,48,51,193,101,35,159,215,111,89,46,111,60,148,31,172,219,228,21,18,111,112,113,77,85,179,255,38,120,114,
+40,42,1,196,245,209,10,25,109,88,43,29,140,166,213,37,43,154,61,63,30,155,67,45,68,1,209,100,80,8,43,154,1,
+51,26,71,142,78,78,16,255,128,34,197,171,41,40,5,102,211,183,4,1,221,51,50,17,168,209,192,23,25,82,138,31,36,
+171,27,166,38,44,229,67,87,58,169,82,115,26,59,179,63,59,90,180,59,166,93,73,154,40,40,21,116,143,209,34,39,175,
+47,15,16,183,34,223,49,45,183,46,17,33,183,6,98,15,32,183,57,46,22,24,128,1,54,17,37,65,32,73,115,28,128,
+23,128,205,40,3,9,115,51,192,18,6,223,87,37,9,115,59,77,64,21,47,104,55,44,218,9,54,53,130,226,64,90,70,
+205,40,41,23,26,57,54,57,112,184,5,41,38,166,213,30,34,26,133,152,116,10,32,134,39,19,53,221,26,114,32,73,255,
+31,9,65,234,2,15,1,118,73,75,32,12,51,192,255,160,43,51,88,31,35,67,102,85,55,186,85,56,21,23,111,59,205,
+45,37,192,55,38,70,124,73,102,1,34,98,125,98,42,88,104,85,117,175,82,95,84,53,89,128,100,113,101,45,75,79,123,
+47,51,128,81,171,1,57,17,5,71,102,57,53,41,49,38,33,13,121,57,73,26,1,85,41,10,67,138,77,110,90,47,114,
+115,21,2,10,102,255,166,23,6,101,29,16,10,85,128,101,196,26,57,18,10,102,102,213,34,20,43,117,20,15,36,163,128,
+68,1,26,102,61,71,37,34,53,31,243,192,69,60,71,38,73,119,28,222,37,68,45,128,34,1,47,11,245,171,62,17,19,
+70,146,85,55,62,70,37,43,37,154,100,163,85,160,1,63,9,92,136,28,64,32,201,85,75,15,9,9,64,255,184,119,16,
+86,6,28,5,64,255,25,248,1,56,8,17,132,137,255,55,116,128,58,15,20,82,135,57,26,121,40,164,50,31,137,154,133,
+25,35,218,51,103,44,131,131,123,31,6,158,86,40,64,135,148,224,45,183,128,22,26,17,131,240,154,14,1,209,45,16,21,
+91,64,222,7,1,197,56,21,39,155,60,138,23,102,213,83,12,13,54,192,255,68,47,28,85,26,85,85,128,128,32,146,171,
+18,11,7,63,144,171,4,4,246,35,27,10,146,174,171,12,26,128,190,80,35,99,180,80,126,54,45,85,126,47,87,176,51,
+41,20,32,101,75,128,139,118,146,116,128,85,56,41,15,176,236,85,37,9,62,71,30,17,119,118,255,17,18,138,101,38,60,
+138,55,70,43,26,142,146,36,19,30,171,255,97,27,20,138,45,61,62,219,1,81,188,64,32,41,20,117,151,142,20,21,163,
+112,19,12,61,195,128,48,4,24};
+// --- VP8L: биты читаются с младшего ---
+typedef struct { const unsigned char *d; size_t n, bp; int bad; } tb_wl;
+static uint32_t tb_wl_peek(tb_wl *b) {
+    size_t i = b->bp >> 3; uint64_t v = 0;
+    for (int k = 0; k < 5 && i + k < b->n; k++) v |= (uint64_t)b->d[i + k] << (8 * k);
+    return (uint32_t)(v >> (b->bp & 7));
+}
+static uint32_t tb_wl_bits(tb_wl *b, int k) {
+    if (!k) return 0;
+    if (((b->bp + k + 7) >> 3) > b->n) { b->bad = 1; b->bp = b->n * 8; return 0; }
+    uint32_t v = tb_wl_peek(b) & (k >= 32 ? 0xFFFFFFFFu : ((1u << k) - 1));
+    b->bp += k;
+    return v;
+}
+// код Хаффмана: быстрая таблица на 8 бит + медленный путь для длинных кодов
+typedef struct { int single, n; uint16_t cnt[16]; uint16_t *sym; uint16_t fast[256]; } tb_wh;
+static int tb_wh_build(tb_wh *h, const int *len, int n) {
+    memset(h->cnt, 0, sizeof h->cnt); memset(h->fast, 0, sizeof h->fast);
+    h->single = -1; h->n = n;
+    int used = 0, last = 0;
+    for (int i = 0; i < n; i++) if (len[i]) { if (len[i] > 15) return 0; h->cnt[len[i]]++; used++; last = i; }
+    if (!used) return 0;
+    h->sym = malloc(sizeof(uint16_t) * (size_t)used);
+    if (!h->sym) return 0;
+    if (used == 1) { h->single = last; h->sym[0] = (uint16_t)last; return 1; }
+    uint16_t off[16]; off[1] = 0;
+    for (int l = 1; l < 15; l++) off[l + 1] = off[l] + h->cnt[l];
+    for (int i = 0; i < n; i++) if (len[i]) h->sym[off[len[i]]++] = (uint16_t)i;
+    // каноничные коды → обратный порядок битов для быстрой таблицы
+    int code = 0, k = 0;
+    for (int l = 1; l <= 15; l++) {
+        for (int j = 0; j < h->cnt[l]; j++, k++, code++) {
+            if (l > 8) continue;
+            int r = 0; for (int q = 0; q < l; q++) r |= ((code >> q) & 1) << (l - 1 - q);
+            for (int f = r; f < 256; f += 1 << l) h->fast[f] = (uint16_t)(h->sym[k] | l << 12);
+        }
+        code <<= 1;
+    }
+    return 1;
+}
+static int tb_wh_get(tb_wh *h, tb_wl *b) {
+    if (h->single >= 0) return h->single;
+    uint32_t pk = tb_wl_peek(b);
+    uint16_t f = h->fast[pk & 255];
+    if (f) { b->bp += f >> 12; if (b->bp > b->n * 8) b->bad = 1; return f & 4095; }
+    int code = 0, first = 0, idx = 0;
+    for (int l = 1; l <= 15; l++) {
+        code |= (pk >> (l - 1)) & 1;
+        int c = h->cnt[l];
+        if (code - c < first) { b->bp += l; if (b->bp > b->n * 8) b->bad = 1; return h->sym[idx + code - first]; }
+        idx += c; first += c; first <<= 1; code <<= 1;
+    }
+    b->bad = 1;
+    return 0;
+}
+static int tb_wh_read(tb_wh *h, tb_wl *b, int asize) {
+    static const uint8_t ord[19] = { 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+    int *len = calloc((size_t)(asize > 256 ? asize : 256), sizeof(int));
+    if (!len) return 0;
+    int ok = 1;
+    if (tb_wl_bits(b, 1)) {
+        int ns = (int)tb_wl_bits(b, 1) + 1, fl = (int)tb_wl_bits(b, 1);
+        int s = (int)tb_wl_bits(b, fl ? 8 : 1);
+        len[s] = 1;
+        if (ns == 2) len[tb_wl_bits(b, 8)] = 1;
+    } else {
+        int cl[19] = { 0 }, nc = (int)tb_wl_bits(b, 4) + 4;
+        for (int i = 0; i < nc; i++) cl[ord[i]] = (int)tb_wl_bits(b, 3);
+        tb_wh lh;
+        if (!tb_wh_build(&lh, cl, 19)) { free(len); return 0; }
+        int maxs = asize;
+        if (tb_wl_bits(b, 1)) { int nb = 2 + 2 * (int)tb_wl_bits(b, 3); maxs = 2 + (int)tb_wl_bits(b, nb); if (maxs > asize) ok = 0; }
+        int s = 0, prev = 8;
+        while (ok && s < asize && !b->bad) {
+            if (maxs-- == 0) break;
+            int c = tb_wh_get(&lh, b);
+            if (c < 16) { len[s++] = c; if (c) prev = c; }
+            else {
+                static const uint8_t eb[3] = { 2, 3, 7 }, ro[3] = { 3, 3, 11 };
+                int rep = (int)tb_wl_bits(b, eb[c - 16]) + ro[c - 16];
+                if (s + rep > asize) { ok = 0; break; }
+                while (rep-- > 0) len[s++] = c == 16 ? prev : 0;
+            }
+        }
+        free(lh.sym);
+    }
+    ok = ok && !b->bad && tb_wh_build(h, len, asize);
+    free(len);
+    return ok;
+}
+static int tb_wl_copy(int sym, tb_wl *b) {
+    if (sym < 4) return sym + 1;
+    int eb = (sym - 2) >> 1;
+    return ((2 + (sym & 1)) << eb) + (int)tb_wl_bits(b, eb) + 1;
+}
+static const uint8_t tb_wl_plane[120] = {
+    0x18, 0x07, 0x17, 0x19, 0x28, 0x06, 0x27, 0x29, 0x16, 0x1a, 0x26, 0x2a, 0x38, 0x05, 0x37, 0x39, 0x15, 0x1b, 0x36, 0x3a,
+    0x25, 0x2b, 0x48, 0x04, 0x47, 0x49, 0x14, 0x1c, 0x35, 0x3b, 0x46, 0x4a, 0x24, 0x2c, 0x58, 0x45, 0x4b, 0x34, 0x3c, 0x03,
+    0x57, 0x59, 0x13, 0x1d, 0x56, 0x5a, 0x23, 0x2d, 0x44, 0x4c, 0x55, 0x5b, 0x33, 0x3d, 0x68, 0x02, 0x67, 0x69, 0x12, 0x1e,
+    0x66, 0x6a, 0x22, 0x2e, 0x54, 0x5c, 0x43, 0x4d, 0x65, 0x6b, 0x32, 0x3e, 0x78, 0x01, 0x77, 0x79, 0x53, 0x5d, 0x11, 0x1f,
+    0x64, 0x6c, 0x42, 0x4e, 0x76, 0x7a, 0x21, 0x2f, 0x75, 0x7b, 0x31, 0x3f, 0x63, 0x6d, 0x52, 0x5e, 0x00, 0x74, 0x7c, 0x41,
+    0x4f, 0x10, 0x20, 0x62, 0x6e, 0x30, 0x73, 0x7d, 0x51, 0x5f, 0x40, 0x72, 0x7e, 0x61, 0x6f, 0x50, 0x71, 0x7f, 0x60, 0x70 };
+// одна «картинка» потока: коды + точки. top=1 — главная (с мета-кодами), иначе вспомогательная
+static uint32_t *tb_wl_image(tb_wl *b, int w, int h, int top) {
+    int cbits = 0;
+    if (tb_wl_bits(b, 1)) { cbits = (int)tb_wl_bits(b, 4); if (cbits < 1 || cbits > 11) return 0; }
+    int hb = 0, hw = 0, ng = 1;
+    uint32_t *himg = 0;
+    if (top && tb_wl_bits(b, 1)) {
+        hb = 2 + (int)tb_wl_bits(b, 3);
+        hw = (w + (1 << hb) - 1) >> hb;
+        int hh = (h + (1 << hb) - 1) >> hb;
+        himg = tb_wl_image(b, hw, hh, 0);
+        if (!himg) return 0;
+        for (long k = 0; k < (long)hw * hh; k++) { int g = (int)((himg[k] >> 8) & 0xffff); if (g + 1 > ng) ng = g + 1; }
+    }
+    int csize = cbits ? 1 << cbits : 0;
+    tb_wh *gs = calloc((size_t)ng * 5, sizeof(tb_wh));
+    uint32_t *cache = csize ? calloc((size_t)csize, 4) : 0;
+    uint32_t *px = (size_t)w * h < (1u << 28) ? malloc((size_t)w * h * 4) : 0;
+    int ok = gs && px && (!csize || cache);
+    for (int g = 0; ok && g < ng; g++)
+        for (int j = 0; ok && j < 5; j++)
+            ok = tb_wh_read(&gs[g * 5 + j], b, j == 0 ? 280 + csize : j == 4 ? 40 : 256);
+    long total = (long)w * h, pos = 0, ins = 0;
+    while (ok && pos < total) {
+        int x = (int)(pos % w), y = (int)(pos / w);
+        tb_wh *g = gs + 5 * (himg ? (int)((himg[(y >> hb) * hw + (x >> hb)] >> 8) & 0xffff) : 0);
+        int s = tb_wh_get(&g[0], b);
+        if (s < 256) {
+            uint32_t r = (uint32_t)tb_wh_get(&g[1], b), bl = (uint32_t)tb_wh_get(&g[2], b), a = (uint32_t)tb_wh_get(&g[3], b);
+            px[pos++] = a << 24 | r << 16 | (uint32_t)s << 8 | bl;
+        } else if (s < 280) {
+            int len = tb_wl_copy(s - 256, b), dc = tb_wl_copy(tb_wh_get(&g[4], b), b);
+            long dist;
+            if (dc > 120) dist = dc - 120;
+            else { int c = tb_wl_plane[dc - 1]; dist = (long)(c >> 4) * w + 8 - (c & 15); if (dist < 1) dist = 1; }
+            if (dist > pos || len > total - pos) { ok = 0; break; }
+            for (int k = 0; k < len; k++, pos++) px[pos] = px[pos - dist];
+        } else {
+            if (!csize || s - 280 >= csize) { ok = 0; break; }
+            while (ins < pos) { uint32_t v = px[ins++]; cache[(0x1e35a7bdu * v) >> (32 - cbits)] = v; }
+            px[pos++] = cache[s - 280];
+        }
+        if (b->bad) ok = 0;
+        if (csize) while (ins < pos) { uint32_t v = px[ins++]; cache[(0x1e35a7bdu * v) >> (32 - cbits)] = v; }
+    }
+    if (gs) for (int k = 0; k < ng * 5; k++) free(gs[k].sym);
+    free(gs); free(cache); free(himg);
+    if (!ok) { free(px); return 0; }
+    return px;
+}
+static uint32_t tb_wl_add(uint32_t a, uint32_t b) {
+    return (((a & 0xff00ff00u) + (b & 0xff00ff00u)) & 0xff00ff00u) | (((a & 0x00ff00ffu) + (b & 0x00ff00ffu)) & 0x00ff00ffu);
+}
+static uint32_t tb_wl_avg(uint32_t a, uint32_t b) { return (((a ^ b) & 0xfefefefeu) >> 1) + (a & b); }
+static int tb_wl_c255(int a) { return a < 0 ? 0 : a > 255 ? 255 : a; }
+static uint32_t tb_wl_pred(int m, uint32_t L, uint32_t T, uint32_t TL, uint32_t TR) {
+    switch (m) {
+    case 0: return 0xff000000u;
+    case 1: return L;
+    case 2: return T;
+    case 3: return TR;
+    case 4: return TL;
+    case 5: return tb_wl_avg(tb_wl_avg(L, TR), T);
+    case 6: return tb_wl_avg(L, TL);
+    case 7: return tb_wl_avg(L, T);
+    case 8: return tb_wl_avg(TL, T);
+    case 9: return tb_wl_avg(T, TR);
+    case 10: return tb_wl_avg(tb_wl_avg(L, TL), tb_wl_avg(T, TR));
+    case 11: {
+        int d = 0;
+        for (int s = 0; s < 32; s += 8) {
+            int a = (T >> s) & 255, b = (L >> s) & 255, c = (TL >> s) & 255;
+            d += abs(b - c) - abs(a - c);
+        }
+        return d <= 0 ? T : L;
+    }
+    case 12: {
+        uint32_t o = 0;
+        for (int s = 0; s < 32; s += 8) o |= (uint32_t)tb_wl_c255((int)((L >> s) & 255) + (int)((T >> s) & 255) - (int)((TL >> s) & 255)) << s;
+        return o;
+    }
+    case 13: {
+        uint32_t av = tb_wl_avg(L, T), o = 0;
+        for (int s = 0; s < 32; s += 8) { int a = (av >> s) & 255, c = (TL >> s) & 255; o |= (uint32_t)tb_wl_c255(a + (a - c) / 2) << s; }
+        return o;
+    }
+    }
+    return 0xff000000u;
+}
+// поток VP8L без заголовка (w×h): преобразования + картинка; так же хранится прозрачность в ALPH
+static uint32_t *tb_wl_stream(tb_wl *b, int w, int h) {
+    struct { int type, bits, xs; uint32_t *data; int nc; } tr[4];
+    int nt = 0, seen = 0, xs = w;
+    uint32_t *px = 0;
+    while (tb_wl_bits(b, 1)) {
+        int t = (int)tb_wl_bits(b, 2);
+        if (seen & (1 << t) || b->bad) goto fail;
+        seen |= 1 << t;
+        tr[nt].type = t; tr[nt].xs = xs; tr[nt].data = 0; tr[nt].bits = 0; tr[nt].nc = 0;
+        if (t == 0 || t == 1) {
+            tr[nt].bits = 2 + (int)tb_wl_bits(b, 3);
+            int s = tr[nt].bits;
+            tr[nt].data = tb_wl_image(b, (xs + (1 << s) - 1) >> s, (h + (1 << s) - 1) >> s, 0);
+            if (!tr[nt].data) { nt++; goto fail; }
+        } else if (t == 3) {
+            int nc = (int)tb_wl_bits(b, 8) + 1;
+            int bits = nc > 16 ? 0 : nc > 4 ? 1 : nc > 2 ? 2 : 3;
+            uint32_t *pal = tb_wl_image(b, nc, 1, 0);
+            if (!pal) { nt++; goto fail; }
+            uint32_t *full = calloc(256, 4);
+            if (!full) { free(pal); nt++; goto fail; }
+            full[0] = pal[0];
+            for (int i = 1; i < nc; i++) full[i] = tb_wl_add(pal[i], full[i - 1]);
+            free(pal);
+            tr[nt].data = full; tr[nt].bits = bits; tr[nt].nc = nc;
+            xs = (xs + (1 << bits) - 1) >> bits;
+        }
+        nt++;
+    }
+    px = tb_wl_image(b, xs, h, 1);
+    if (!px) goto fail;
+    for (int k = nt - 1; k >= 0; k--) {
+        int W = tr[k].xs;
+        if (tr[k].type == 2) {
+            for (long i = 0; i < (long)W * h; i++) { uint32_t v = px[i], g = (v >> 8) & 255; px[i] = (v & 0xff00ff00u) | (((v & 0x00ff00ffu) + (g << 16 | g)) & 0x00ff00ffu); }
+        } else if (tr[k].type == 0) {
+            int s = tr[k].bits, tw = (W + (1 << s) - 1) >> s;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < W; x++) {
+                    uint32_t *o = px + (long)y * W + x, p;
+                    if (y == 0) p = x == 0 ? 0xff000000u : o[-1];
+                    else if (x == 0) p = o[-W];
+                    else p = tb_wl_pred((int)((tr[k].data[(y >> s) * tw + (x >> s)] >> 8) & 15), o[-1], o[-W], o[-W - 1], o[-W + 1]);
+                    *o = tb_wl_add(*o, p);
+                }
+        } else if (tr[k].type == 1) {
+            int s = tr[k].bits, tw = (W + (1 << s) - 1) >> s;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < W; x++) {
+                    uint32_t m = tr[k].data[(y >> s) * tw + (x >> s)], *o = px + (long)y * W + x, v = *o;
+                    int8_t g2r = (int8_t)(m & 255), g2b = (int8_t)((m >> 8) & 255), r2b = (int8_t)((m >> 16) & 255);
+                    int8_t g = (int8_t)(v >> 8);
+                    int r = (int)((v >> 16) & 255), bl = (int)(v & 255);
+                    r = (r + ((g2r * g) >> 5)) & 255;
+                    bl = (bl + ((g2b * g) >> 5) + ((r2b * (int8_t)r) >> 5)) & 255;
+                    *o = (v & 0xff00ff00u) | (uint32_t)r << 16 | (uint32_t)bl;
+                }
+        } else {
+            int bits = tr[k].bits, pw = (W + (1 << bits) - 1) >> bits, bpp = 8 >> bits, msk = (1 << bpp) - 1;
+            uint32_t *o = malloc((size_t)W * h * 4);
+            if (!o) goto fail;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < W; x++) {
+                    uint32_t g = (px[(long)y * pw + (x >> bits)] >> 8) & 255;
+                    int i = (int)((g >> ((x & ((1 << bits) - 1)) * bpp)) & (uint32_t)msk);
+                    o[(long)y * W + x] = i < tr[k].nc ? tr[k].data[i] : 0;
+                }
+            free(px); px = o;
+        }
+    }
+    for (int k = 0; k < nt; k++) free(tr[k].data);
+    return px;
+fail:
+    for (int k = 0; k < nt; k++) free(tr[k].data);
+    free(px);
+    return 0;
+}
+// --- VP8 (с потерями): арифметический декодер ---
+typedef struct { const unsigned char *p, *e; uint32_t val; int range, cnt; } tb_wb;
+static void tb_wb_init(tb_wb *b, const unsigned char *p, size_t n) {
+    b->p = p; b->e = p + n; b->val = 0;
+    for (int i = 0; i < 2; i++) b->val = b->val << 8 | (b->p < b->e ? *b->p++ : 0);
+    b->range = 255; b->cnt = 0;
+}
+static int tb_wb_bit(tb_wb *b, int prob) {
+    uint32_t split = 1 + (((uint32_t)(b->range - 1) * (uint32_t)prob) >> 8), S = split << 8;
+    int r;
+    if (b->val >= S) { r = 1; b->range -= (int)split; b->val -= S; } else { r = 0; b->range = (int)split; }
+    while (b->range < 128) {
+        b->val <<= 1; b->range <<= 1;
+        if (++b->cnt == 8) { b->cnt = 0; b->val |= b->p < b->e ? *b->p++ : 0; }
+    }
+    return r;
+}
+static int tb_wb_val(tb_wb *b, int n) { int v = 0; while (n-- > 0) v |= tb_wb_bit(b, 128) << n; return v; }
+static int tb_wb_sval(tb_wb *b, int n) { int v = tb_wb_val(b, n); return tb_wb_bit(b, 128) ? -v : v; }
+#define TB_BPS 32
+static uint8_t tb_wp_c8(int v) { return v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v; }
+#define TB_M1(a) ((((a) * 20091) >> 16) + (a))
+#define TB_M2(a) (((a) * 35468) >> 16)
+static void tb_wp_idct(const int16_t *in, uint8_t *dst) {
+    int C[16], *t = C;
+    for (int i = 0; i < 4; i++, in++, t += 4) {
+        int a = in[0] + in[8], b = in[0] - in[8];
+        int c = TB_M2(in[4]) - TB_M1(in[12]), d = TB_M1(in[4]) + TB_M2(in[12]);
+        t[0] = a + d; t[1] = b + c; t[2] = b - c; t[3] = a - d;
+    }
+    t = C;
+    for (int i = 0; i < 4; i++, t++, dst += TB_BPS) {
+        int dc = t[0] + 4, a = dc + t[8], b = dc - t[8];
+        int c = TB_M2(t[4]) - TB_M1(t[12]), d = TB_M1(t[4]) + TB_M2(t[12]);
+        dst[0] = tb_wp_c8(dst[0] + ((a + d) >> 3)); dst[1] = tb_wp_c8(dst[1] + ((b + c) >> 3));
+        dst[2] = tb_wp_c8(dst[2] + ((b - c) >> 3)); dst[3] = tb_wp_c8(dst[3] + ((a - d) >> 3));
+    }
+}
+static void tb_wp_add(const int16_t *in, uint8_t *dst) {
+    for (int k = 0; k < 16; k++) if (in[k]) { tb_wp_idct(in, dst); return; }
+}
+static void tb_wp_wht(const int16_t *in, int16_t *out) {
+    int t[16];
+    for (int i = 0; i < 4; i++) {
+        int a0 = in[0 + i] + in[12 + i], a1 = in[4 + i] + in[8 + i], a2 = in[4 + i] - in[8 + i], a3 = in[0 + i] - in[12 + i];
+        t[0 + i] = a0 + a1; t[8 + i] = a0 - a1; t[4 + i] = a3 + a2; t[12 + i] = a3 - a2;
+    }
+    for (int i = 0; i < 4; i++, out += 64) {
+        int dc = t[0 + i * 4] + 3, a0 = dc + t[3 + i * 4], a1 = t[1 + i * 4] + t[2 + i * 4], a2 = t[1 + i * 4] - t[2 + i * 4], a3 = dc - t[3 + i * 4];
+        out[0] = (int16_t)((a0 + a1) >> 3); out[16] = (int16_t)((a3 + a2) >> 3); out[32] = (int16_t)((a0 - a1) >> 3); out[48] = (int16_t)((a3 - a2) >> 3);
+    }
+}
+#define TB_AVG3(a, b, c) ((uint8_t)(((a) + 2 * (b) + (c) + 2) >> 2))
+#define TB_AVG2(a, b) (((a) + (b) + 1) >> 1)
+#define TB_D(x, y) dst[(x) + (y) * TB_BPS]
+// предсказание блока: size 16/8 (режимы DC/TM/V/H, mode: 0 DC 1 TM 2 V 3 H, 4..6 DC без верха/лева/обоих)
+static void tb_wp_pred_big(uint8_t *dst, int size, int mode) {
+    int sh = size == 16 ? 4 : 3;
+    if (mode == 0 || mode >= 4) {
+        int dc;
+        if (mode == 6) dc = 128;
+        else {
+            int s = 0, n = 0;
+            if (mode != 4) { for (int i = 0; i < size; i++) s += dst[i - TB_BPS]; n++; }
+            if (mode != 5) { for (int j = 0; j < size; j++) s += dst[-1 + j * TB_BPS]; n++; }
+            dc = n == 2 ? (s + size) >> (sh + 1) : (s + size / 2) >> sh;
+        }
+        for (int j = 0; j < size; j++) memset(dst + j * TB_BPS, dc, (size_t)size);
+    } else if (mode == 2) { for (int j = 0; j < size; j++) memcpy(dst + j * TB_BPS, dst - TB_BPS, (size_t)size); }
+    else if (mode == 3) { for (int j = 0; j < size; j++) memset(dst + j * TB_BPS, dst[j * TB_BPS - 1], (size_t)size); }
+    else {
+        const uint8_t *top = dst - TB_BPS;
+        int tl = top[-1];
+        for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) dst[x + y * TB_BPS] = tb_wp_c8(top[x] + dst[y * TB_BPS - 1] - tl);
+    }
+}
+static void tb_wp_pred4(uint8_t *dst, int mode) {
+    const uint8_t *top = dst - TB_BPS;
+    int I = dst[-1], J = dst[-1 + TB_BPS], K = dst[-1 + 2 * TB_BPS], L = dst[-1 + 3 * TB_BPS], X = top[-1];
+    int A = top[0], B = top[1], C = top[2], D = top[3], E = top[4], F = top[5], G = top[6], H = top[7];
+    switch (mode) {
+    case 0: { int dc = 4; for (int i = 0; i < 4; i++) dc += top[i] + dst[-1 + i * TB_BPS]; dc >>= 3; for (int i = 0; i < 4; i++) memset(dst + i * TB_BPS, dc, 4); break; }
+    case 1: for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) TB_D(x, y) = tb_wp_c8(top[x] + dst[y * TB_BPS - 1] - X); break;
+    case 2: { uint8_t v[4] = { TB_AVG3(X, A, B), TB_AVG3(A, B, C), TB_AVG3(B, C, D), TB_AVG3(C, D, E) }; for (int i = 0; i < 4; i++) memcpy(dst + i * TB_BPS, v, 4); break; }
+    case 3: { memset(dst, TB_AVG3(X, I, J), 4); memset(dst + TB_BPS, TB_AVG3(I, J, K), 4); memset(dst + 2 * TB_BPS, TB_AVG3(J, K, L), 4); memset(dst + 3 * TB_BPS, TB_AVG3(K, L, L), 4); break; }
+    case 4:
+        TB_D(0, 3) = TB_AVG3(J, K, L); TB_D(1, 3) = TB_D(0, 2) = TB_AVG3(I, J, K); TB_D(2, 3) = TB_D(1, 2) = TB_D(0, 1) = TB_AVG3(X, I, J);
+        TB_D(3, 3) = TB_D(2, 2) = TB_D(1, 1) = TB_D(0, 0) = TB_AVG3(A, X, I); TB_D(3, 2) = TB_D(2, 1) = TB_D(1, 0) = TB_AVG3(B, A, X);
+        TB_D(3, 1) = TB_D(2, 0) = TB_AVG3(C, B, A); TB_D(3, 0) = TB_AVG3(D, C, B); break;
+    case 5:
+        TB_D(0, 0) = TB_D(1, 2) = TB_AVG2(X, A); TB_D(1, 0) = TB_D(2, 2) = TB_AVG2(A, B); TB_D(2, 0) = TB_D(3, 2) = TB_AVG2(B, C); TB_D(3, 0) = TB_AVG2(C, D);
+        TB_D(0, 3) = TB_AVG3(K, J, I); TB_D(0, 2) = TB_AVG3(J, I, X); TB_D(0, 1) = TB_D(1, 3) = TB_AVG3(I, X, A);
+        TB_D(1, 1) = TB_D(2, 3) = TB_AVG3(X, A, B); TB_D(2, 1) = TB_D(3, 3) = TB_AVG3(A, B, C); TB_D(3, 1) = TB_AVG3(B, C, D); break;
+    case 6:
+        TB_D(0, 0) = TB_AVG3(A, B, C); TB_D(1, 0) = TB_D(0, 1) = TB_AVG3(B, C, D); TB_D(2, 0) = TB_D(1, 1) = TB_D(0, 2) = TB_AVG3(C, D, E);
+        TB_D(3, 0) = TB_D(2, 1) = TB_D(1, 2) = TB_D(0, 3) = TB_AVG3(D, E, F); TB_D(3, 1) = TB_D(2, 2) = TB_D(1, 3) = TB_AVG3(E, F, G);
+        TB_D(3, 2) = TB_D(2, 3) = TB_AVG3(F, G, H); TB_D(3, 3) = TB_AVG3(G, H, H); break;
+    case 7:
+        TB_D(0, 0) = TB_AVG2(A, B); TB_D(1, 0) = TB_D(0, 2) = TB_AVG2(B, C); TB_D(2, 0) = TB_D(1, 2) = TB_AVG2(C, D); TB_D(3, 0) = TB_D(2, 2) = TB_AVG2(D, E);
+        TB_D(0, 1) = TB_AVG3(A, B, C); TB_D(1, 1) = TB_D(0, 3) = TB_AVG3(B, C, D); TB_D(2, 1) = TB_D(1, 3) = TB_AVG3(C, D, E);
+        TB_D(3, 1) = TB_D(2, 3) = TB_AVG3(D, E, F); TB_D(3, 2) = TB_AVG3(E, F, G); TB_D(3, 3) = TB_AVG3(F, G, H); break;
+    case 8:
+        TB_D(0, 0) = TB_D(2, 1) = TB_AVG2(I, X); TB_D(0, 1) = TB_D(2, 2) = TB_AVG2(J, I); TB_D(0, 2) = TB_D(2, 3) = TB_AVG2(K, J); TB_D(0, 3) = TB_AVG2(L, K);
+        TB_D(3, 0) = TB_AVG3(A, B, C); TB_D(2, 0) = TB_AVG3(X, A, B); TB_D(1, 0) = TB_D(3, 1) = TB_AVG3(I, X, A);
+        TB_D(1, 1) = TB_D(3, 2) = TB_AVG3(J, I, X); TB_D(1, 2) = TB_D(3, 3) = TB_AVG3(K, J, I); TB_D(1, 3) = TB_AVG3(L, K, J); break;
+    default:
+        TB_D(0, 0) = TB_AVG2(I, J); TB_D(2, 0) = TB_D(0, 1) = TB_AVG2(J, K); TB_D(2, 1) = TB_D(0, 2) = TB_AVG2(K, L);
+        TB_D(1, 0) = TB_AVG3(I, J, K); TB_D(3, 0) = TB_D(1, 1) = TB_AVG3(J, K, L); TB_D(3, 1) = TB_D(1, 2) = TB_AVG3(K, L, L);
+        TB_D(3, 2) = TB_D(2, 2) = TB_D(0, 3) = TB_D(1, 3) = TB_D(2, 3) = TB_D(3, 3) = (uint8_t)L; break;
+    }
+}
+#undef TB_D
+// сглаживание краёв блоков (loop filter)
+static int tb_wp_sc1(int v) { return v < -128 ? -128 : v > 127 ? 127 : v; }
+static int tb_wp_sc2(int v) { return v < -16 ? -16 : v > 15 ? 15 : v; }
+static void tb_wp_f2(uint8_t *p, int s) {
+    int p1 = p[-2 * s], p0 = p[-s], q0 = p[0], q1 = p[s];
+    int a = 3 * (q0 - p0) + tb_wp_sc1(p1 - q1), a1 = tb_wp_sc2((a + 4) >> 3), a2 = tb_wp_sc2((a + 3) >> 3);
+    p[-s] = tb_wp_c8(p0 + a2); p[0] = tb_wp_c8(q0 - a1);
+}
+static void tb_wp_f4(uint8_t *p, int s) {
+    int p1 = p[-2 * s], p0 = p[-s], q0 = p[0], q1 = p[s];
+    int a = 3 * (q0 - p0), a1 = tb_wp_sc2((a + 4) >> 3), a2 = tb_wp_sc2((a + 3) >> 3), a3 = (a1 + 1) >> 1;
+    p[-2 * s] = tb_wp_c8(p1 + a3); p[-s] = tb_wp_c8(p0 + a2); p[0] = tb_wp_c8(q0 - a1); p[s] = tb_wp_c8(q1 - a3);
+}
+static void tb_wp_f6(uint8_t *p, int s) {
+    int p2 = p[-3 * s], p1 = p[-2 * s], p0 = p[-s], q0 = p[0], q1 = p[s], q2 = p[2 * s];
+    int a = tb_wp_sc1(3 * (q0 - p0) + tb_wp_sc1(p1 - q1));
+    int a1 = (27 * a + 63) >> 7, a2 = (18 * a + 63) >> 7, a3 = (9 * a + 63) >> 7;
+    p[-3 * s] = tb_wp_c8(p2 + a3); p[-2 * s] = tb_wp_c8(p1 + a2); p[-s] = tb_wp_c8(p0 + a1);
+    p[0] = tb_wp_c8(q0 - a1); p[s] = tb_wp_c8(q1 - a2); p[2 * s] = tb_wp_c8(q2 - a3);
+}
+static int tb_wp_need(const uint8_t *p, int s, int t) { return 4 * abs(p[-s] - p[0]) + abs(p[-2 * s] - p[s]) <= t; }
+static int tb_wp_need2(const uint8_t *p, int s, int t, int it) {
+    int p3 = p[-4 * s], p2 = p[-3 * s], p1 = p[-2 * s], p0 = p[-s], q0 = p[0], q1 = p[s], q2 = p[2 * s], q3 = p[3 * s];
+    if (4 * abs(p0 - q0) + abs(p1 - q1) > t) return 0;
+    return abs(p3 - p2) <= it && abs(p2 - p1) <= it && abs(p1 - p0) <= it && abs(q3 - q2) <= it && abs(q2 - q1) <= it && abs(q1 - q0) <= it;
+}
+static void tb_wp_simple(uint8_t *p, int hs, int vs, int n, int th) {
+    for (int i = 0; i < n; i++, p += vs) if (tb_wp_need(p, hs, 2 * th + 1)) tb_wp_f2(p, hs);
+}
+static void tb_wp_loop(uint8_t *p, int hs, int vs, int n, int th, int it, int hev, int edge) {
+    for (int i = 0; i < n; i++, p += vs) {
+        if (!tb_wp_need2(p, hs, 2 * th + 1, it)) continue;
+        if (abs(p[-2 * hs] - p[-hs]) > hev || abs(p[hs] - p[0]) > hev) tb_wp_f2(p, hs);
+        else if (edge) tb_wp_f6(p, hs);
+        else tb_wp_f4(p, hs);
+    }
+}
+static uint32_t *tb_vp8(const unsigned char *d, size_t n, int *pw, int *ph, const char **why) {
+    *why = "WebP повреждён";
+    if (n < 10 || d[3] != 0x9d || d[4] != 0x01 || d[5] != 0x2a) return 0;
+    uint32_t bits = d[0] | d[1] << 8 | (uint32_t)d[2] << 16;
+    if (bits & 1) return 0;
+    size_t plen = bits >> 5;
+    int w = (d[6] | d[7] << 8) & 0x3fff, h = (d[8] | d[9] << 8) & 0x3fff;
+    if (!w || !h || plen > n - 10) return 0;
+    d += 10; n -= 10;
+    tb_wb br; tb_wb_init(&br, d, plen);
+    tb_wb_bit(&br, 128); tb_wb_bit(&br, 128);  // цветовое пространство, обрезка
+    int use_seg = tb_wb_bit(&br, 128), upd_map = 0, abs_delta = 1, segq[4] = { 0 }, segf[4] = { 0 }, segp[3] = { 255, 255, 255 };
+    if (use_seg) {
+        upd_map = tb_wb_bit(&br, 128);
+        if (tb_wb_bit(&br, 128)) {
+            abs_delta = tb_wb_bit(&br, 128);
+            for (int s = 0; s < 4; s++) segq[s] = tb_wb_bit(&br, 128) ? tb_wb_sval(&br, 7) : 0;
+            for (int s = 0; s < 4; s++) segf[s] = tb_wb_bit(&br, 128) ? tb_wb_sval(&br, 6) : 0;
+        }
+        if (upd_map) for (int s = 0; s < 3; s++) segp[s] = tb_wb_bit(&br, 128) ? tb_wb_val(&br, 8) : 255;
+    }
+    int simple = tb_wb_bit(&br, 128), level = tb_wb_val(&br, 6), sharp = tb_wb_val(&br, 3), use_lf = tb_wb_bit(&br, 128);
+    int ref_lf0 = 0, mode_lf0 = 0;
+    if (use_lf && tb_wb_bit(&br, 128)) {
+        for (int i = 0; i < 4; i++) if (tb_wb_bit(&br, 128)) { int v = tb_wb_sval(&br, 6); if (i == 0) ref_lf0 = v; }
+        for (int i = 0; i < 4; i++) if (tb_wb_bit(&br, 128)) { int v = tb_wb_sval(&br, 6); if (i == 0) mode_lf0 = v; }
+    }
+    int ftype = level == 0 ? 0 : simple ? 1 : 2;
+    // разделы с коэффициентами
+    int np = 1 << tb_wb_val(&br, 2);
+    const unsigned char *pd = d + plen;
+    size_t left = n - plen;
+    if (left < 3 * (size_t)(np - 1)) return 0;
+    tb_wb parts[8];
+    const unsigned char *ps = pd + 3 * (np - 1);
+    left -= 3 * (size_t)(np - 1);
+    for (int p = 0; p < np - 1; p++) {
+        size_t sz = pd[3 * p] | pd[3 * p + 1] << 8 | (size_t)pd[3 * p + 2] << 16;
+        if (sz > left) sz = left;
+        tb_wb_init(&parts[p], ps, sz); ps += sz; left -= sz;
+    }
+    tb_wb_init(&parts[np - 1], ps, left);
+    // кванты
+    static const uint8_t dct[128] = { 4,5,6,7,8,9,10,10,11,12,13,14,15,16,17,17,18,19,20,20,21,21,22,22,23,23,24,25,25,26,27,28,29,30,31,32,33,34,35,36,37,37,38,39,40,41,42,43,44,45,46,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,76,77,78,79,80,81,82,83,84,85,86,87,88,89,91,93,95,96,98,100,101,102,104,106,108,110,112,114,116,118,122,124,126,128,130,132,134,136,138,140,143,145,148,151,154,157 };
+    static const uint16_t act[128] = { 4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,60,62,64,66,68,70,72,74,76,78,80,82,84,86,88,90,92,94,96,98,100,102,104,106,108,110,112,114,116,119,122,125,128,131,134,137,140,143,146,149,152,155,158,161,164,167,170,173,177,181,185,189,193,197,201,205,209,213,217,221,225,229,234,239,245,249,254,259,264,269,274,279,284 };
+    int q0 = tb_wb_val(&br, 7);
+    int dq[5];
+    for (int i = 0; i < 5; i++) dq[i] = tb_wb_bit(&br, 128) ? tb_wb_sval(&br, 4) : 0;
+    int qm[4][6];
+#define TB_QC(v, m) ((v) < 0 ? 0 : (v) > (m) ? (m) : (v))
+    for (int s = 0; s < 4; s++) {
+        int q = use_seg ? segq[s] + (abs_delta ? 0 : q0) : q0;
+        qm[s][0] = dct[TB_QC(q + dq[0], 127)]; qm[s][1] = act[TB_QC(q, 127)];
+        qm[s][2] = dct[TB_QC(q + dq[1], 127)] * 2; qm[s][3] = (act[TB_QC(q + dq[2], 127)] * 101581) >> 16;
+        if (qm[s][3] < 8) qm[s][3] = 8;
+        qm[s][4] = dct[TB_QC(q + dq[3], 117)]; qm[s][5] = act[TB_QC(q + dq[4], 127)];
+    }
+#undef TB_QC
+    tb_wb_bit(&br, 128);  // refresh_entropy_probs — не нужно (один кадр)
+    uint8_t prob[4][8][3][11];
+    for (int t = 0; t < 4; t++) for (int b = 0; b < 8; b++) for (int c = 0; c < 3; c++) for (int p = 0; p < 11; p++) {
+        int k = ((t * 8 + b) * 3 + c) * 11 + p;
+        prob[t][b][c][p] = tb_wb_bit(&br, tb_wp_cup[k]) ? (uint8_t)tb_wb_val(&br, 8) : tb_wp_cp0[k];
+    }
+    int use_skip = tb_wb_bit(&br, 128), skip_p = use_skip ? tb_wb_val(&br, 8) : 0;
+    // сила сглаживания по сегментам
+    int fl[4][2][4];  // limit, ilevel, hev, inner
+    for (int s = 0; s < 4; s++) {
+        int base = use_seg ? segf[s] + (abs_delta ? 0 : level) : level;
+        for (int i4 = 0; i4 < 2; i4++) {
+            int lv = base;
+            if (use_lf) { lv += ref_lf0; if (i4) lv += mode_lf0; }
+            lv = lv < 0 ? 0 : lv > 63 ? 63 : lv;
+            if (lv > 0) {
+                int il = lv;
+                if (sharp > 0) { il >>= sharp > 4 ? 2 : 1; if (il > 9 - sharp) il = 9 - sharp; }
+                if (il < 1) il = 1;
+                fl[s][i4][0] = 2 * lv + il; fl[s][i4][1] = il; fl[s][i4][2] = lv >= 40 ? 2 : lv >= 15 ? 1 : 0;
+            } else fl[s][i4][0] = 0;
+            fl[s][i4][3] = i4;
+        }
+    }
+    int mbw = (w + 15) >> 4, mbh = (h + 15) >> 4, ys = mbw * 16, us = mbw * 8;
+    uint8_t *Y = malloc((size_t)ys * mbh * 16), *U = malloc((size_t)us * mbh * 8), *V = malloc((size_t)us * mbh * 8);
+    uint8_t *intra_t = malloc((size_t)mbw * 4), *ytop = malloc((size_t)mbw * 32 + 32);
+    uint8_t *nzt = calloc((size_t)mbw, 1), *nzdct = calloc((size_t)mbw, 1);
+    int (*finfo)[4] = malloc(sizeof(int[4]) * (size_t)mbw * mbh);
+    uint32_t *out = 0;
+    static const uint8_t bands[17] = { 0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7, 0 };
+    static const uint8_t zig[16] = { 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15 };
+    static const uint8_t cat3[] = { 173, 148, 140, 0 }, cat4[] = { 176, 155, 140, 135, 0 }, cat5[] = { 180, 157, 141, 134, 130, 0 };
+    static const uint8_t cat6[] = { 254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129, 0 };
+    static const uint8_t *cats[4] = { cat3, cat4, cat5, cat6 };
+    if (!Y || !U || !V || !intra_t || !ytop || !nzt || !nzdct || !finfo) { *why = "не хватило памяти"; goto done; }
+    memset(intra_t, 0, (size_t)mbw * 4);
+    uint8_t ws[TB_BPS * 17 + TB_BPS * 9];
+    uint8_t *yd = ws + TB_BPS + 8, *ud = yd + TB_BPS * 16 + TB_BPS, *vd = ud + 16;
+    for (int my = 0; my < mbh; my++) {
+        uint8_t intra_l[4] = { 0, 0, 0, 0 }, nzl = 0, nzdcl = 0;
+        tb_wb *tk = &parts[my & (np - 1)];
+        for (int j = 0; j < 16; j++) yd[j * TB_BPS - 1] = 129;
+        for (int j = 0; j < 8; j++) { ud[j * TB_BPS - 1] = 129; vd[j * TB_BPS - 1] = 129; }
+        if (my > 0) yd[-1 - TB_BPS] = ud[-1 - TB_BPS] = vd[-1 - TB_BPS] = 129;
+        else { memset(yd - TB_BPS - 1, 127, 21); memset(ud - TB_BPS - 1, 127, 9); memset(vd - TB_BPS - 1, 127, 9); }
+        for (int mx = 0; mx < mbw; mx++) {
+            // режимы
+            int seg = 0, skip = 0, i4, modes[16], uvm;
+            if (upd_map) seg = !tb_wb_bit(&br, segp[0]) ? tb_wb_bit(&br, segp[1]) : tb_wb_bit(&br, segp[2]) + 2;
+            if (use_skip) skip = tb_wb_bit(&br, skip_p);
+            i4 = !tb_wb_bit(&br, 145);
+            uint8_t *top = intra_t + 4 * mx;
+            if (!i4) {
+                int m = tb_wb_bit(&br, 156) ? (tb_wb_bit(&br, 128) ? 1 : 3) : (tb_wb_bit(&br, 163) ? 2 : 0);
+                modes[0] = m;
+                memset(top, m, 4); memset(intra_l, m, 4);
+            } else {
+                for (int y = 0; y < 4; y++) {
+                    int ym = intra_l[y];
+                    for (int x = 0; x < 4; x++) {
+                        const uint8_t *pr = tb_wp_bmp + (top[x] * 10 + ym) * 9;
+                        ym = !tb_wb_bit(&br, pr[0]) ? 0 : !tb_wb_bit(&br, pr[1]) ? 1 : !tb_wb_bit(&br, pr[2]) ? 2
+                           : !tb_wb_bit(&br, pr[3]) ? (!tb_wb_bit(&br, pr[4]) ? 3 : (!tb_wb_bit(&br, pr[5]) ? 4 : 5))
+                           : (!tb_wb_bit(&br, pr[6]) ? 6 : (!tb_wb_bit(&br, pr[7]) ? 7 : (!tb_wb_bit(&br, pr[8]) ? 8 : 9)));
+                        top[x] = (uint8_t)ym;
+                        modes[y * 4 + x] = ym;
+                    }
+                    intra_l[y] = (uint8_t)ym;
+                }
+            }
+            uvm = !tb_wb_bit(&br, 142) ? 0 : !tb_wb_bit(&br, 114) ? 2 : tb_wb_bit(&br, 183) ? 1 : 3;
+            // коэффициенты
+            int16_t co[384];
+            memset(co, 0, sizeof co);
+            int *q = qm[seg], allzero = 1;
+            if (!skip) {
+                int first, t;
+                const int dqy[2] = { q[0], q[1] }, dq2[2] = { q[2], q[3] }, dquv[2] = { q[4], q[5] };
+#define TB_COEFFS(T, CTX, DQ, N0, OUT, RES) do { \
+    int n_ = (N0); const uint8_t *p_ = prob[T][bands[n_]][CTX]; RES = 16; \
+    for (; n_ < 16; ++n_) { \
+        if (!tb_wb_bit(tk, p_[0])) { RES = n_; break; } \
+        int z_ = 0; \
+        while (!tb_wb_bit(tk, p_[1])) { p_ = prob[T][bands[++n_]][0]; if (n_ == 16) { z_ = 1; break; } } \
+        if (z_) { RES = 16; break; } \
+        int v_; \
+        if (!tb_wb_bit(tk, p_[2])) { v_ = 1; p_ = prob[T][bands[n_ + 1]][1]; } \
+        else { \
+            if (!tb_wb_bit(tk, p_[3])) { v_ = !tb_wb_bit(tk, p_[4]) ? 2 : 3 + tb_wb_bit(tk, p_[5]); } \
+            else if (!tb_wb_bit(tk, p_[6])) { \
+                if (!tb_wb_bit(tk, p_[7])) v_ = 5 + tb_wb_bit(tk, 159); \
+                else { v_ = 7 + 2 * tb_wb_bit(tk, 165); v_ += tb_wb_bit(tk, 145); } \
+            } else { \
+                int b1_ = tb_wb_bit(tk, p_[8]), b0_ = tb_wb_bit(tk, p_[9 + b1_]), cat_ = 2 * b1_ + b0_; \
+                v_ = 0; for (const uint8_t *tb_ = cats[cat_]; *tb_; ++tb_) v_ += v_ + tb_wb_bit(tk, *tb_); \
+                v_ += 3 + (8 << cat_); \
+            } \
+            p_ = prob[T][bands[n_ + 1]][2]; \
+        } \
+        (OUT)[zig[n_]] = (int16_t)((tb_wb_bit(tk, 128) ? -v_ : v_) * (DQ)[n_ > 0]); \
+    } } while (0)
+                int16_t *dst = co;
+                if (!i4) {
+                    int16_t dc[16]; memset(dc, 0, sizeof dc);
+                    int ctx = nzdct[mx] + nzdcl, nz;
+                    TB_COEFFS(1, ctx, dq2, 0, dc, nz);
+                    nzdct[mx] = nzdcl = nz > 0;
+                    if (nz > 1) tb_wp_wht(dc, dst);
+                    else { int d0 = (dc[0] + 3) >> 3; for (int i = 0; i < 256; i += 16) dst[i] = (int16_t)d0; }
+                    first = 1; t = 0;
+                } else { first = 0; t = 3; }
+                uint8_t tnz = nzt[mx] & 0x0f, lnz = nzl & 0x0f;
+                for (int y = 0; y < 4; y++) {
+                    int l = lnz & 1;
+                    for (int x = 0; x < 4; x++) {
+                        int ctx = l + (tnz & 1), nz;
+                        TB_COEFFS(t, ctx, dqy, first, dst, nz);
+                        l = nz > first;
+                        tnz = (uint8_t)((tnz >> 1) | (l << 7));
+                        dst += 16;
+                    }
+                    tnz >>= 4;
+                    lnz = (uint8_t)((lnz >> 1) | (l << 7));
+                }
+                uint32_t otnz = tnz, olnz = lnz >> 4;
+                for (int ch = 0; ch < 4; ch += 2) {
+                    tnz = (uint8_t)(nzt[mx] >> (4 + ch)); lnz = (uint8_t)(nzl >> (4 + ch));
+                    for (int y = 0; y < 2; y++) {
+                        int l = lnz & 1;
+                        for (int x = 0; x < 2; x++) {
+                            int ctx = l + (tnz & 1), nz;
+                            TB_COEFFS(2, ctx, dquv, 0, dst, nz);
+                            l = nz > 0;
+                            tnz = (uint8_t)((tnz >> 1) | (l << 3));
+                            dst += 16;
+                        }
+                        tnz >>= 2;
+                        lnz = (uint8_t)((lnz >> 1) | (l << 5));
+                    }
+                    otnz |= (uint32_t)(tnz << 4) << ch;
+                    olnz |= (uint32_t)(lnz & 0xf0) << ch;
+                }
+                nzt[mx] = (uint8_t)otnz; nzl = (uint8_t)olnz;
+#undef TB_COEFFS
+                for (int k = 0; k < 384; k++) if (co[k]) { allzero = 0; break; }
+            } else {
+                nzt[mx] = 0; nzl = 0;
+                if (!i4) { nzdct[mx] = 0; nzdcl = 0; }
+            }
+            finfo[my * mbw + mx][0] = fl[seg][i4][0]; finfo[my * mbw + mx][1] = fl[seg][i4][1];
+            finfo[my * mbw + mx][2] = fl[seg][i4][2]; finfo[my * mbw + mx][3] = i4 || !allzero;
+            // восстановление
+            if (mx > 0) {
+                for (int j = -1; j < 16; j++) memcpy(yd + j * TB_BPS - 4, yd + j * TB_BPS + 12, 4);
+                for (int j = -1; j < 8; j++) { memcpy(ud + j * TB_BPS - 4, ud + j * TB_BPS + 4, 4); memcpy(vd + j * TB_BPS - 4, vd + j * TB_BPS + 4, 4); }
+            }
+            uint8_t *tY = ytop + mx * 32;
+            if (my > 0) { memcpy(yd - TB_BPS, tY, 16); memcpy(ud - TB_BPS, tY + 16, 8); memcpy(vd - TB_BPS, tY + 24, 8); }
+            if (i4) {
+                uint8_t *tr = yd - TB_BPS + 16;
+                if (my > 0) { if (mx >= mbw - 1) memset(tr, tY[15], 4); else memcpy(tr, tY + 32, 4); }
+                memcpy(tr + TB_BPS * 4, tr, 4); memcpy(tr + TB_BPS * 8, tr, 4); memcpy(tr + TB_BPS * 12, tr, 4);
+                for (int k = 0; k < 16; k++) {
+                    uint8_t *bd = yd + (k & 3) * 4 + (k >> 2) * 4 * TB_BPS;
+                    tb_wp_pred4(bd, modes[k]);
+                    tb_wp_add(co + k * 16, bd);
+                }
+            } else {
+                int m = modes[0];
+                if (m == 0) m = mx == 0 ? (my == 0 ? 6 : 5) : (my == 0 ? 4 : 0);
+                tb_wp_pred_big(yd, 16, m);
+                for (int k = 0; k < 16; k++) tb_wp_add(co + k * 16, yd + (k & 3) * 4 + (k >> 2) * 4 * TB_BPS);
+            }
+            int m = uvm;
+            if (m == 0) m = mx == 0 ? (my == 0 ? 6 : 5) : (my == 0 ? 4 : 0);
+            tb_wp_pred_big(ud, 8, m); tb_wp_pred_big(vd, 8, m);
+            for (int k = 0; k < 4; k++) {
+                tb_wp_add(co + 256 + k * 16, ud + (k & 1) * 4 + (k >> 1) * 4 * TB_BPS);
+                tb_wp_add(co + 320 + k * 16, vd + (k & 1) * 4 + (k >> 1) * 4 * TB_BPS);
+            }
+            if (my < mbh - 1) { memcpy(tY, yd + 15 * TB_BPS, 16); memcpy(tY + 16, ud + 7 * TB_BPS, 8); memcpy(tY + 24, vd + 7 * TB_BPS, 8); }
+            for (int j = 0; j < 16; j++) memcpy(Y + (size_t)(my * 16 + j) * ys + mx * 16, yd + j * TB_BPS, 16);
+            for (int j = 0; j < 8; j++) { memcpy(U + (size_t)(my * 8 + j) * us + mx * 8, ud + j * TB_BPS, 8); memcpy(V + (size_t)(my * 8 + j) * us + mx * 8, vd + j * TB_BPS, 8); }
+        }
+    }
+    // сглаживание по всей картинке, в том же порядке, что и у кодировщика
+    if (ftype) for (int my = 0; my < mbh; my++) for (int mx = 0; mx < mbw; mx++) {
+        int *fi = finfo[my * mbw + mx], lim = fi[0];
+        if (!lim) continue;
+        uint8_t *yp = Y + (size_t)my * 16 * ys + mx * 16;
+        if (ftype == 1) {
+            if (mx > 0) tb_wp_simple(yp, 1, ys, 16, lim + 4);
+            if (fi[3]) for (int k = 4; k < 16; k += 4) tb_wp_simple(yp + k, 1, ys, 16, lim);
+            if (my > 0) tb_wp_simple(yp, ys, 1, 16, lim + 4);
+            if (fi[3]) for (int k = 4; k < 16; k += 4) tb_wp_simple(yp + k * ys, ys, 1, 16, lim);
+        } else {
+            uint8_t *up = U + (size_t)my * 8 * us + mx * 8, *vp = V + (size_t)my * 8 * us + mx * 8;
+            int il = fi[1], hv = fi[2];
+            if (mx > 0) { tb_wp_loop(yp, 1, ys, 16, lim + 4, il, hv, 1); tb_wp_loop(up, 1, us, 8, lim + 4, il, hv, 1); tb_wp_loop(vp, 1, us, 8, lim + 4, il, hv, 1); }
+            if (fi[3]) {
+                for (int k = 4; k < 16; k += 4) tb_wp_loop(yp + k, 1, ys, 16, lim, il, hv, 0);
+                tb_wp_loop(up + 4, 1, us, 8, lim, il, hv, 0); tb_wp_loop(vp + 4, 1, us, 8, lim, il, hv, 0);
+            }
+            if (my > 0) { tb_wp_loop(yp, ys, 1, 16, lim + 4, il, hv, 1); tb_wp_loop(up, us, 1, 8, lim + 4, il, hv, 1); tb_wp_loop(vp, us, 1, 8, lim + 4, il, hv, 1); }
+            if (fi[3]) {
+                for (int k = 4; k < 16; k += 4) tb_wp_loop(yp + k * ys, ys, 1, 16, lim, il, hv, 0);
+                tb_wp_loop(up + 4 * us, us, 1, 8, lim, il, hv, 0); tb_wp_loop(vp + 4 * us, us, 1, 8, lim, il, hv, 0);
+            }
+        }
+    }
+    // YUV → цвет; цвет между точками цветности — «плавно», как у libwebp
+    out = malloc((size_t)w * h * 4);
+    if (!out) { *why = "не хватило памяти"; goto done; }
+    {
+        int cw = (w + 1) >> 1, chh = (h + 1) >> 1;
+        for (int y = 0; y < h; y++) {
+            int nr = y >> 1, fr = y == 0 ? 0 : (y & 1) ? nr + 1 : nr - 1;
+            if (fr >= chh) fr = nr;
+            for (int x = 0; x < w; x++) {
+                int nc = x >> 1, fc = (x & 1) ? nc + 1 : nc - 1, c2[2];
+                const uint8_t *pl[2] = { U, V };
+                for (int k = 0; k < 2; k++) {
+                    int a = pl[k][nr * us + nc], c = pl[k][fr * us + nc];
+                    if (fc < 0 || fc >= cw) c2[k] = (3 * a + c + 2) >> 2;
+                    else { int b = pl[k][nr * us + fc], dd = pl[k][fr * us + fc]; c2[k] = (((a + 3 * b + 3 * c + dd + 8) >> 3) + a) >> 1; }
+                }
+                int yy = Y[(size_t)y * ys + x], u = c2[0], v = c2[1];
+#define TB_YC(v) (((v) & ~16383) == 0 ? (v) >> 6 : (v) < 0 ? 0 : 255)
+                int yv = (yy * 19077) >> 8;
+                int r = TB_YC(yv + ((v * 26149) >> 8) - 14234), g = TB_YC(yv - ((u * 6419) >> 8) - ((v * 13320) >> 8) + 8708), bl = TB_YC(yv + ((u * 33050) >> 8) - 17685);
+#undef TB_YC
+                out[(size_t)y * w + x] = 0xFF000000u | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)bl;
+            }
+        }
+    }
+    *pw = w; *ph = h;
+done:
+    free(Y); free(U); free(V); free(intra_t); free(ytop); free(nzt); free(nzdct); free(finfo);
+    return out;
+}
+// прозрачность из ALPH (к уже распакованной VP8-картинке)
+static int tb_wp_alpha(const unsigned char *a, size_t n, uint32_t *px, int w, int h) {
+    if (n < 1) return 0;
+    int meth = a[0] & 3, filt = (a[0] >> 2) & 3;
+    uint8_t *al = malloc((size_t)w * h);
+    if (!al) return 0;
+    if (meth == 0) {
+        if (n - 1 < (size_t)w * h) { free(al); return 0; }
+        memcpy(al, a + 1, (size_t)w * h);
+    } else if (meth == 1) {
+        tb_wl b = { a + 1, n - 1, 0, 0 };
+        uint32_t *g = tb_wl_stream(&b, w, h);
+        if (!g) { free(al); return 0; }
+        for (long i = 0; i < (long)w * h; i++) al[i] = (uint8_t)(g[i] >> 8);
+        free(g);
+    } else { free(al); return 0; }
+    for (int y = 0; y < h; y++) {
+        uint8_t *r = al + (size_t)y * w, *pr = y ? r - w : 0;
+        if (filt == 0) continue;
+        if (filt == 1 || !pr) { int p = pr ? pr[0] : 0; for (int x = 0; x < w; x++) { r[x] = (uint8_t)(p + r[x]); p = r[x]; } }
+        else if (filt == 2) for (int x = 0; x < w; x++) r[x] = (uint8_t)(pr[x] + r[x]);
+        else {
+            int top = pr[0], tl = top, lf = top;
+            for (int x = 0; x < w; x++) {
+                top = pr[x];
+                int g = lf + top - tl; g = g < 0 ? 0 : g > 255 ? 255 : g;
+                lf = (uint8_t)(r[x] + g); tl = top; r[x] = (uint8_t)lf;
+            }
+        }
+    }
+    for (long i = 0; i < (long)w * h; i++) px[i] = (px[i] & 0x00FFFFFFu) | (uint32_t)al[i] << 24;
+    free(al);
+    return 1;
+}
+static uint32_t *tb_webp(const unsigned char *d, size_t n, int *pw, int *ph, const char **why) {
+    *why = "WebP повреждён";
+    if (n < 20) return 0;
+    size_t riff = d[4] | d[5] << 8 | d[6] << 16 | (size_t)d[7] << 24;
+    if (riff + 8 < n) n = riff + 8;
+    const unsigned char *alph = 0; size_t alen = 0;
+    size_t p = 12;
+    while (p + 8 <= n) {
+        const unsigned char *c = d + p;
+        size_t sz = c[4] | c[5] << 8 | c[6] << 16 | (size_t)c[7] << 24;
+        if (sz > n - p - 8) sz = n - p - 8;
+        const unsigned char *body = c + 8;
+        if (!memcmp(c, "ALPH", 4)) { alph = body; alen = sz; }
+        else if (!memcmp(c, "ANMF", 4)) {
+            // анимация: берём только первый кадр
+            if (sz < 16) return 0;
+            d = body + 16; n = sz - 16; p = 0;
+            alph = 0;
+            continue;
+        } else if (!memcmp(c, "VP8L", 4)) {
+            if (sz < 5 || body[0] != 0x2f) return 0;
+            tb_wl b = { body + 1, sz - 1, 0, 0 };
+            int w = (int)tb_wl_bits(&b, 14) + 1, h = (int)tb_wl_bits(&b, 14) + 1;
+            tb_wl_bits(&b, 1);
+            if (tb_wl_bits(&b, 3) != 0) return 0;
+            uint32_t *px = tb_wl_stream(&b, w, h);
+            if (px) { *pw = w; *ph = h; }
+            return px;
+        } else if (!memcmp(c, "VP8 ", 4)) {
+            uint32_t *px = tb_vp8(body, sz, pw, ph, why);
+            if (px && alph && !tb_wp_alpha(alph, alen, px, *pw, *ph)) { free(px); *why = "WebP: прозрачность повреждена"; return 0; }
+            return px;
+        }
+        p += 8 + sz + (sz & 1);
+    }
+    return 0;
+}
 // любой формат: по первым байтам
 TB_API uint32_t *tb_image_decode(const unsigned char *d, size_t n, int *pw, int *ph, const char **why) {
     if (n >= 8 && d[0] == 137 && d[1] == 'P') return tb_png(d, n, pw, ph, why);
     if (n >= 3 && d[0] == 0xFF && d[1] == 0xD8) return tb_jpeg(d, n, pw, ph, why);
     if (n >= 2 && d[0] == 'B' && d[1] == 'M') return tb_bmp(d, n, pw, ph, why);
     if (n >= 4 && !memcmp(d, "GIF8", 4)) return tb_gif(d, n, pw, ph, why);
-    *why = "формат картинки не знаю (умею PNG, JPEG, BMP, GIF)";
+    if (n >= 16 && !memcmp(d, "RIFF", 4) && !memcmp(d + 8, "WEBP", 4)) return tb_webp(d, n, pw, ph, why);
+    *why = "формат картинки не знаю (умею PNG, JPEG, BMP, GIF, WebP)";
     return 0;
 }
+TB_API int tb_lay_n;   // открытых слоёв (draw_into, group_begin) — ниже, у обрезки
 // все картинки программы: точки подряд в одном большом массиве (его же видит видеокарта)
 typedef struct { int w, h; uint32_t off; } tb_image;
 TB_API tb_image *tb_imgs = 0;
 TB_API int tb_nimg = 0, tb_img_dirty = 0;
 TB_API uint32_t *tb_imgpx = 0;
 TB_API size_t tb_imgpx_n = 0;
-// картинка из байтов в памяти (PNG, JPEG, BMP, GIF) → номер картинки; -1 и tb_err — не вышло
+// картинка из байтов в памяти (PNG, JPEG, BMP, GIF, WebP) → номер картинки; -1 и tb_err — не вышло
 TB_API long long tb_image_add(const unsigned char *d, size_t sz) {
     int w = 0, h = 0; const char *why = 0;
     uint32_t *px = tb_image_decode(d, sz, &w, &h, &why);
@@ -5031,36 +5928,64 @@ TB_API long long tb_image_from_mem(long long a, long long n, int line) {
     if (!a || n <= 0) { tb_err = "пустая память"; return -1; }
     return tb_image_add((const unsigned char *)(uintptr_t)a, (size_t)n);
 }
-// image_scaled(картинка, w, h): новая картинка другого размера (уменьшение — среднее по площади,
-// увеличение — ближайшая точка). Так фото с диска влезает в окно, значок — в свой квадрат.
+// один проход изменения размера по одной оси: n точек → m точек (по 4 числа, цвет уже умножен на прозрачность).
+// Уменьшение — среднее по площади (с долями крайних точек), увеличение — плавно между соседями (как браузер)
+static void tb_resample(const float *src, long long n, long long sstep, float *dst, long long m, long long dstep) {
+    if (m <= n) {
+        double k = (double)n / m;
+        for (long long i = 0; i < m; i++) {
+            double a = i * k, b = (i + 1) * k, acc[4] = { 0, 0, 0, 0 };
+            for (long long j = (long long)a; j < n && j < b; j++) {
+                double w = (j + 1 < b ? j + 1 : b) - (j > a ? j : a);
+                for (int c = 0; c < 4; c++) acc[c] += w * src[j * sstep + c];
+            }
+            for (int c = 0; c < 4; c++) dst[i * dstep + c] = (float)(acc[c] / k);
+        }
+        return;
+    }
+    for (long long i = 0; i < m; i++) {
+        double x = (i + 0.5) * n / m - 0.5;
+        if (x < 0) x = 0;
+        if (x > n - 1) x = (double)(n - 1);
+        long long j = (long long)x, j2 = j + 1 < n ? j + 1 : j;
+        float t = (float)(x - j);
+        for (int c = 0; c < 4; c++) dst[i * dstep + c] = src[j * sstep + c] * (1 - t) + src[j2 * sstep + c] * t;
+    }
+}
+// image_scaled(картинка, w, h): новая картинка другого размера: уменьшение — среднее по площади,
+// увеличение — плавно (без «квадратиков»). Прозрачные края не темнеют: цвет считается умноженным на прозрачность.
 TB_API long long tb_image_scaled(long long i, long long w, long long h) {
     if (i < 0 || i >= tb_nimg) { tb_err = "нет такой картинки"; return -1; }
     if (w < 1 || h < 1 || w * h > (1ll << 26)) { tb_err = "такой размер не годится"; return -1; }
-    int sw = tb_imgs[i].w, sh = tb_imgs[i].h;
+    long long sw = tb_imgs[i].w, sh = tb_imgs[i].h;
     size_t need = tb_imgpx_n + (size_t)w * h;
     if (need > 0xFFFFFFFFu) { tb_err = "слишком много картинок"; return -1; }
-    uint32_t *all = realloc(tb_imgpx, need * 4);
+    float *a = malloc((size_t)(sw * sh) * 16), *b = malloc((size_t)(w * sh) * 16), *c = malloc((size_t)(w * h) * 16);
+    uint32_t *all = a && b && c ? realloc(tb_imgpx, need * 4) : 0;
     if (all) tb_imgpx = all;
-    tb_image *list = realloc(tb_imgs, (size_t)(tb_nimg + 1) * sizeof(tb_image));
+    tb_image *list = all ? realloc(tb_imgs, (size_t)(tb_nimg + 1) * sizeof(tb_image)) : 0;
     if (list) tb_imgs = list;
-    if (!all || !list) { tb_err = "не хватило памяти"; return -1; }
+    if (!all || !list) { free(a); free(b); free(c); tb_err = "не хватило памяти"; return -1; }
     const uint32_t *src = tb_imgpx + tb_imgs[i].off;
-    uint32_t *dst = tb_imgpx + tb_imgpx_n;
-    for (long long y = 0; y < h; y++) {
-        int y0 = (int)(y * sh / h), y1 = (int)((y + 1) * sh / h);
-        if (y1 <= y0) y1 = y0 + 1;
-        for (long long x = 0; x < w; x++) {
-            int x0 = (int)(x * sw / w), x1 = (int)((x + 1) * sw / w);
-            if (x1 <= x0) x1 = x0 + 1;
-            unsigned long long a = 0, r = 0, g = 0, b = 0, n = 0;
-            for (int yy = y0; yy < y1; yy++)
-                for (int xx = x0; xx < x1; xx++) {
-                    uint32_t c = src[(size_t)yy * sw + xx];
-                    a += c >> 24; r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255; n++;
-                }
-            dst[(size_t)y * w + x] = (uint32_t)(a / n) << 24 | (uint32_t)(r / n) << 16 | (uint32_t)(g / n) << 8 | (uint32_t)(b / n);
-        }
+    for (long long k = 0; k < sw * sh; k++) {
+        uint32_t v = src[k];
+        float al = (float)(v >> 24) / 255.0f;
+        a[4 * k] = (float)((v >> 16) & 255) * al; a[4 * k + 1] = (float)((v >> 8) & 255) * al; a[4 * k + 2] = (float)(v & 255) * al; a[4 * k + 3] = al;
     }
+    for (long long y = 0; y < sh; y++) tb_resample(a + 4 * y * sw, sw, 4, b + 4 * y * w, w, 4);
+    for (long long x = 0; x < w; x++) tb_resample(b + 4 * x, sh, 4 * w, c + 4 * x, h, 4 * w);
+    uint32_t *dst = tb_imgpx + tb_imgpx_n;
+    for (long long k = 0; k < w * h; k++) {
+        float al = c[4 * k + 3];
+        uint32_t A = al <= 0 ? 0 : al >= 1 ? 255 : (uint32_t)(al * 255 + 0.5f), o = A << 24;
+        if (A) for (int ch = 0; ch < 3; ch++) {
+            float v = c[4 * k + ch] / al + 0.5f;
+            uint32_t q = v <= 0 ? 0 : v >= 255 ? 255 : (uint32_t)v;
+            o |= q << (16 - 8 * ch);
+        }
+        dst[k] = o;
+    }
+    free(a); free(b); free(c);
     tb_imgs[tb_nimg].w = (int)w; tb_imgs[tb_nimg].h = (int)h; tb_imgs[tb_nimg].off = (uint32_t)tb_imgpx_n;
     tb_imgpx_n = need;
     tb_img_dirty = 1;
@@ -5076,7 +6001,7 @@ TB_API long long tb_screen_image(void) {
     tb_image *list = realloc(tb_imgs, (size_t)(tb_nimg + 1) * sizeof(tb_image));
     if (list) tb_imgs = list;
     if (!all || !list) return -1;
-    for (size_t i = 0; i < n; i++) tb_imgpx[tb_imgpx_n + i] = tb_px[i] | 0xFF000000u;
+    for (size_t i = 0; i < n; i++) tb_imgpx[tb_imgpx_n + i] = tb_lay_n ? tb_px[i] ^ 0xFF000000u : tb_px[i] | 0xFF000000u;
     tb_imgs[tb_nimg].w = tb_gw; tb_imgs[tb_nimg].h = tb_gh; tb_imgs[tb_nimg].off = (uint32_t)tb_imgpx_n;
     tb_imgpx_n = need;
     tb_img_dirty = 1;
@@ -5087,7 +6012,8 @@ TB_API long long tb_image_h(long long i) { return i >= 0 && i < tb_nimg ? tb_img
 // ---------- шрифты TTF: свой чтец (таблицы glyf, без чужих библиотек) ----------
 // Буква рисуется на процессоре один раз в маленькую картинку с прозрачностью (сглаживание),
 // дальше её рисуют и видеокарта, и процессор одинаково: точка = (цвет * a + фон * (255 - a)) / 255.
-typedef struct { unsigned char *d; size_t n; uint32_t glyf, loca, hmtx, cmap; int upem, locfmt, nglyphs, nhm, asc, desc, cfmt; } tb_font_t;
+typedef struct { unsigned char *d; size_t n; uint32_t glyf, loca, hmtx, cmap; int upem, locfmt, nglyphs, nhm, asc, desc, cfmt;
+    uint32_t kern, gpos; } tb_font_t;   // кернинг: старая таблица kern и/или GPOS (её признак kern)
 TB_API tb_font_t *tb_fonts = 0;
 TB_API int tb_nfonts = 0;
 static unsigned tb_u16(const tb_font_t *f, size_t o) { return o + 2 <= f->n ? (unsigned)(f->d[o] << 8 | f->d[o + 1]) : 0; }
@@ -5115,6 +6041,7 @@ TB_API long long tb_load_font(const char *path) {
     uint32_t head = tb_ttf_table(&f, base, "head"), maxp = tb_ttf_table(&f, base, "maxp"), hhea = tb_ttf_table(&f, base, "hhea");
     f.glyf = tb_ttf_table(&f, base, "glyf"); f.loca = tb_ttf_table(&f, base, "loca");
     f.hmtx = tb_ttf_table(&f, base, "hmtx");
+    f.kern = tb_ttf_table(&f, base, "kern"); f.gpos = tb_ttf_table(&f, base, "GPOS");
     uint32_t cmap = tb_ttf_table(&f, base, "cmap");
     if (!f.glyf || !f.loca) { free(d); tb_err = "этот шрифт не TrueType (контуры CFF/OTF пока не читаю): возьми .ttf"; return -1; }
     if (!head || !maxp || !hhea || !f.hmtx || !cmap) { free(d); tb_err = "шрифт сломан: нет нужных таблиц"; return -1; }
@@ -5171,6 +6098,123 @@ static unsigned tb_ttf_glyph(const tb_font_t *f, unsigned u) {
 static double tb_ttf_adv(const tb_font_t *f, unsigned g) {
     unsigned i = (int)g < f->nhm ? g : (unsigned)f->nhm - 1;
     return tb_u16(f, f->hmtx + 4 * (size_t)i);
+}
+// ---- кернинг: насколько сдвинуть букву b, если перед ней буква a (в единицах шрифта, обычно < 0: «АV» ближе) ----
+// GPOS: признак 'kern' → поиски типа 2 (пары; тип 9 — обёртка), форматы 1 (пары списком) и 2 (по классам).
+// Нет GPOS — старая таблица kern (формат 0). Ответы помнятся в маленькой таблице (буквы в строках повторяются)
+static int tb_cov_index(const tb_font_t *f, size_t c, unsigned g) {   // номер глифа в покрытии, −1 — нет
+    unsigned fmt = tb_u16(f, c), n = tb_u16(f, c + 2);
+    if (fmt == 1) {
+        for (unsigned lo = 0, hi = n; lo < hi;) {
+            unsigned mid = (lo + hi) / 2, v = tb_u16(f, c + 4 + 2 * (size_t)mid);
+            if (g < v) hi = mid; else if (g > v) lo = mid + 1; else return (int)mid;
+        }
+    } else if (fmt == 2) {
+        for (unsigned lo = 0, hi = n; lo < hi;) {
+            unsigned mid = (lo + hi) / 2; size_t r = c + 4 + 6 * (size_t)mid;
+            unsigned a = tb_u16(f, r), b = tb_u16(f, r + 2);
+            if (g < a) hi = mid; else if (g > b) lo = mid + 1; else return (int)(tb_u16(f, r + 4) + g - a);
+        }
+    }
+    return -1;
+}
+static unsigned tb_class_of(const tb_font_t *f, size_t c, unsigned g) {
+    unsigned fmt = tb_u16(f, c);
+    if (fmt == 1) {
+        unsigned st = tb_u16(f, c + 2), n = tb_u16(f, c + 4);
+        return g >= st && g < st + n ? tb_u16(f, c + 6 + 2 * (size_t)(g - st)) : 0;
+    }
+    if (fmt == 2) {
+        unsigned n = tb_u16(f, c + 2);
+        for (unsigned lo = 0, hi = n; lo < hi;) {
+            unsigned mid = (lo + hi) / 2; size_t r = c + 4 + 6 * (size_t)mid;
+            unsigned a = tb_u16(f, r), b = tb_u16(f, r + 2);
+            if (g < a) hi = mid; else if (g > b) lo = mid + 1; else return tb_u16(f, r + 4);
+        }
+    }
+    return 0;
+}
+static int tb_vf_size(unsigned vf) { int n = 0; for (int i = 0; i < 8; i++) if (vf & (1u << i)) n++; return 2 * n; }
+static int tb_vf_xadv(unsigned vf) { return (vf & 1 ? 2 : 0) + (vf & 2 ? 2 : 0); }   // где XAdvance в записи
+static int tb_pairpos(const tb_font_t *f, size_t t, unsigned a, unsigned b, int *out) {
+    unsigned fmt = tb_u16(f, t), vf1 = tb_u16(f, t + 4), vf2 = tb_u16(f, t + 6);
+    int ci = tb_cov_index(f, t + tb_u16(f, t + 2), a);
+    if (ci < 0 || !(vf1 & 4)) return 0;
+    int s1 = tb_vf_size(vf1), s2 = tb_vf_size(vf2);
+    if (fmt == 1) {
+        if ((unsigned)ci >= tb_u16(f, t + 8)) return 0;
+        size_t ps = t + tb_u16(f, t + 10 + 2 * (size_t)ci);
+        unsigned n = tb_u16(f, ps), rec = 2 + s1 + s2;
+        for (unsigned lo = 0, hi = n; lo < hi;) {
+            unsigned mid = (lo + hi) / 2; size_t r = ps + 2 + rec * (size_t)mid;
+            unsigned g2 = tb_u16(f, r);
+            if (b < g2) hi = mid; else if (b > g2) lo = mid + 1; else { *out = tb_s16(f, r + 2 + tb_vf_xadv(vf1)); return 1; }
+        }
+        return 0;
+    }
+    if (fmt == 2) {
+        unsigned c1 = tb_class_of(f, t + tb_u16(f, t + 8), a), c2 = tb_class_of(f, t + tb_u16(f, t + 10), b);
+        unsigned n1 = tb_u16(f, t + 12), n2 = tb_u16(f, t + 14);
+        if (c1 >= n1 || c2 >= n2) return 0;
+        size_t r = t + 16 + ((size_t)c1 * n2 + c2) * (size_t)(s1 + s2);
+        int v = tb_s16(f, r + tb_vf_xadv(vf1));
+        if (v) { *out = v; return 1; }
+        return 0;
+    }
+    return 0;
+}
+static int tb_kern_calc(const tb_font_t *f, unsigned a, unsigned b) {
+    if (f->gpos) {
+        size_t G = f->gpos, fl = G + tb_u16(f, G + 6), ll = G + tb_u16(f, G + 8);
+        unsigned nf = tb_u16(f, fl), nl = tb_u16(f, ll);
+        for (unsigned i = 0; i < nf; i++) {
+            size_t fr = fl + 2 + 6 * (size_t)i;
+            if (fr + 6 > f->n || memcmp(f->d + fr, "kern", 4) != 0) continue;
+            size_t ft = fl + tb_u16(f, fr + 4);
+            unsigned nidx = tb_u16(f, ft + 2);
+            for (unsigned k = 0; k < nidx; k++) {
+                unsigned li = tb_u16(f, ft + 4 + 2 * (size_t)k);
+                if (li >= nl) continue;
+                size_t L = ll + tb_u16(f, ll + 2 + 2 * (size_t)li);
+                unsigned type = tb_u16(f, L), ns = tb_u16(f, L + 4);
+                for (unsigned j = 0; j < ns; j++) {
+                    size_t t = L + tb_u16(f, L + 6 + 2 * (size_t)j);
+                    unsigned ty = type;
+                    if (ty == 9) { ty = tb_u16(f, t + 2); t += tb_u32(f, t + 4); }
+                    int v = 0;
+                    if (ty == 2 && tb_pairpos(f, t, a, b, &v)) return v;   // первая подходящая запись в поиске
+                }
+            }
+        }
+    }
+    if (f->kern && tb_u16(f, f->kern) == 0) {   // старая таблица: подтаблица формата 0
+        size_t t = f->kern + 4;
+        unsigned cov = tb_u16(f, t + 4);
+        if ((cov >> 8) == 0 && (cov & 1)) {
+            unsigned n = tb_u16(f, t + 6);
+            uint32_t key = (uint32_t)a << 16 | b;
+            for (unsigned lo = 0, hi = n; lo < hi;) {
+                unsigned mid = (lo + hi) / 2; size_t r = t + 14 + 6 * (size_t)mid;
+                uint32_t k = tb_u32(f, r);
+                if (key < k) hi = mid; else if (key > k) lo = mid + 1; else return tb_s16(f, r + 4);
+            }
+        }
+    }
+    return 0;
+}
+typedef struct { int font; unsigned a, b; int v; } tb_kc_t;
+static tb_kc_t tb_kc[8192];
+static int tb_kc_on = 1;
+static int tb_ttf_kern(int fi, unsigned a, unsigned b) {
+    if (!tb_kc_on) return 0;
+    if (tb_kc_on == 1) { const char *e = getenv("TB_KERN"); tb_kc_on = e && e[0] == '0' ? 0 : 2; if (!tb_kc_on) return 0; }   // TB_KERN=0 — без кернинга
+    const tb_font_t *f = &tb_fonts[fi];
+    if (!f->gpos && !f->kern) return 0;
+    unsigned h = ((unsigned)fi * 7919u + a * 2654435761u + b * 40503u) & 8191u;
+    tb_kc_t *c = &tb_kc[h];
+    if (c->font == fi + 1 && c->a == a && c->b == b) return c->v;
+    c->font = fi + 1; c->a = a; c->b = b; c->v = tb_kern_calc(f, a, b);
+    return c->v;
 }
 static size_t tb_ttf_gpos(const tb_font_t *f, unsigned g, size_t *len) {
     if ((int)g >= f->nglyphs) { *len = 0; return 0; }
@@ -5355,6 +6399,8 @@ static tb_gcache *tb_glyph_img(int fi, unsigned g, int size, uint32_t color) {
     c->used = 1; c->font = fi; c->glyph = (int)g; c->size = size; c->color = color; c->img = -1;
     tb_gc_n++;
     const tb_font_t *f = &tb_fonts[fi];
+    double phase = ((g >> 24) & 3) / 4.0, vphase = ((g >> 26) & 3) / 4.0;   // буква сдвинута вправо и вниз на долю точки (0, ¼, ½, ¾)
+    g &= 0xFFFFFFu;
     size_t len, o = tb_ttf_gpos(f, g, &len);
     if (len < 10) return c;   // пробел: рисовать нечего
     double s = (double)size / f->upem;
@@ -5362,7 +6408,7 @@ static tb_gcache *tb_glyph_img(int fi, unsigned g, int size, uint32_t color) {
     int top = (int)floor(-tb_s16(f, o + 8) * s) - 1, bottom = (int)ceil(-tb_s16(f, o + 4) * s) + 1;
     int w = right - left, h = bottom - top;
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return c;
-    double m[6] = { s, 0, 0, -s, -left, -top };
+    double m[6] = { s, 0, 0, -s, -left + phase, -top + vphase };
     tb_edges E = { 0 };
     tb_ttf_outline(f, g, m, &E, 0);
     float *acc = calloc((size_t)(w + 2) * (h + 1), sizeof(float));
@@ -5413,29 +6459,40 @@ TB_API long long tb_text_width(long long fi, const char *s, long long size) {
     const tb_font_t *f = &tb_fonts[fi];
     double scale = (double)size / f->upem, pen = 0, best = 0;
     const unsigned char *p = (const unsigned char *)s;
+    unsigned prev = 0;
     while (*p) {
         unsigned u = tb_utf8_next(&p);
-        if (u == '\n') { if (pen > best) best = pen; pen = 0; continue; }
-        pen += tb_ttf_adv(f, tb_ttf_glyph(f, u)) * scale;
+        if (u == '\n') { if (pen > best) best = pen; pen = 0; prev = 0; continue; }
+        unsigned g = tb_ttf_glyph(f, u);
+        if (prev) pen += tb_ttf_kern((int)fi, prev, g) * scale;
+        pen += tb_ttf_adv(f, g) * scale;
+        prev = g;
     }
     if (pen > best) best = pen;
     return (long long)floor(best + 0.5);
 }
 TB_API void tb_draw_image_a(long long id, long long x, long long y);
-TB_API void tb_draw_font(long long fi, long long x, long long y, const char *s, long long size, long long c) {
-    if (!tb_px || fi < 0 || fi >= tb_nfonts || size <= 0 || size > 1000) return;
+// x, y — с долями точки (¼): текст, который плывёт, не дрожит, а буквы стоят ровно, как в браузере
+TB_API void tb_draw_font(long long fi, double x, double y, const char *s, long long size, long long c) {
+    if (!tb_px || fi < 0 || fi >= tb_nfonts || size <= 0 || size > 1000 || !(x > -1e9 && x < 1e9 && y > -1e9 && y < 1e9)) return;
     const tb_font_t *f = &tb_fonts[fi];
     double scale = (double)size / f->upem, pen = 0;
-    long long base = y + tb_font_base(f, size), lh = size * 5 / 4;
+    long long qy = (long long)floor(y * 4 + 0.5), base = (qy >> 2) + tb_font_base(f, size), lh = size * 5 / 4;
+    unsigned pv = (unsigned)(qy & 3);   // доля точки по высоте
     const unsigned char *p = (const unsigned char *)s;
+    unsigned prev = 0;
     while (*p) {
         unsigned u = tb_utf8_next(&p);
-        if (u == '\n') { pen = 0; base += lh; continue; }
+        if (u == '\n') { pen = 0; base += lh; prev = 0; continue; }
         unsigned g = tb_ttf_glyph(f, u);
-        long long gx = x + (long long)floor(pen + 0.5);
+        if (prev) pen += tb_ttf_kern((int)fi, prev, g) * scale;   // кернинг: пара «Та», «AV» ближе
+        prev = g;
+        // место буквы с точностью ¼ точки: целая часть — куда класть, доля — какой сдвинутый рисунок буквы взять
+        long long q = (long long)floor((x + pen) * 4 + 0.5), gx = q >> 2;
+        unsigned ph = (unsigned)(q & 3);
         pen += tb_ttf_adv(f, g) * scale;
         if (u == ' ' || gx >= tb_gw || base - 2 * size > tb_gh) continue;
-        tb_gcache *gc = tb_glyph_img((int)fi, g, (int)size, (uint32_t)c & 0xFFFFFF);
+        tb_gcache *gc = tb_glyph_img((int)fi, g | (ph << 24) | (pv << 26), (int)size, (uint32_t)c & 0xFFFFFF);
         if (gc->img >= 0) tb_draw_image_a(gc->img, gx + gc->left, base + gc->top);
     }
 }
@@ -5465,6 +6522,17 @@ TB_API void tb_gpu_kmark(void);
 #define TB_KY0 tb_ky0
 #define TB_KX1 (tb_kx1 < tb_gw ? tb_kx1 : (long long)tb_gw)
 #define TB_KY1 (tb_ky1 < tb_gh ? tb_ky1 : (long long)tb_gh)
+// слои: рисование в картинку (draw_into) и прозрачность группы (group_begin / group_end).
+// Пока слой открыт, 2D рисует только процессор — в свой кусок точек (tb_px подменён); видеокарта потом
+// рисует готовую картинку, поэтому кадры совпадают точка в точку. В старшем байте точки слоя — прозрачность,
+// как у rgba (0 — непрозрачная, 255 — пусто); полупрозрачное поверх пустого смешивается честно (tb_mix_a)
+enum { TB_LAY_MAX = 16, TB_GRP_MAX = 64 };
+typedef struct { uint32_t *px; int gw, gh, gpu, kn, kover; long long k[9], img, op; long long ks[TB_CLIP_MAX][9]; } tb_lay_t;
+TB_API tb_lay_t tb_lays[TB_LAY_MAX];
+TB_API int tb_lay_n;
+TB_API long long tb_grp_img[TB_GRP_MAX];   // картинки для групп: i-я группа кадра берёт i-ю (видеокарта рисует их в конце кадра)
+TB_API int tb_grp_nimg = 0, tb_grp_used = 0;
+TB_API void tb_lay_reset(void);
 TB_API void tb_clip(long long x, long long y, long long w, long long h) {
     if (tb_kn < TB_CLIP_MAX) {
         long long *k = tb_ks[tb_kn++];
@@ -6198,11 +7266,11 @@ TB_API const uint32_t tb_spv_vert[971] = {
     0x0000000c, 0x00000099, 0x00000010, 0x0003003e, 0x00000098, 0x00000099, 0x0003003e, 0x0000009c,
     0x0000009d, 0x000100fd, 0x00010038,
 };
-TB_API const uint32_t tb_spv_frag[4291] = {
-    0x07230203, 0x00010000, 0x0008000b, 0x00000315, 0x00000000, 0x00020011, 0x00000001, 0x00020011,
+TB_API const uint32_t tb_spv_frag[6811] = {
+    0x07230203, 0x00010000, 0x0008000b, 0x000004ee, 0x00000000, 0x00020011, 0x00000001, 0x00020011,
     0x0000000b, 0x0006000b, 0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e,
-    0x00000000, 0x00000001, 0x000c000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000170,
-    0x00000177, 0x0000019a, 0x000001a9, 0x000001d2, 0x000002f1, 0x00000308, 0x00030010, 0x00000004,
+    0x00000000, 0x00000001, 0x000c000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000342,
+    0x00000349, 0x0000036e, 0x0000037d, 0x000003a4, 0x000004cb, 0x000004e1, 0x00030010, 0x00000004,
     0x00000007, 0x00030010, 0x00000004, 0x0000000c, 0x00030003, 0x00000002, 0x000001c2, 0x00070004,
     0x415f4c47, 0x675f4252, 0x735f7570, 0x65646168, 0x6e695f72, 0x00343674, 0x00040005, 0x00000004,
     0x6e69616d, 0x00000000, 0x00070005, 0x0000000e, 0x65676465, 0x32697628, 0x3269763b, 0x3269763b,
@@ -6213,529 +7281,844 @@ TB_API const uint32_t tb_spv_frag[4291] = {
     0x64616873, 0x615f776f, 0x3b317528, 0x693b3169, 0x31753b31, 0x0000003b, 0x00030005, 0x0000001d,
     0x00000071, 0x00030005, 0x0000001e, 0x00000072, 0x00040005, 0x0000001f, 0x657a6973, 0x00000000,
     0x00030005, 0x00000020, 0x00006163, 0x00050005, 0x00000025, 0x766f636b, 0x32697628, 0x0000003b,
-    0x00030005, 0x00000024, 0x00000070, 0x00030005, 0x00000029, 0x00007865, 0x00030005, 0x00000031,
-    0x00007965, 0x00030005, 0x00000039, 0x00000065, 0x00030005, 0x0000006d, 0x00000073, 0x00030005,
-    0x00000091, 0x00006f6c, 0x00030005, 0x00000095, 0x00006968, 0x00030005, 0x000000b2, 0x00000076,
-    0x00040005, 0x000000bb, 0x61726170, 0x0000006d, 0x00030005, 0x000000e4, 0x00000067, 0x00040005,
-    0x000000eb, 0x61726170, 0x0000006d, 0x00030005, 0x000000f4, 0x00000053, 0x00030005, 0x0000010b,
-    0x00000072, 0x00030005, 0x0000010e, 0x00000050, 0x00050006, 0x0000010e, 0x00000000, 0x657a6973,
-    0x00000000, 0x00040006, 0x0000010e, 0x00000001, 0x0000006b, 0x00040006, 0x0000010e, 0x00000002,
-    0x0000726b, 0x00030005, 0x00000110, 0x00006370, 0x00030005, 0x0000011d, 0x0000786f, 0x00030005,
-    0x0000013b, 0x0000796f, 0x00030005, 0x00000151, 0x00007864, 0x00030005, 0x00000158, 0x00007964,
-    0x00040005, 0x00000167, 0x61726170, 0x0000006d, 0x00040005, 0x00000168, 0x61726170, 0x0000006d,
-    0x00030005, 0x0000016d, 0x00000070, 0x00060005, 0x00000170, 0x465f6c67, 0x43676172, 0x64726f6f,
-    0x00000000, 0x00030005, 0x00000174, 0x0000006d, 0x00030005, 0x00000177, 0x006d6376, 0x00030005,
-    0x0000017b, 0x0000006b, 0x00040005, 0x00000180, 0x74706564, 0x00000068, 0x00030005, 0x00000182,
-    0x00000061, 0x00030005, 0x0000019a, 0x00007176, 0x00040005, 0x0000019b, 0x61726170, 0x0000006d,
-    0x00040005, 0x0000019e, 0x61726170, 0x0000006d, 0x00040005, 0x000001a1, 0x61726170, 0x0000006d,
-    0x00030005, 0x000001a9, 0x00006f76, 0x00040005, 0x000001aa, 0x61726170, 0x0000006d, 0x00040005,
-    0x000001ad, 0x61726170, 0x0000006d, 0x00040005, 0x000001af, 0x61726170, 0x0000006d, 0x00040005,
-    0x000001b7, 0x61726170, 0x0000006d, 0x00040005, 0x000001b9, 0x61726170, 0x0000006d, 0x00040005,
-    0x000001bc, 0x61726170, 0x0000006d, 0x00030005, 0x000001cb, 0x00000050, 0x00030005, 0x000001d2,
-    0x00007076, 0x00030005, 0x000001d6, 0x00006c50, 0x00040006, 0x000001d6, 0x00000000, 0x00006c70,
-    0x00040005, 0x000001d8, 0x6e616c70, 0x00007365, 0x00030005, 0x000001df, 0x00006b6b, 0x00030005,
-    0x00000202, 0x00000069, 0x00030005, 0x00000209, 0x0000006a, 0x00030005, 0x00000215, 0x00000072,
-    0x00030005, 0x0000022b, 0x00007864, 0x00030005, 0x0000022f, 0x00007964, 0x00030005, 0x00000233,
-    0x00000071, 0x00040005, 0x00000246, 0x61726170, 0x0000006d, 0x00040005, 0x00000248, 0x61726170,
-    0x0000006d, 0x00040005, 0x00000258, 0x61726170, 0x0000006d, 0x00040005, 0x0000025a, 0x61726170,
-    0x0000006d, 0x00040005, 0x0000025b, 0x61726170, 0x0000006d, 0x00040005, 0x0000025c, 0x61726170,
-    0x0000006d, 0x00030005, 0x00000264, 0x00000073, 0x00030005, 0x00000268, 0x00007863, 0x00030005,
-    0x00000270, 0x00007972, 0x00030005, 0x00000278, 0x00000067, 0x00030005, 0x0000027d, 0x00000062,
-    0x00040005, 0x00000280, 0x746e6f46, 0x00000000, 0x00040006, 0x00000280, 0x00000000, 0x00000066,
-    0x00040005, 0x00000282, 0x746e6f66, 0x00000000, 0x00030005, 0x0000029f, 0x00000063, 0x00030005,
-    0x000002a6, 0x00000076, 0x00030005, 0x000002a8, 0x00676d49, 0x00040006, 0x000002a8, 0x00000000,
-    0x00007870, 0x00030005, 0x000002aa, 0x00676d69, 0x00040005, 0x000002e5, 0x61726170, 0x0000006d,
-    0x00060005, 0x000002f1, 0x465f6c67, 0x44676172, 0x68747065, 0x00000000, 0x00030005, 0x000002f5,
-    0x00006b6b, 0x00030005, 0x00000308, 0x006c6f63, 0x00030047, 0x0000010e, 0x00000002, 0x00050048,
-    0x0000010e, 0x00000000, 0x00000023, 0x00000000, 0x00050048, 0x0000010e, 0x00000001, 0x00000023,
-    0x00000010, 0x00050048, 0x0000010e, 0x00000002, 0x00000023, 0x00000020, 0x00040047, 0x00000170,
-    0x0000000b, 0x0000000f, 0x00030047, 0x00000177, 0x0000000e, 0x00040047, 0x00000177, 0x0000001e,
-    0x00000001, 0x00030047, 0x0000019a, 0x0000000e, 0x00040047, 0x0000019a, 0x0000001e, 0x00000002,
-    0x00030047, 0x000001a9, 0x0000000e, 0x00040047, 0x000001a9, 0x0000001e, 0x00000000, 0x00030047,
-    0x000001d2, 0x0000000e, 0x00040047, 0x000001d2, 0x0000001e, 0x00000003, 0x00040047, 0x000001d5,
-    0x00000006, 0x00000010, 0x00030047, 0x000001d6, 0x00000003, 0x00040048, 0x000001d6, 0x00000000,
-    0x00000018, 0x00050048, 0x000001d6, 0x00000000, 0x00000023, 0x00000000, 0x00030047, 0x000001d8,
-    0x00000018, 0x00040047, 0x000001d8, 0x00000021, 0x00000002, 0x00040047, 0x000001d8, 0x00000022,
-    0x00000000, 0x00040047, 0x0000027f, 0x00000006, 0x00000010, 0x00030047, 0x00000280, 0x00000002,
-    0x00050048, 0x00000280, 0x00000000, 0x00000023, 0x00000000, 0x00040047, 0x00000282, 0x00000021,
-    0x00000000, 0x00040047, 0x00000282, 0x00000022, 0x00000000, 0x00040047, 0x000002a7, 0x00000006,
-    0x00000004, 0x00030047, 0x000002a8, 0x00000003, 0x00040048, 0x000002a8, 0x00000000, 0x00000018,
-    0x00050048, 0x000002a8, 0x00000000, 0x00000023, 0x00000000, 0x00030047, 0x000002aa, 0x00000018,
-    0x00040047, 0x000002aa, 0x00000021, 0x00000001, 0x00040047, 0x000002aa, 0x00000022, 0x00000000,
-    0x00040047, 0x000002f1, 0x0000000b, 0x00000016, 0x00040047, 0x00000308, 0x0000001e, 0x00000000,
-    0x00020013, 0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00040015, 0x00000006, 0x00000020,
-    0x00000001, 0x00040017, 0x00000007, 0x00000006, 0x00000002, 0x00040020, 0x00000008, 0x00000007,
-    0x00000007, 0x00020014, 0x00000009, 0x00060021, 0x0000000a, 0x00000009, 0x00000008, 0x00000008,
-    0x00000008, 0x00040015, 0x00000010, 0x00000020, 0x00000000, 0x00040020, 0x00000011, 0x00000007,
-    0x00000010, 0x00040021, 0x00000012, 0x00000010, 0x00000011, 0x00040020, 0x00000016, 0x00000007,
-    0x00000006, 0x00050021, 0x00000017, 0x00000010, 0x00000011, 0x00000016, 0x00070021, 0x0000001c,
-    0x00000010, 0x00000011, 0x00000016, 0x00000016, 0x00000011, 0x00040021, 0x00000023, 0x00000010,
-    0x00000008, 0x00040015, 0x00000027, 0x00000040, 0x00000001, 0x00040020, 0x00000028, 0x00000007,
-    0x00000027, 0x0004002b, 0x00000010, 0x0000002a, 0x00000000, 0x0004002b, 0x00000010, 0x00000032,
-    0x00000001, 0x0004002b, 0x00000006, 0x0000003b, 0x00000020, 0x0004002b, 0x00000006, 0x0000003f,
-    0x00000010, 0x0004002b, 0x00000006, 0x00000041, 0x00000002, 0x0005002b, 0x00000027, 0x00000055,
-    0x00000000, 0x00000000, 0x00030016, 0x0000006f, 0x00000020, 0x0004002b, 0x00000006, 0x0000007e,
-    0x00000001, 0x0004002b, 0x00000006, 0x0000009a, 0x00000000, 0x0004002b, 0x00000010, 0x000000a7,
-    0x000000ff, 0x0004002b, 0x00000006, 0x000000b6, 0x00000040, 0x0004002b, 0x00000010, 0x000000b9,
-    0x00001000, 0x0004002b, 0x00000006, 0x000000c1, 0x000000ff, 0x0004002b, 0x00000006, 0x000000c4,
-    0x00000080, 0x0004002b, 0x00000006, 0x000000cb, 0x00000004, 0x0004002b, 0x00000006, 0x000000ef,
-    0x00000003, 0x0004002b, 0x00000010, 0x00000102, 0x00000002, 0x00040017, 0x0000010c, 0x0000006f,
-    0x00000002, 0x00040017, 0x0000010d, 0x00000006, 0x00000004, 0x0005001e, 0x0000010e, 0x0000010c,
-    0x0000010d, 0x00000006, 0x00040020, 0x0000010f, 0x00000009, 0x0000010e, 0x0004003b, 0x0000010f,
-    0x00000110, 0x00000009, 0x00040020, 0x00000111, 0x00000009, 0x00000006, 0x0004002b, 0x00000010,
-    0x00000143, 0x00000003, 0x00040017, 0x0000016e, 0x0000006f, 0x00000004, 0x00040020, 0x0000016f,
-    0x00000001, 0x0000016e, 0x0004003b, 0x0000016f, 0x00000170, 0x00000001, 0x00040017, 0x00000175,
-    0x00000010, 0x00000002, 0x00040020, 0x00000176, 0x00000001, 0x00000175, 0x0004003b, 0x00000176,
-    0x00000177, 0x00000001, 0x00040020, 0x00000178, 0x00000001, 0x00000010, 0x0004002b, 0x00000006,
-    0x0000017d, 0x0000001e, 0x00040020, 0x0000017f, 0x00000007, 0x0000006f, 0x0004002b, 0x0000006f,
-    0x00000181, 0x00000000, 0x0004002b, 0x00000006, 0x0000018f, 0x00000018, 0x00040020, 0x00000199,
-    0x00000001, 0x0000010d, 0x0004003b, 0x00000199, 0x0000019a, 0x00000001, 0x00040020, 0x000001a8,
-    0x00000001, 0x00000007, 0x0004003b, 0x000001a8, 0x000001a9, 0x00000001, 0x00040017, 0x000001c9,
-    0x00000010, 0x00000004, 0x00040020, 0x000001ca, 0x00000007, 0x000001c9, 0x00040020, 0x000001d1,
-    0x00000001, 0x000001c9, 0x0004003b, 0x000001d1, 0x000001d2, 0x00000001, 0x0003001d, 0x000001d5,
-    0x000001c9, 0x0003001e, 0x000001d6, 0x000001d5, 0x00040020, 0x000001d7, 0x00000002, 0x000001d6,
-    0x0004003b, 0x000001d7, 0x000001d8, 0x00000002, 0x00040020, 0x000001db, 0x00000002, 0x000001c9,
-    0x0004002b, 0x00000006, 0x000001f6, 0x00000006, 0x0004002b, 0x00000006, 0x000001f8, 0x00ffffff,
-    0x0004002b, 0x0000006f, 0x000001fb, 0x4b800000, 0x00040020, 0x00000205, 0x00000001, 0x00000006,
-    0x0004002b, 0x00000010, 0x00000210, 0x30000000, 0x0004002b, 0x00000010, 0x00000217, 0x003fffff,
-    0x0004002b, 0x00000010, 0x0000023d, 0x20000000, 0x0004002b, 0x00000010, 0x00000243, 0x000007ff,
-    0x0004002b, 0x00000010, 0x0000024c, 0x0000007f, 0x0004002b, 0x00000006, 0x00000254, 0x0000000b,
-    0x0004002b, 0x00000006, 0x0000027a, 0x00000016, 0x0004002b, 0x00000010, 0x0000027e, 0x000000a1,
-    0x0004001c, 0x0000027f, 0x000001c9, 0x0000027e, 0x0003001e, 0x00000280, 0x0000027f, 0x00040020,
-    0x00000281, 0x00000002, 0x00000280, 0x0004003b, 0x00000281, 0x00000282, 0x00000002, 0x00040020,
-    0x00000286, 0x00000002, 0x00000010, 0x0004002b, 0x00000010, 0x0000028c, 0x00000008, 0x0004002b,
-    0x00000010, 0x00000291, 0x00000080, 0x0003001d, 0x000002a7, 0x00000010, 0x0003001e, 0x000002a8,
-    0x000002a7, 0x00040020, 0x000002a9, 0x00000002, 0x000002a8, 0x0004003b, 0x000002a9, 0x000002aa,
-    0x00000002, 0x00040020, 0x000002f0, 0x00000003, 0x0000006f, 0x0004003b, 0x000002f0, 0x000002f1,
-    0x00000003, 0x00040017, 0x000002f3, 0x00000010, 0x00000003, 0x00040020, 0x000002f4, 0x00000007,
-    0x000002f3, 0x0004002b, 0x00000006, 0x000002fa, 0x00000008, 0x00040020, 0x00000307, 0x00000003,
-    0x0000016e, 0x0004003b, 0x00000307, 0x00000308, 0x00000003, 0x00040017, 0x0000030a, 0x0000006f,
-    0x00000003, 0x0004002b, 0x0000006f, 0x00000312, 0x437f0000, 0x00050036, 0x00000002, 0x00000004,
-    0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x0004003b, 0x00000008, 0x0000016d, 0x00000007,
-    0x0004003b, 0x00000011, 0x00000174, 0x00000007, 0x0004003b, 0x00000011, 0x0000017b, 0x00000007,
-    0x0004003b, 0x0000017f, 0x00000180, 0x00000007, 0x0004003b, 0x00000011, 0x00000182, 0x00000007,
-    0x0004003b, 0x00000008, 0x0000019b, 0x00000007, 0x0004003b, 0x00000008, 0x0000019e, 0x00000007,
-    0x0004003b, 0x00000008, 0x000001a1, 0x00000007, 0x0004003b, 0x00000008, 0x000001aa, 0x00000007,
-    0x0004003b, 0x00000008, 0x000001ad, 0x00000007, 0x0004003b, 0x00000008, 0x000001af, 0x00000007,
-    0x0004003b, 0x00000008, 0x000001b7, 0x00000007, 0x0004003b, 0x00000008, 0x000001b9, 0x00000007,
-    0x0004003b, 0x00000008, 0x000001bc, 0x00000007, 0x0004003b, 0x000001ca, 0x000001cb, 0x00000007,
-    0x0004003b, 0x000001ca, 0x000001ce, 0x00000007, 0x0004003b, 0x00000011, 0x000001df, 0x00000007,
-    0x0004003b, 0x00000016, 0x00000202, 0x00000007, 0x0004003b, 0x00000016, 0x00000209, 0x00000007,
-    0x0004003b, 0x00000016, 0x00000215, 0x00000007, 0x0004003b, 0x00000016, 0x0000022b, 0x00000007,
-    0x0004003b, 0x00000016, 0x0000022f, 0x00000007, 0x0004003b, 0x00000011, 0x00000233, 0x00000007,
-    0x0004003b, 0x00000011, 0x00000246, 0x00000007, 0x0004003b, 0x00000016, 0x00000248, 0x00000007,
-    0x0004003b, 0x00000011, 0x00000258, 0x00000007, 0x0004003b, 0x00000016, 0x0000025a, 0x00000007,
-    0x0004003b, 0x00000016, 0x0000025b, 0x00000007, 0x0004003b, 0x00000011, 0x0000025c, 0x00000007,
-    0x0004003b, 0x00000016, 0x00000264, 0x00000007, 0x0004003b, 0x00000016, 0x00000268, 0x00000007,
-    0x0004003b, 0x00000016, 0x00000270, 0x00000007, 0x0004003b, 0x00000011, 0x00000278, 0x00000007,
-    0x0004003b, 0x00000011, 0x0000027d, 0x00000007, 0x0004003b, 0x00000011, 0x0000029f, 0x00000007,
-    0x0004003b, 0x00000011, 0x000002a6, 0x00000007, 0x0004003b, 0x00000008, 0x000002e5, 0x00000007,
-    0x0004003b, 0x000002f4, 0x000002f5, 0x00000007, 0x0004003d, 0x0000016e, 0x00000171, 0x00000170,
-    0x0007004f, 0x0000010c, 0x00000172, 0x00000171, 0x00000171, 0x00000000, 0x00000001, 0x0004006e,
-    0x00000007, 0x00000173, 0x00000172, 0x0003003e, 0x0000016d, 0x00000173, 0x00050041, 0x00000178,
-    0x00000179, 0x00000177, 0x00000032, 0x0004003d, 0x00000010, 0x0000017a, 0x00000179, 0x0003003e,
-    0x00000174, 0x0000017a, 0x0004003d, 0x00000010, 0x0000017c, 0x00000174, 0x000500c2, 0x00000010,
-    0x0000017e, 0x0000017c, 0x0000017d, 0x0003003e, 0x0000017b, 0x0000017e, 0x0003003e, 0x00000180,
-    0x00000181, 0x0003003e, 0x00000182, 0x000000a7, 0x0004003d, 0x00000010, 0x00000183, 0x0000017b,
-    0x000500aa, 0x00000009, 0x00000184, 0x00000183, 0x0000002a, 0x0004003d, 0x00000010, 0x00000185,
-    0x00000174, 0x000500aa, 0x00000009, 0x00000186, 0x00000185, 0x0000002a, 0x000500a7, 0x00000009,
-    0x00000187, 0x00000184, 0x00000186, 0x0004003d, 0x00000010, 0x00000188, 0x0000017b, 0x000500aa,
-    0x00000009, 0x00000189, 0x00000188, 0x00000032, 0x000500a6, 0x00000009, 0x0000018a, 0x00000187,
-    0x00000189, 0x000300f7, 0x0000018c, 0x00000000, 0x000400fa, 0x0000018a, 0x0000018b, 0x0000018c,
-    0x000200f8, 0x0000018b, 0x00050041, 0x00000178, 0x0000018d, 0x00000177, 0x0000002a, 0x0004003d,
-    0x00000010, 0x0000018e, 0x0000018d, 0x000500c2, 0x00000010, 0x00000190, 0x0000018e, 0x0000018f,
-    0x00050082, 0x00000010, 0x00000191, 0x000000a7, 0x00000190, 0x0003003e, 0x00000182, 0x00000191,
-    0x000200f9, 0x0000018c, 0x000200f8, 0x0000018c, 0x0004003d, 0x00000010, 0x00000192, 0x00000174,
-    0x000500ab, 0x00000009, 0x00000193, 0x00000192, 0x0000002a, 0x0004003d, 0x00000010, 0x00000194,
-    0x0000017b, 0x000500aa, 0x00000009, 0x00000195, 0x00000194, 0x0000002a, 0x000500a7, 0x00000009,
-    0x00000196, 0x00000193, 0x00000195, 0x000300f7, 0x00000198, 0x00000000, 0x000400fa, 0x00000196,
-    0x00000197, 0x000001fd, 0x000200f8, 0x00000197, 0x0004003d, 0x0000010d, 0x0000019c, 0x0000019a,
-    0x0007004f, 0x00000007, 0x0000019d, 0x0000019c, 0x0000019c, 0x00000000, 0x00000001, 0x0003003e,
-    0x0000019b, 0x0000019d, 0x0004003d, 0x0000010d, 0x0000019f, 0x0000019a, 0x0007004f, 0x00000007,
-    0x000001a0, 0x0000019f, 0x0000019f, 0x00000002, 0x00000003, 0x0003003e, 0x0000019e, 0x000001a0,
-    0x0004003d, 0x00000007, 0x000001a2, 0x0000016d, 0x0003003e, 0x000001a1, 0x000001a2, 0x00070039,
-    0x00000009, 0x000001a3, 0x0000000e, 0x0000019b, 0x0000019e, 0x000001a1, 0x000400a8, 0x00000009,
-    0x000001a4, 0x000001a3, 0x000400a8, 0x00000009, 0x000001a5, 0x000001a4, 0x000300f7, 0x000001a7,
-    0x00000000, 0x000400fa, 0x000001a5, 0x000001a6, 0x000001a7, 0x000200f8, 0x000001a6, 0x0004003d,
-    0x0000010d, 0x000001ab, 0x0000019a, 0x0007004f, 0x00000007, 0x000001ac, 0x000001ab, 0x000001ab,
-    0x00000002, 0x00000003, 0x0003003e, 0x000001aa, 0x000001ac, 0x0004003d, 0x00000007, 0x000001ae,
-    0x000001a9, 0x0003003e, 0x000001ad, 0x000001ae, 0x0004003d, 0x00000007, 0x000001b0, 0x0000016d,
-    0x0003003e, 0x000001af, 0x000001b0, 0x00070039, 0x00000009, 0x000001b1, 0x0000000e, 0x000001aa,
-    0x000001ad, 0x000001af, 0x000400a8, 0x00000009, 0x000001b2, 0x000001b1, 0x000200f9, 0x000001a7,
-    0x000200f8, 0x000001a7, 0x000700f5, 0x00000009, 0x000001b3, 0x000001a4, 0x00000197, 0x000001b2,
-    0x000001a6, 0x000400a8, 0x00000009, 0x000001b4, 0x000001b3, 0x000300f7, 0x000001b6, 0x00000000,
-    0x000400fa, 0x000001b4, 0x000001b5, 0x000001b6, 0x000200f8, 0x000001b5, 0x0004003d, 0x00000007,
-    0x000001b8, 0x000001a9, 0x0003003e, 0x000001b7, 0x000001b8, 0x0004003d, 0x0000010d, 0x000001ba,
-    0x0000019a, 0x0007004f, 0x00000007, 0x000001bb, 0x000001ba, 0x000001ba, 0x00000000, 0x00000001,
-    0x0003003e, 0x000001b9, 0x000001bb, 0x0004003d, 0x00000007, 0x000001bd, 0x0000016d, 0x0003003e,
-    0x000001bc, 0x000001bd, 0x00070039, 0x00000009, 0x000001be, 0x0000000e, 0x000001b7, 0x000001b9,
-    0x000001bc, 0x000400a8, 0x00000009, 0x000001bf, 0x000001be, 0x000200f9, 0x000001b6, 0x000200f8,
-    0x000001b6, 0x000700f5, 0x00000009, 0x000001c0, 0x000001b3, 0x000001a7, 0x000001bf, 0x000001b5,
-    0x000300f7, 0x000001c2, 0x00000000, 0x000400fa, 0x000001c0, 0x000001c1, 0x000001c2, 0x000200f8,
-    0x000001c1, 0x000100fc, 0x000200f8, 0x000001c2, 0x0004003d, 0x00000010, 0x000001c4, 0x00000174,
-    0x000500c7, 0x00000010, 0x000001c5, 0x000001c4, 0x00000102, 0x000500ab, 0x00000009, 0x000001c6,
-    0x000001c5, 0x0000002a, 0x000300f7, 0x000001c8, 0x00000000, 0x000400fa, 0x000001c6, 0x000001c7,
-    0x000001c8, 0x000200f8, 0x000001c7, 0x0004003d, 0x00000010, 0x000001cc, 0x00000174, 0x000500aa,
-    0x00000009, 0x000001cd, 0x000001cc, 0x00000143, 0x000300f7, 0x000001d0, 0x00000000, 0x000400fa,
-    0x000001cd, 0x000001cf, 0x000001d4, 0x000200f8, 0x000001cf, 0x0004003d, 0x000001c9, 0x000001d3,
-    0x000001d2, 0x0003003e, 0x000001ce, 0x000001d3, 0x000200f9, 0x000001d0, 0x000200f8, 0x000001d4,
-    0x0004003d, 0x00000010, 0x000001d9, 0x00000174, 0x000500c2, 0x00000010, 0x000001da, 0x000001d9,
-    0x00000041, 0x00060041, 0x000001db, 0x000001dc, 0x000001d8, 0x0000009a, 0x000001da, 0x0004003d,
-    0x000001c9, 0x000001dd, 0x000001dc, 0x0003003e, 0x000001ce, 0x000001dd, 0x000200f9, 0x000001d0,
-    0x000200f8, 0x000001d0, 0x0004003d, 0x000001c9, 0x000001de, 0x000001ce, 0x0003003e, 0x000001cb,
-    0x000001de, 0x00050041, 0x00000011, 0x000001e0, 0x000001cb, 0x00000102, 0x0004003d, 0x00000010,
-    0x000001e1, 0x000001e0, 0x00050041, 0x00000011, 0x000001e2, 0x000001cb, 0x0000002a, 0x0004003d,
-    0x00000010, 0x000001e3, 0x000001e2, 0x00050041, 0x00000016, 0x000001e4, 0x0000016d, 0x0000002a,
-    0x0004003d, 0x00000006, 0x000001e5, 0x000001e4, 0x00050084, 0x00000006, 0x000001e6, 0x00000041,
-    0x000001e5, 0x00050080, 0x00000006, 0x000001e7, 0x000001e6, 0x0000007e, 0x0004007c, 0x00000010,
-    0x000001e8, 0x000001e7, 0x00050084, 0x00000010, 0x000001e9, 0x000001e3, 0x000001e8, 0x00050080,
-    0x00000010, 0x000001ea, 0x000001e1, 0x000001e9, 0x00050041, 0x00000011, 0x000001eb, 0x000001cb,
-    0x00000032, 0x0004003d, 0x00000010, 0x000001ec, 0x000001eb, 0x00050041, 0x00000016, 0x000001ed,
-    0x0000016d, 0x00000032, 0x0004003d, 0x00000006, 0x000001ee, 0x000001ed, 0x00050084, 0x00000006,
-    0x000001ef, 0x00000041, 0x000001ee, 0x00050080, 0x00000006, 0x000001f0, 0x000001ef, 0x0000007e,
-    0x0004007c, 0x00000010, 0x000001f1, 0x000001f0, 0x00050084, 0x00000010, 0x000001f2, 0x000001ec,
-    0x000001f1, 0x00050080, 0x00000010, 0x000001f3, 0x000001ea, 0x000001f2, 0x0003003e, 0x000001df,
-    0x000001f3, 0x0004003d, 0x00000010, 0x000001f4, 0x000001df, 0x0004007c, 0x00000006, 0x000001f5,
-    0x000001f4, 0x000500c3, 0x00000006, 0x000001f7, 0x000001f5, 0x000001f6, 0x0008000c, 0x00000006,
-    0x000001f9, 0x00000001, 0x0000002d, 0x000001f7, 0x0000009a, 0x000001f8, 0x0004006f, 0x0000006f,
-    0x000001fa, 0x000001f9, 0x00050088, 0x0000006f, 0x000001fc, 0x000001fa, 0x000001fb, 0x0003003e,
-    0x00000180, 0x000001fc, 0x000200f9, 0x000001c8, 0x000200f8, 0x000001c8, 0x000200f9, 0x00000198,
-    0x000200f8, 0x000001fd, 0x0004003d, 0x00000010, 0x000001fe, 0x0000017b, 0x000500aa, 0x00000009,
-    0x000001ff, 0x000001fe, 0x00000032, 0x000300f7, 0x00000201, 0x00000000, 0x000400fa, 0x000001ff,
-    0x00000200, 0x0000025f, 0x000200f8, 0x00000200, 0x00050041, 0x00000016, 0x00000203, 0x0000016d,
-    0x0000002a, 0x0004003d, 0x00000006, 0x00000204, 0x00000203, 0x00050041, 0x00000205, 0x00000206,
-    0x000001a9, 0x0000002a, 0x0004003d, 0x00000006, 0x00000207, 0x00000206, 0x00050082, 0x00000006,
-    0x00000208, 0x00000204, 0x00000207, 0x0003003e, 0x00000202, 0x00000208, 0x00050041, 0x00000016,
-    0x0000020a, 0x0000016d, 0x00000032, 0x0004003d, 0x00000006, 0x0000020b, 0x0000020a, 0x00050041,
-    0x00000205, 0x0000020c, 0x000001a9, 0x00000032, 0x0004003d, 0x00000006, 0x0000020d, 0x0000020c,
-    0x00050082, 0x00000006, 0x0000020e, 0x0000020b, 0x0000020d, 0x0003003e, 0x00000209, 0x0000020e,
-    0x0004003d, 0x00000010, 0x0000020f, 0x00000174, 0x000500c7, 0x00000010, 0x00000211, 0x0000020f,
-    0x00000210, 0x000500aa, 0x00000009, 0x00000212, 0x00000211, 0x0000002a, 0x000300f7, 0x00000214,
-    0x00000000, 0x000400fa, 0x00000212, 0x00000213, 0x0000022a, 0x000200f8, 0x00000213, 0x0004003d,
-    0x00000010, 0x00000216, 0x00000174, 0x000500c7, 0x00000010, 0x00000218, 0x00000216, 0x00000217,
-    0x0004007c, 0x00000006, 0x00000219, 0x00000218, 0x0003003e, 0x00000215, 0x00000219, 0x0004003d,
-    0x00000006, 0x0000021a, 0x00000202, 0x0004003d, 0x00000006, 0x0000021b, 0x00000202, 0x00050084,
-    0x00000006, 0x0000021c, 0x0000021a, 0x0000021b, 0x0004003d, 0x00000006, 0x0000021d, 0x00000209,
-    0x0004003d, 0x00000006, 0x0000021e, 0x00000209, 0x00050084, 0x00000006, 0x0000021f, 0x0000021d,
-    0x0000021e, 0x00050080, 0x00000006, 0x00000220, 0x0000021c, 0x0000021f, 0x0004003d, 0x00000006,
-    0x00000221, 0x00000215, 0x0004003d, 0x00000006, 0x00000222, 0x00000215, 0x00050084, 0x00000006,
-    0x00000223, 0x00000221, 0x00000222, 0x0004003d, 0x00000006, 0x00000224, 0x00000215, 0x00050080,
-    0x00000006, 0x00000225, 0x00000223, 0x00000224, 0x000500ad, 0x00000009, 0x00000226, 0x00000220,
-    0x00000225, 0x000300f7, 0x00000228, 0x00000000, 0x000400fa, 0x00000226, 0x00000227, 0x00000228,
-    0x000200f8, 0x00000227, 0x000100fc, 0x000200f8, 0x00000228, 0x000200f9, 0x00000214, 0x000200f8,
-    0x0000022a, 0x0004003d, 0x00000006, 0x0000022c, 0x00000202, 0x00050084, 0x00000006, 0x0000022d,
-    0x00000041, 0x0000022c, 0x00050080, 0x00000006, 0x0000022e, 0x0000022d, 0x0000007e, 0x0003003e,
-    0x0000022b, 0x0000022e, 0x0004003d, 0x00000006, 0x00000230, 0x00000209, 0x00050084, 0x00000006,
-    0x00000231, 0x00000041, 0x00000230, 0x00050080, 0x00000006, 0x00000232, 0x00000231, 0x0000007e,
-    0x0003003e, 0x0000022f, 0x00000232, 0x0004003d, 0x00000006, 0x00000234, 0x0000022b, 0x0004003d,
-    0x00000006, 0x00000235, 0x0000022b, 0x00050084, 0x00000006, 0x00000236, 0x00000234, 0x00000235,
-    0x0004003d, 0x00000006, 0x00000237, 0x0000022f, 0x0004003d, 0x00000006, 0x00000238, 0x0000022f,
-    0x00050084, 0x00000006, 0x00000239, 0x00000237, 0x00000238, 0x00050080, 0x00000006, 0x0000023a,
-    0x00000236, 0x00000239, 0x0004007c, 0x00000010, 0x0000023b, 0x0000023a, 0x0003003e, 0x00000233,
-    0x0000023b, 0x0004003d, 0x00000010, 0x0000023c, 0x00000174, 0x000500c7, 0x00000010, 0x0000023e,
-    0x0000023c, 0x0000023d, 0x000500ab, 0x00000009, 0x0000023f, 0x0000023e, 0x0000002a, 0x000300f7,
-    0x00000241, 0x00000000, 0x000400fa, 0x0000023f, 0x00000240, 0x0000024f, 0x000200f8, 0x00000240,
-    0x0004003d, 0x00000010, 0x00000242, 0x00000174, 0x000500c7, 0x00000010, 0x00000244, 0x00000242,
-    0x00000243, 0x0004007c, 0x00000006, 0x00000245, 0x00000244, 0x0004003d, 0x00000010, 0x00000247,
-    0x00000233, 0x0003003e, 0x00000246, 0x00000247, 0x0003003e, 0x00000248, 0x00000245, 0x00060039,
-    0x00000010, 0x00000249, 0x0000001a, 0x00000246, 0x00000248, 0x0004003d, 0x00000010, 0x0000024a,
-    0x00000182, 0x00050084, 0x00000010, 0x0000024b, 0x00000249, 0x0000024a, 0x00050080, 0x00000010,
-    0x0000024d, 0x0000024b, 0x0000024c, 0x00050086, 0x00000010, 0x0000024e, 0x0000024d, 0x000000a7,
-    0x0003003e, 0x00000182, 0x0000024e, 0x000200f9, 0x00000241, 0x000200f8, 0x0000024f, 0x0004003d,
-    0x00000010, 0x00000250, 0x00000174, 0x000500c7, 0x00000010, 0x00000251, 0x00000250, 0x00000243,
-    0x0004007c, 0x00000006, 0x00000252, 0x00000251, 0x0004003d, 0x00000010, 0x00000253, 0x00000174,
-    0x000500c2, 0x00000010, 0x00000255, 0x00000253, 0x00000254, 0x000500c7, 0x00000010, 0x00000256,
-    0x00000255, 0x00000243, 0x0004007c, 0x00000006, 0x00000257, 0x00000256, 0x0004003d, 0x00000010,
-    0x00000259, 0x00000233, 0x0003003e, 0x00000258, 0x00000259, 0x0003003e, 0x0000025a, 0x00000252,
-    0x0003003e, 0x0000025b, 0x00000257, 0x0004003d, 0x00000010, 0x0000025d, 0x00000182, 0x0003003e,
-    0x0000025c, 0x0000025d, 0x00080039, 0x00000010, 0x0000025e, 0x00000021, 0x00000258, 0x0000025a,
-    0x0000025b, 0x0000025c, 0x0003003e, 0x00000182, 0x0000025e, 0x000200f9, 0x00000241, 0x000200f8,
-    0x00000241, 0x000200f9, 0x00000214, 0x000200f8, 0x00000214, 0x000200f9, 0x00000201, 0x000200f8,
-    0x0000025f, 0x0004003d, 0x00000010, 0x00000260, 0x0000017b, 0x000500aa, 0x00000009, 0x00000261,
-    0x00000260, 0x00000102, 0x000300f7, 0x00000263, 0x00000000, 0x000400fa, 0x00000261, 0x00000262,
-    0x00000263, 0x000200f8, 0x00000262, 0x0004003d, 0x00000010, 0x00000265, 0x00000174, 0x000500c7,
-    0x00000010, 0x00000266, 0x00000265, 0x00000217, 0x0004007c, 0x00000006, 0x00000267, 0x00000266,
-    0x0003003e, 0x00000264, 0x00000267, 0x00050041, 0x00000016, 0x00000269, 0x0000016d, 0x0000002a,
-    0x0004003d, 0x00000006, 0x0000026a, 0x00000269, 0x00050041, 0x00000205, 0x0000026b, 0x000001a9,
-    0x0000002a, 0x0004003d, 0x00000006, 0x0000026c, 0x0000026b, 0x00050082, 0x00000006, 0x0000026d,
-    0x0000026a, 0x0000026c, 0x0004003d, 0x00000006, 0x0000026e, 0x00000264, 0x00050087, 0x00000006,
-    0x0000026f, 0x0000026d, 0x0000026e, 0x0003003e, 0x00000268, 0x0000026f, 0x00050041, 0x00000016,
-    0x00000271, 0x0000016d, 0x00000032, 0x0004003d, 0x00000006, 0x00000272, 0x00000271, 0x00050041,
-    0x00000205, 0x00000273, 0x000001a9, 0x00000032, 0x0004003d, 0x00000006, 0x00000274, 0x00000273,
-    0x00050082, 0x00000006, 0x00000275, 0x00000272, 0x00000274, 0x0004003d, 0x00000006, 0x00000276,
-    0x00000264, 0x00050087, 0x00000006, 0x00000277, 0x00000275, 0x00000276, 0x0003003e, 0x00000270,
-    0x00000277, 0x0004003d, 0x00000010, 0x00000279, 0x00000174, 0x000500c2, 0x00000010, 0x0000027b,
-    0x00000279, 0x0000027a, 0x000500c7, 0x00000010, 0x0000027c, 0x0000027b, 0x000000a7, 0x0003003e,
-    0x00000278, 0x0000027c, 0x0004003d, 0x00000010, 0x00000283, 0x00000278, 0x0004003d, 0x00000006,
-    0x00000284, 0x00000270, 0x000500c3, 0x00000006, 0x00000285, 0x00000284, 0x00000041, 0x00070041,
-    0x00000286, 0x00000287, 0x00000282, 0x0000009a, 0x00000283, 0x00000285, 0x0004003d, 0x00000010,
-    0x00000288, 0x00000287, 0x0004003d, 0x00000006, 0x00000289, 0x00000270, 0x000500c7, 0x00000006,
-    0x0000028a, 0x00000289, 0x000000ef, 0x0004007c, 0x00000010, 0x0000028b, 0x0000028a, 0x00050084,
-    0x00000010, 0x0000028d, 0x0000028b, 0x0000028c, 0x000500c2, 0x00000010, 0x0000028e, 0x00000288,
-    0x0000028d, 0x000500c7, 0x00000010, 0x0000028f, 0x0000028e, 0x000000a7, 0x0003003e, 0x0000027d,
-    0x0000028f, 0x0004003d, 0x00000010, 0x00000290, 0x0000027d, 0x0004003d, 0x00000006, 0x00000292,
-    0x00000268, 0x0004007c, 0x00000010, 0x00000293, 0x00000292, 0x000500c2, 0x00000010, 0x00000294,
-    0x00000291, 0x00000293, 0x000500c7, 0x00000010, 0x00000295, 0x00000290, 0x00000294, 0x000500aa,
-    0x00000009, 0x00000296, 0x00000295, 0x0000002a, 0x000300f7, 0x00000298, 0x00000000, 0x000400fa,
-    0x00000296, 0x00000297, 0x00000298, 0x000200f8, 0x00000297, 0x000100fc, 0x000200f8, 0x00000298,
-    0x000200f9, 0x00000263, 0x000200f8, 0x00000263, 0x000200f9, 0x00000201, 0x000200f8, 0x00000201,
-    0x000200f9, 0x00000198, 0x000200f8, 0x00000198, 0x0004003d, 0x00000010, 0x0000029a, 0x00000182,
-    0x000500aa, 0x00000009, 0x0000029b, 0x0000029a, 0x0000002a, 0x000300f7, 0x0000029d, 0x00000000,
-    0x000400fa, 0x0000029b, 0x0000029c, 0x0000029d, 0x000200f8, 0x0000029c, 0x000100fc, 0x000200f8,
-    0x0000029d, 0x00050041, 0x00000178, 0x000002a0, 0x00000177, 0x0000002a, 0x0004003d, 0x00000010,
-    0x000002a1, 0x000002a0, 0x0003003e, 0x0000029f, 0x000002a1, 0x0004003d, 0x00000010, 0x000002a2,
-    0x0000017b, 0x000500aa, 0x00000009, 0x000002a3, 0x000002a2, 0x00000143, 0x000300f7, 0x000002a5,
-    0x00000000, 0x000400fa, 0x000002a3, 0x000002a4, 0x000002a5, 0x000200f8, 0x000002a4, 0x00050041,
-    0x00000178, 0x000002ab, 0x00000177, 0x0000002a, 0x0004003d, 0x00000010, 0x000002ac, 0x000002ab,
-    0x00050041, 0x00000016, 0x000002ad, 0x0000016d, 0x00000032, 0x0004003d, 0x00000006, 0x000002ae,
-    0x000002ad, 0x00050041, 0x00000205, 0x000002af, 0x000001a9, 0x00000032, 0x0004003d, 0x00000006,
-    0x000002b0, 0x000002af, 0x00050082, 0x00000006, 0x000002b1, 0x000002ae, 0x000002b0, 0x0004007c,
-    0x00000010, 0x000002b2, 0x000002b1, 0x0004003d, 0x00000010, 0x000002b3, 0x00000174, 0x000500c7,
-    0x00000010, 0x000002b4, 0x000002b3, 0x00000217, 0x00050084, 0x00000010, 0x000002b5, 0x000002b2,
-    0x000002b4, 0x00050080, 0x00000010, 0x000002b6, 0x000002ac, 0x000002b5, 0x00050041, 0x00000016,
-    0x000002b7, 0x0000016d, 0x0000002a, 0x0004003d, 0x00000006, 0x000002b8, 0x000002b7, 0x00050041,
-    0x00000205, 0x000002b9, 0x000001a9, 0x0000002a, 0x0004003d, 0x00000006, 0x000002ba, 0x000002b9,
-    0x00050082, 0x00000006, 0x000002bb, 0x000002b8, 0x000002ba, 0x0004007c, 0x00000010, 0x000002bc,
-    0x000002bb, 0x00050080, 0x00000010, 0x000002bd, 0x000002b6, 0x000002bc, 0x00060041, 0x00000286,
-    0x000002be, 0x000002aa, 0x0000009a, 0x000002bd, 0x0004003d, 0x00000010, 0x000002bf, 0x000002be,
-    0x0003003e, 0x000002a6, 0x000002bf, 0x0004003d, 0x00000010, 0x000002c0, 0x000002a6, 0x000500c2,
-    0x00000010, 0x000002c1, 0x000002c0, 0x0000018f, 0x0003003e, 0x00000182, 0x000002c1, 0x0004003d,
-    0x00000010, 0x000002c2, 0x00000174, 0x000500c7, 0x00000010, 0x000002c3, 0x000002c2, 0x0000023d,
-    0x000500ab, 0x00000009, 0x000002c4, 0x000002c3, 0x0000002a, 0x000300f7, 0x000002c6, 0x00000000,
-    0x000400fa, 0x000002c4, 0x000002c5, 0x000002cc, 0x000200f8, 0x000002c5, 0x0004003d, 0x00000010,
-    0x000002c7, 0x00000182, 0x000500aa, 0x00000009, 0x000002c8, 0x000002c7, 0x0000002a, 0x000300f7,
-    0x000002ca, 0x00000000, 0x000400fa, 0x000002c8, 0x000002c9, 0x000002ca, 0x000200f8, 0x000002c9,
-    0x000100fc, 0x000200f8, 0x000002ca, 0x000200f9, 0x000002c6, 0x000200f8, 0x000002cc, 0x0004003d,
-    0x00000010, 0x000002cd, 0x00000182, 0x000500b0, 0x00000009, 0x000002ce, 0x000002cd, 0x00000291,
-    0x000300f7, 0x000002d0, 0x00000000, 0x000400fa, 0x000002ce, 0x000002cf, 0x000002d0, 0x000200f8,
-    0x000002cf, 0x000100fc, 0x000200f8, 0x000002d0, 0x0003003e, 0x00000182, 0x000000a7, 0x000200f9,
-    0x000002c6, 0x000200f8, 0x000002c6, 0x0004003d, 0x00000010, 0x000002d2, 0x000002a6, 0x0003003e,
-    0x0000029f, 0x000002d2, 0x000200f9, 0x000002a5, 0x000200f8, 0x000002a5, 0x00050041, 0x00000111,
-    0x000002d3, 0x00000110, 0x00000041, 0x0004003d, 0x00000006, 0x000002d4, 0x000002d3, 0x000500ad,
-    0x00000009, 0x000002d5, 0x000002d4, 0x0000009a, 0x000300f7, 0x000002d7, 0x00000000, 0x000400fa,
-    0x000002d5, 0x000002d6, 0x000002d7, 0x000200f8, 0x000002d6, 0x0004003d, 0x00000010, 0x000002d8,
-    0x0000017b, 0x000500aa, 0x00000009, 0x000002d9, 0x000002d8, 0x0000002a, 0x000300f7, 0x000002db,
-    0x00000000, 0x000400fa, 0x000002d9, 0x000002da, 0x000002db, 0x000200f8, 0x000002da, 0x0004003d,
-    0x00000010, 0x000002dc, 0x00000174, 0x000500c7, 0x00000010, 0x000002dd, 0x000002dc, 0x00000102,
-    0x000500ab, 0x00000009, 0x000002de, 0x000002dd, 0x0000002a, 0x000200f9, 0x000002db, 0x000200f8,
-    0x000002db, 0x000700f5, 0x00000009, 0x000002df, 0x000002d9, 0x000002d6, 0x000002de, 0x000002da,
-    0x000400a8, 0x00000009, 0x000002e0, 0x000002df, 0x000200f9, 0x000002d7, 0x000200f8, 0x000002d7,
-    0x000700f5, 0x00000009, 0x000002e1, 0x000002d5, 0x000002a5, 0x000002e0, 0x000002db, 0x000300f7,
-    0x000002e3, 0x00000000, 0x000400fa, 0x000002e1, 0x000002e2, 0x000002e3, 0x000200f8, 0x000002e2,
-    0x0004003d, 0x00000010, 0x000002e4, 0x00000182, 0x0004003d, 0x00000007, 0x000002e6, 0x0000016d,
-    0x0003003e, 0x000002e5, 0x000002e6, 0x00050039, 0x00000010, 0x000002e7, 0x00000025, 0x000002e5,
-    0x00050084, 0x00000010, 0x000002e8, 0x000002e4, 0x000002e7, 0x00050080, 0x00000010, 0x000002e9,
-    0x000002e8, 0x0000024c, 0x00050086, 0x00000010, 0x000002ea, 0x000002e9, 0x000000a7, 0x0003003e,
-    0x00000182, 0x000002ea, 0x0004003d, 0x00000010, 0x000002eb, 0x00000182, 0x000500aa, 0x00000009,
-    0x000002ec, 0x000002eb, 0x0000002a, 0x000300f7, 0x000002ee, 0x00000000, 0x000400fa, 0x000002ec,
-    0x000002ed, 0x000002ee, 0x000200f8, 0x000002ed, 0x000100fc, 0x000200f8, 0x000002ee, 0x000200f9,
-    0x000002e3, 0x000200f8, 0x000002e3, 0x0004003d, 0x0000006f, 0x000002f2, 0x00000180, 0x0003003e,
-    0x000002f1, 0x000002f2, 0x0004003d, 0x00000010, 0x000002f6, 0x0000029f, 0x000500c2, 0x00000010,
-    0x000002f7, 0x000002f6, 0x0000003f, 0x000500c7, 0x00000010, 0x000002f8, 0x000002f7, 0x000000a7,
-    0x0004003d, 0x00000010, 0x000002f9, 0x0000029f, 0x000500c2, 0x00000010, 0x000002fb, 0x000002f9,
-    0x000002fa, 0x000500c7, 0x00000010, 0x000002fc, 0x000002fb, 0x000000a7, 0x0004003d, 0x00000010,
-    0x000002fd, 0x0000029f, 0x000500c7, 0x00000010, 0x000002fe, 0x000002fd, 0x000000a7, 0x00060050,
-    0x000002f3, 0x000002ff, 0x000002f8, 0x000002fc, 0x000002fe, 0x0004003d, 0x00000010, 0x00000300,
-    0x00000182, 0x00060050, 0x000002f3, 0x00000301, 0x00000300, 0x00000300, 0x00000300, 0x00050084,
-    0x000002f3, 0x00000302, 0x000002ff, 0x00000301, 0x00060050, 0x000002f3, 0x00000303, 0x0000024c,
-    0x0000024c, 0x0000024c, 0x00050080, 0x000002f3, 0x00000304, 0x00000302, 0x00000303, 0x00060050,
-    0x000002f3, 0x00000305, 0x000000a7, 0x000000a7, 0x000000a7, 0x00050086, 0x000002f3, 0x00000306,
-    0x00000304, 0x00000305, 0x0003003e, 0x000002f5, 0x00000306, 0x0004003d, 0x000002f3, 0x00000309,
-    0x000002f5, 0x00040070, 0x0000030a, 0x0000030b, 0x00000309, 0x0004003d, 0x00000010, 0x0000030c,
-    0x00000182, 0x00040070, 0x0000006f, 0x0000030d, 0x0000030c, 0x00050051, 0x0000006f, 0x0000030e,
-    0x0000030b, 0x00000000, 0x00050051, 0x0000006f, 0x0000030f, 0x0000030b, 0x00000001, 0x00050051,
-    0x0000006f, 0x00000310, 0x0000030b, 0x00000002, 0x00070050, 0x0000016e, 0x00000311, 0x0000030e,
-    0x0000030f, 0x00000310, 0x0000030d, 0x00070050, 0x0000016e, 0x00000313, 0x00000312, 0x00000312,
-    0x00000312, 0x00000312, 0x00050088, 0x0000016e, 0x00000314, 0x00000311, 0x00000313, 0x0003003e,
-    0x00000308, 0x00000314, 0x000100fd, 0x00010038, 0x00050036, 0x00000009, 0x0000000e, 0x00000000,
+    0x00030005, 0x00000024, 0x00000070, 0x00070005, 0x0000002d, 0x6f637272, 0x69762876, 0x69763b32,
+    0x31693b34, 0x0000003b, 0x00030005, 0x0000002a, 0x00000070, 0x00030005, 0x0000002b, 0x0000006b,
+    0x00030005, 0x0000002c, 0x00000072, 0x00080005, 0x00000034, 0x5f706163, 0x28766f63, 0x3b326976,
+    0x693b3169, 0x31693b31, 0x0000003b, 0x00030005, 0x00000030, 0x00000070, 0x00040005, 0x00000031,
+    0x36317863, 0x00000000, 0x00040005, 0x00000032, 0x36317963, 0x00000000, 0x00030005, 0x00000033,
+    0x00000057, 0x00080005, 0x0000003b, 0x636e6166, 0x69762879, 0x31753b32, 0x3269763b, 0x3b31753b,
+    0x00000000, 0x00030005, 0x00000037, 0x00000070, 0x00030005, 0x00000038, 0x00007461, 0x00030005,
+    0x00000039, 0x0000006f, 0x00030005, 0x0000003a, 0x00000063, 0x00030005, 0x0000003f, 0x00007865,
+    0x00030005, 0x00000047, 0x00007965, 0x00030005, 0x0000004f, 0x00000065, 0x00030005, 0x00000083,
+    0x00000073, 0x00030005, 0x000000a7, 0x00006f6c, 0x00030005, 0x000000ab, 0x00006968, 0x00030005,
+    0x000000c8, 0x00000076, 0x00040005, 0x000000d1, 0x61726170, 0x0000006d, 0x00030005, 0x000000fa,
+    0x00000067, 0x00040005, 0x00000101, 0x61726170, 0x0000006d, 0x00030005, 0x0000010a, 0x00000053,
+    0x00030005, 0x00000121, 0x00000072, 0x00030005, 0x00000123, 0x00000050, 0x00050006, 0x00000123,
+    0x00000000, 0x657a6973, 0x00000000, 0x00040006, 0x00000123, 0x00000001, 0x0000006b, 0x00040006,
+    0x00000123, 0x00000002, 0x0000726b, 0x00030005, 0x00000125, 0x00006370, 0x00030005, 0x00000132,
+    0x0000786f, 0x00030005, 0x00000150, 0x0000796f, 0x00030005, 0x00000166, 0x00007864, 0x00030005,
+    0x0000016d, 0x00007964, 0x00040005, 0x0000017c, 0x61726170, 0x0000006d, 0x00040005, 0x0000017d,
+    0x61726170, 0x0000006d, 0x00030005, 0x0000018b, 0x0000786f, 0x00030005, 0x000001a9, 0x0000796f,
+    0x00030005, 0x000001be, 0x00007864, 0x00030005, 0x000001c5, 0x00007964, 0x00040005, 0x000001d4,
+    0x61726170, 0x0000006d, 0x00040005, 0x000001d5, 0x61726170, 0x0000006d, 0x00030005, 0x000001da,
+    0x00007864, 0x00030005, 0x000001e2, 0x00007964, 0x00030005, 0x000001e9, 0x006d696c, 0x00030005,
+    0x00000205, 0x00000076, 0x00040005, 0x00000213, 0x61726170, 0x0000006d, 0x00030005, 0x00000221,
+    0x00003050, 0x00030005, 0x00000223, 0x00006c50, 0x00040006, 0x00000223, 0x00000000, 0x00006c70,
+    0x00040005, 0x00000225, 0x6e616c70, 0x00007365, 0x00030005, 0x0000022a, 0x00003150, 0x00030005,
+    0x0000022f, 0x00003250, 0x00030005, 0x00000239, 0x00000065, 0x00030005, 0x0000025b, 0x00000074,
+    0x00030005, 0x00000262, 0x0000326f, 0x00030005, 0x00000263, 0x00006873, 0x00030005, 0x00000287,
+    0x00000061, 0x00040005, 0x00000297, 0x61726170, 0x0000006d, 0x00040005, 0x00000299, 0x61726170,
+    0x0000006d, 0x00040005, 0x0000029a, 0x61726170, 0x0000006d, 0x00030005, 0x000002a2, 0x00007864,
+    0x00030005, 0x000002ab, 0x00007964, 0x00030005, 0x000002b4, 0x00000052, 0x00030005, 0x000002b8,
+    0x00000057, 0x00030005, 0x000002bc, 0x00000071, 0x00030005, 0x000002ca, 0x00000076, 0x00040005,
+    0x000002d2, 0x61726170, 0x0000006d, 0x00030005, 0x000002db, 0x00766f63, 0x00030005, 0x000002e7,
+    0x00007363, 0x00030005, 0x000002f3, 0x00006563, 0x00040005, 0x00000300, 0x69736e69, 0x00006564,
+    0x00040005, 0x00000320, 0x61726170, 0x0000006d, 0x00040005, 0x00000322, 0x61726170, 0x0000006d,
+    0x00040005, 0x00000323, 0x61726170, 0x0000006d, 0x00040005, 0x00000324, 0x61726170, 0x0000006d,
+    0x00040005, 0x0000032d, 0x61726170, 0x0000006d, 0x00040005, 0x0000032f, 0x61726170, 0x0000006d,
+    0x00040005, 0x00000330, 0x61726170, 0x0000006d, 0x00040005, 0x00000331, 0x61726170, 0x0000006d,
+    0x00030005, 0x0000033f, 0x00000070, 0x00060005, 0x00000342, 0x465f6c67, 0x43676172, 0x64726f6f,
+    0x00000000, 0x00030005, 0x00000346, 0x0000006d, 0x00030005, 0x00000349, 0x006d6376, 0x00030005,
+    0x0000034d, 0x0000006b, 0x00040005, 0x00000352, 0x74706564, 0x00000068, 0x00030005, 0x00000354,
+    0x00000061, 0x00030005, 0x00000355, 0x00000063, 0x00030005, 0x0000036e, 0x00007176, 0x00040005,
+    0x0000036f, 0x61726170, 0x0000006d, 0x00040005, 0x00000372, 0x61726170, 0x0000006d, 0x00040005,
+    0x00000375, 0x61726170, 0x0000006d, 0x00030005, 0x0000037d, 0x00006f76, 0x00040005, 0x0000037e,
+    0x61726170, 0x0000006d, 0x00040005, 0x00000381, 0x61726170, 0x0000006d, 0x00040005, 0x00000383,
+    0x61726170, 0x0000006d, 0x00040005, 0x0000038b, 0x61726170, 0x0000006d, 0x00040005, 0x0000038d,
+    0x61726170, 0x0000006d, 0x00040005, 0x00000390, 0x61726170, 0x0000006d, 0x00030005, 0x0000039d,
+    0x00000050, 0x00030005, 0x000003a4, 0x00007076, 0x00030005, 0x000003ac, 0x00006b6b, 0x00030005,
+    0x000003cf, 0x00000069, 0x00030005, 0x000003d6, 0x0000006a, 0x00040005, 0x000003e5, 0x61726170,
+    0x0000006d, 0x00040005, 0x000003e7, 0x61726170, 0x0000006d, 0x00040005, 0x000003e8, 0x61726170,
+    0x0000006d, 0x00040005, 0x000003ea, 0x61726170, 0x0000006d, 0x00030005, 0x000003f4, 0x00000072,
+    0x00030005, 0x0000040a, 0x00007864, 0x00030005, 0x0000040e, 0x00007964, 0x00030005, 0x00000412,
+    0x00000071, 0x00040005, 0x00000425, 0x61726170, 0x0000006d, 0x00040005, 0x00000427, 0x61726170,
+    0x0000006d, 0x00040005, 0x00000436, 0x61726170, 0x0000006d, 0x00040005, 0x00000438, 0x61726170,
+    0x0000006d, 0x00040005, 0x00000439, 0x61726170, 0x0000006d, 0x00040005, 0x0000043a, 0x61726170,
+    0x0000006d, 0x00030005, 0x00000442, 0x00000073, 0x00030005, 0x00000446, 0x00007863, 0x00030005,
+    0x0000044e, 0x00007972, 0x00030005, 0x00000456, 0x00000067, 0x00030005, 0x0000045b, 0x00000062,
+    0x00040005, 0x0000045e, 0x746e6f46, 0x00000000, 0x00040006, 0x0000045e, 0x00000000, 0x00000066,
+    0x00040005, 0x00000460, 0x746e6f66, 0x00000000, 0x00030005, 0x00000480, 0x00000076, 0x00030005,
+    0x00000482, 0x00676d49, 0x00040006, 0x00000482, 0x00000000, 0x00007870, 0x00030005, 0x00000484,
+    0x00676d69, 0x00040005, 0x000004bf, 0x61726170, 0x0000006d, 0x00060005, 0x000004cb, 0x465f6c67,
+    0x44676172, 0x68747065, 0x00000000, 0x00030005, 0x000004cf, 0x00006b6b, 0x00030005, 0x000004e1,
+    0x006c6f63, 0x00030047, 0x00000123, 0x00000002, 0x00050048, 0x00000123, 0x00000000, 0x00000023,
+    0x00000000, 0x00050048, 0x00000123, 0x00000001, 0x00000023, 0x00000010, 0x00050048, 0x00000123,
+    0x00000002, 0x00000023, 0x00000020, 0x00040047, 0x00000222, 0x00000006, 0x00000010, 0x00030047,
+    0x00000223, 0x00000003, 0x00040048, 0x00000223, 0x00000000, 0x00000018, 0x00050048, 0x00000223,
+    0x00000000, 0x00000023, 0x00000000, 0x00030047, 0x00000225, 0x00000018, 0x00040047, 0x00000225,
+    0x00000021, 0x00000002, 0x00040047, 0x00000225, 0x00000022, 0x00000000, 0x00040047, 0x00000342,
+    0x0000000b, 0x0000000f, 0x00030047, 0x00000349, 0x0000000e, 0x00040047, 0x00000349, 0x0000001e,
+    0x00000001, 0x00030047, 0x0000036e, 0x0000000e, 0x00040047, 0x0000036e, 0x0000001e, 0x00000002,
+    0x00030047, 0x0000037d, 0x0000000e, 0x00040047, 0x0000037d, 0x0000001e, 0x00000000, 0x00030047,
+    0x000003a4, 0x0000000e, 0x00040047, 0x000003a4, 0x0000001e, 0x00000003, 0x00040047, 0x0000045d,
+    0x00000006, 0x00000010, 0x00030047, 0x0000045e, 0x00000002, 0x00050048, 0x0000045e, 0x00000000,
+    0x00000023, 0x00000000, 0x00040047, 0x00000460, 0x00000021, 0x00000000, 0x00040047, 0x00000460,
+    0x00000022, 0x00000000, 0x00040047, 0x00000481, 0x00000006, 0x00000004, 0x00030047, 0x00000482,
+    0x00000003, 0x00040048, 0x00000482, 0x00000000, 0x00000018, 0x00050048, 0x00000482, 0x00000000,
+    0x00000023, 0x00000000, 0x00030047, 0x00000484, 0x00000018, 0x00040047, 0x00000484, 0x00000021,
+    0x00000001, 0x00040047, 0x00000484, 0x00000022, 0x00000000, 0x00040047, 0x000004cb, 0x0000000b,
+    0x00000016, 0x00040047, 0x000004e1, 0x0000001e, 0x00000000, 0x00020013, 0x00000002, 0x00030021,
+    0x00000003, 0x00000002, 0x00040015, 0x00000006, 0x00000020, 0x00000001, 0x00040017, 0x00000007,
+    0x00000006, 0x00000002, 0x00040020, 0x00000008, 0x00000007, 0x00000007, 0x00020014, 0x00000009,
+    0x00060021, 0x0000000a, 0x00000009, 0x00000008, 0x00000008, 0x00000008, 0x00040015, 0x00000010,
+    0x00000020, 0x00000000, 0x00040020, 0x00000011, 0x00000007, 0x00000010, 0x00040021, 0x00000012,
+    0x00000010, 0x00000011, 0x00040020, 0x00000016, 0x00000007, 0x00000006, 0x00050021, 0x00000017,
+    0x00000010, 0x00000011, 0x00000016, 0x00070021, 0x0000001c, 0x00000010, 0x00000011, 0x00000016,
+    0x00000016, 0x00000011, 0x00040021, 0x00000023, 0x00000010, 0x00000008, 0x00040017, 0x00000027,
+    0x00000006, 0x00000004, 0x00040020, 0x00000028, 0x00000007, 0x00000027, 0x00060021, 0x00000029,
+    0x00000010, 0x00000008, 0x00000028, 0x00000016, 0x00070021, 0x0000002f, 0x00000010, 0x00000008,
+    0x00000016, 0x00000016, 0x00000016, 0x00070021, 0x00000036, 0x00000010, 0x00000008, 0x00000011,
+    0x00000008, 0x00000011, 0x00040015, 0x0000003d, 0x00000040, 0x00000001, 0x00040020, 0x0000003e,
+    0x00000007, 0x0000003d, 0x0004002b, 0x00000010, 0x00000040, 0x00000000, 0x0004002b, 0x00000010,
+    0x00000048, 0x00000001, 0x0004002b, 0x00000006, 0x00000051, 0x00000020, 0x0004002b, 0x00000006,
+    0x00000055, 0x00000010, 0x0004002b, 0x00000006, 0x00000057, 0x00000002, 0x0005002b, 0x0000003d,
+    0x0000006b, 0x00000000, 0x00000000, 0x00030016, 0x00000085, 0x00000020, 0x0004002b, 0x00000006,
+    0x00000094, 0x00000001, 0x0004002b, 0x00000006, 0x000000b0, 0x00000000, 0x0004002b, 0x00000010,
+    0x000000bd, 0x000000ff, 0x0004002b, 0x00000006, 0x000000cc, 0x00000040, 0x0004002b, 0x00000010,
+    0x000000cf, 0x00001000, 0x0004002b, 0x00000006, 0x000000d7, 0x000000ff, 0x0004002b, 0x00000006,
+    0x000000da, 0x00000080, 0x0004002b, 0x00000006, 0x000000e1, 0x00000004, 0x0004002b, 0x00000006,
+    0x00000105, 0x00000003, 0x0004002b, 0x00000010, 0x00000118, 0x00000002, 0x00040017, 0x00000122,
+    0x00000085, 0x00000002, 0x0005001e, 0x00000123, 0x00000122, 0x00000027, 0x00000006, 0x00040020,
+    0x00000124, 0x00000009, 0x00000123, 0x0004003b, 0x00000124, 0x00000125, 0x00000009, 0x00040020,
+    0x00000126, 0x00000009, 0x00000006, 0x0004002b, 0x00000010, 0x00000158, 0x00000003, 0x0004002b,
+    0x00000006, 0x000001de, 0x00000008, 0x0004002b, 0x00000010, 0x00000211, 0x00000010, 0x00040017,
+    0x0000021f, 0x00000010, 0x00000004, 0x00040020, 0x00000220, 0x00000007, 0x0000021f, 0x0003001d,
+    0x00000222, 0x0000021f, 0x0003001e, 0x00000223, 0x00000222, 0x00040020, 0x00000224, 0x00000002,
+    0x00000223, 0x0004003b, 0x00000224, 0x00000225, 0x00000002, 0x00040020, 0x00000227, 0x00000002,
+    0x0000021f, 0x00040015, 0x00000256, 0x00000040, 0x00000000, 0x0005002b, 0x0000003d, 0x0000025e,
+    0x00001000, 0x00000000, 0x0004002b, 0x00000010, 0x0000026a, 0x00000018, 0x0004002b, 0x00000010,
+    0x0000027b, 0x00000800, 0x0004002b, 0x00000006, 0x0000027d, 0x0000000c, 0x0004002b, 0x00000010,
+    0x00000283, 0x00000008, 0x0004002b, 0x00000006, 0x00000289, 0x00000018, 0x0004002b, 0x00000010,
+    0x0000029d, 0x0000007f, 0x0004002b, 0x00000006, 0x000002c5, 0x003fffff, 0x0004002b, 0x00000010,
+    0x000002d0, 0x00000400, 0x00040020, 0x000002ff, 0x00000007, 0x00000009, 0x00040017, 0x00000340,
+    0x00000085, 0x00000004, 0x00040020, 0x00000341, 0x00000001, 0x00000340, 0x0004003b, 0x00000341,
+    0x00000342, 0x00000001, 0x00040017, 0x00000347, 0x00000010, 0x00000002, 0x00040020, 0x00000348,
+    0x00000001, 0x00000347, 0x0004003b, 0x00000348, 0x00000349, 0x00000001, 0x00040020, 0x0000034a,
+    0x00000001, 0x00000010, 0x0004002b, 0x00000006, 0x0000034f, 0x0000001e, 0x00040020, 0x00000351,
+    0x00000007, 0x00000085, 0x0004002b, 0x00000085, 0x00000353, 0x00000000, 0x00040020, 0x0000036d,
+    0x00000001, 0x00000027, 0x0004003b, 0x0000036d, 0x0000036e, 0x00000001, 0x00040020, 0x0000037c,
+    0x00000001, 0x00000007, 0x0004003b, 0x0000037c, 0x0000037d, 0x00000001, 0x00040020, 0x000003a3,
+    0x00000001, 0x0000021f, 0x0004003b, 0x000003a3, 0x000003a4, 0x00000001, 0x0004002b, 0x00000006,
+    0x000003c3, 0x00000006, 0x0004002b, 0x00000006, 0x000003c5, 0x00ffffff, 0x0004002b, 0x00000085,
+    0x000003c8, 0x4b800000, 0x00040020, 0x000003d2, 0x00000001, 0x00000006, 0x0004002b, 0x00000010,
+    0x000003dd, 0x30000000, 0x0004002b, 0x00000010, 0x000003e3, 0x0fffffff, 0x0004002b, 0x00000010,
+    0x000003f6, 0x003fffff, 0x0004002b, 0x00000010, 0x0000041c, 0x20000000, 0x0004002b, 0x00000010,
+    0x00000422, 0x000007ff, 0x0004002b, 0x00000006, 0x00000432, 0x0000000b, 0x0004002b, 0x00000006,
+    0x00000458, 0x00000016, 0x0004002b, 0x00000010, 0x0000045c, 0x000000a1, 0x0004001c, 0x0000045d,
+    0x0000021f, 0x0000045c, 0x0003001e, 0x0000045e, 0x0000045d, 0x00040020, 0x0000045f, 0x00000002,
+    0x0000045e, 0x0004003b, 0x0000045f, 0x00000460, 0x00000002, 0x00040020, 0x00000464, 0x00000002,
+    0x00000010, 0x0004002b, 0x00000010, 0x0000046e, 0x00000080, 0x0003001d, 0x00000481, 0x00000010,
+    0x0003001e, 0x00000482, 0x00000481, 0x00040020, 0x00000483, 0x00000002, 0x00000482, 0x0004003b,
+    0x00000483, 0x00000484, 0x00000002, 0x00040020, 0x000004ca, 0x00000003, 0x00000085, 0x0004003b,
+    0x000004ca, 0x000004cb, 0x00000003, 0x00040017, 0x000004cd, 0x00000010, 0x00000003, 0x00040020,
+    0x000004ce, 0x00000007, 0x000004cd, 0x00040020, 0x000004e0, 0x00000003, 0x00000340, 0x0004003b,
+    0x000004e0, 0x000004e1, 0x00000003, 0x00040017, 0x000004e3, 0x00000085, 0x00000003, 0x0004002b,
+    0x00000085, 0x000004eb, 0x437f0000, 0x00050036, 0x00000002, 0x00000004, 0x00000000, 0x00000003,
+    0x000200f8, 0x00000005, 0x0004003b, 0x00000008, 0x0000033f, 0x00000007, 0x0004003b, 0x00000011,
+    0x00000346, 0x00000007, 0x0004003b, 0x00000011, 0x0000034d, 0x00000007, 0x0004003b, 0x00000351,
+    0x00000352, 0x00000007, 0x0004003b, 0x00000011, 0x00000354, 0x00000007, 0x0004003b, 0x00000011,
+    0x00000355, 0x00000007, 0x0004003b, 0x00000008, 0x0000036f, 0x00000007, 0x0004003b, 0x00000008,
+    0x00000372, 0x00000007, 0x0004003b, 0x00000008, 0x00000375, 0x00000007, 0x0004003b, 0x00000008,
+    0x0000037e, 0x00000007, 0x0004003b, 0x00000008, 0x00000381, 0x00000007, 0x0004003b, 0x00000008,
+    0x00000383, 0x00000007, 0x0004003b, 0x00000008, 0x0000038b, 0x00000007, 0x0004003b, 0x00000008,
+    0x0000038d, 0x00000007, 0x0004003b, 0x00000008, 0x00000390, 0x00000007, 0x0004003b, 0x00000220,
+    0x0000039d, 0x00000007, 0x0004003b, 0x00000220, 0x000003a0, 0x00000007, 0x0004003b, 0x00000011,
+    0x000003ac, 0x00000007, 0x0004003b, 0x00000016, 0x000003cf, 0x00000007, 0x0004003b, 0x00000016,
+    0x000003d6, 0x00000007, 0x0004003b, 0x00000008, 0x000003e5, 0x00000007, 0x0004003b, 0x00000011,
+    0x000003e7, 0x00000007, 0x0004003b, 0x00000008, 0x000003e8, 0x00000007, 0x0004003b, 0x00000011,
+    0x000003ea, 0x00000007, 0x0004003b, 0x00000016, 0x000003f4, 0x00000007, 0x0004003b, 0x00000016,
+    0x0000040a, 0x00000007, 0x0004003b, 0x00000016, 0x0000040e, 0x00000007, 0x0004003b, 0x00000011,
+    0x00000412, 0x00000007, 0x0004003b, 0x00000011, 0x00000425, 0x00000007, 0x0004003b, 0x00000016,
+    0x00000427, 0x00000007, 0x0004003b, 0x00000011, 0x00000436, 0x00000007, 0x0004003b, 0x00000016,
+    0x00000438, 0x00000007, 0x0004003b, 0x00000016, 0x00000439, 0x00000007, 0x0004003b, 0x00000011,
+    0x0000043a, 0x00000007, 0x0004003b, 0x00000016, 0x00000442, 0x00000007, 0x0004003b, 0x00000016,
+    0x00000446, 0x00000007, 0x0004003b, 0x00000016, 0x0000044e, 0x00000007, 0x0004003b, 0x00000011,
+    0x00000456, 0x00000007, 0x0004003b, 0x00000011, 0x0000045b, 0x00000007, 0x0004003b, 0x00000011,
+    0x00000480, 0x00000007, 0x0004003b, 0x00000008, 0x000004bf, 0x00000007, 0x0004003b, 0x000004ce,
+    0x000004cf, 0x00000007, 0x0004003d, 0x00000340, 0x00000343, 0x00000342, 0x0007004f, 0x00000122,
+    0x00000344, 0x00000343, 0x00000343, 0x00000000, 0x00000001, 0x0004006e, 0x00000007, 0x00000345,
+    0x00000344, 0x0003003e, 0x0000033f, 0x00000345, 0x00050041, 0x0000034a, 0x0000034b, 0x00000349,
+    0x00000048, 0x0004003d, 0x00000010, 0x0000034c, 0x0000034b, 0x0003003e, 0x00000346, 0x0000034c,
+    0x0004003d, 0x00000010, 0x0000034e, 0x00000346, 0x000500c2, 0x00000010, 0x00000350, 0x0000034e,
+    0x0000034f, 0x0003003e, 0x0000034d, 0x00000350, 0x0003003e, 0x00000352, 0x00000353, 0x0003003e,
+    0x00000354, 0x000000bd, 0x00050041, 0x0000034a, 0x00000356, 0x00000349, 0x00000040, 0x0004003d,
+    0x00000010, 0x00000357, 0x00000356, 0x0003003e, 0x00000355, 0x00000357, 0x0004003d, 0x00000010,
+    0x00000358, 0x0000034d, 0x000500aa, 0x00000009, 0x00000359, 0x00000358, 0x00000040, 0x0004003d,
+    0x00000010, 0x0000035a, 0x00000346, 0x000500aa, 0x00000009, 0x0000035b, 0x0000035a, 0x00000040,
+    0x000500a7, 0x00000009, 0x0000035c, 0x00000359, 0x0000035b, 0x0004003d, 0x00000010, 0x0000035d,
+    0x0000034d, 0x000500aa, 0x00000009, 0x0000035e, 0x0000035d, 0x00000048, 0x000500a6, 0x00000009,
+    0x0000035f, 0x0000035c, 0x0000035e, 0x000300f7, 0x00000361, 0x00000000, 0x000400fa, 0x0000035f,
+    0x00000360, 0x00000361, 0x000200f8, 0x00000360, 0x00050041, 0x0000034a, 0x00000362, 0x00000349,
+    0x00000040, 0x0004003d, 0x00000010, 0x00000363, 0x00000362, 0x000500c2, 0x00000010, 0x00000364,
+    0x00000363, 0x00000289, 0x00050082, 0x00000010, 0x00000365, 0x000000bd, 0x00000364, 0x0003003e,
+    0x00000354, 0x00000365, 0x000200f9, 0x00000361, 0x000200f8, 0x00000361, 0x0004003d, 0x00000010,
+    0x00000366, 0x00000346, 0x000500ab, 0x00000009, 0x00000367, 0x00000366, 0x00000040, 0x0004003d,
+    0x00000010, 0x00000368, 0x0000034d, 0x000500aa, 0x00000009, 0x00000369, 0x00000368, 0x00000040,
+    0x000500a7, 0x00000009, 0x0000036a, 0x00000367, 0x00000369, 0x000300f7, 0x0000036c, 0x00000000,
+    0x000400fa, 0x0000036a, 0x0000036b, 0x000003ca, 0x000200f8, 0x0000036b, 0x0004003d, 0x00000027,
+    0x00000370, 0x0000036e, 0x0007004f, 0x00000007, 0x00000371, 0x00000370, 0x00000370, 0x00000000,
+    0x00000001, 0x0003003e, 0x0000036f, 0x00000371, 0x0004003d, 0x00000027, 0x00000373, 0x0000036e,
+    0x0007004f, 0x00000007, 0x00000374, 0x00000373, 0x00000373, 0x00000002, 0x00000003, 0x0003003e,
+    0x00000372, 0x00000374, 0x0004003d, 0x00000007, 0x00000376, 0x0000033f, 0x0003003e, 0x00000375,
+    0x00000376, 0x00070039, 0x00000009, 0x00000377, 0x0000000e, 0x0000036f, 0x00000372, 0x00000375,
+    0x000400a8, 0x00000009, 0x00000378, 0x00000377, 0x000400a8, 0x00000009, 0x00000379, 0x00000378,
+    0x000300f7, 0x0000037b, 0x00000000, 0x000400fa, 0x00000379, 0x0000037a, 0x0000037b, 0x000200f8,
+    0x0000037a, 0x0004003d, 0x00000027, 0x0000037f, 0x0000036e, 0x0007004f, 0x00000007, 0x00000380,
+    0x0000037f, 0x0000037f, 0x00000002, 0x00000003, 0x0003003e, 0x0000037e, 0x00000380, 0x0004003d,
+    0x00000007, 0x00000382, 0x0000037d, 0x0003003e, 0x00000381, 0x00000382, 0x0004003d, 0x00000007,
+    0x00000384, 0x0000033f, 0x0003003e, 0x00000383, 0x00000384, 0x00070039, 0x00000009, 0x00000385,
+    0x0000000e, 0x0000037e, 0x00000381, 0x00000383, 0x000400a8, 0x00000009, 0x00000386, 0x00000385,
+    0x000200f9, 0x0000037b, 0x000200f8, 0x0000037b, 0x000700f5, 0x00000009, 0x00000387, 0x00000378,
+    0x0000036b, 0x00000386, 0x0000037a, 0x000400a8, 0x00000009, 0x00000388, 0x00000387, 0x000300f7,
+    0x0000038a, 0x00000000, 0x000400fa, 0x00000388, 0x00000389, 0x0000038a, 0x000200f8, 0x00000389,
+    0x0004003d, 0x00000007, 0x0000038c, 0x0000037d, 0x0003003e, 0x0000038b, 0x0000038c, 0x0004003d,
+    0x00000027, 0x0000038e, 0x0000036e, 0x0007004f, 0x00000007, 0x0000038f, 0x0000038e, 0x0000038e,
+    0x00000000, 0x00000001, 0x0003003e, 0x0000038d, 0x0000038f, 0x0004003d, 0x00000007, 0x00000391,
+    0x0000033f, 0x0003003e, 0x00000390, 0x00000391, 0x00070039, 0x00000009, 0x00000392, 0x0000000e,
+    0x0000038b, 0x0000038d, 0x00000390, 0x000400a8, 0x00000009, 0x00000393, 0x00000392, 0x000200f9,
+    0x0000038a, 0x000200f8, 0x0000038a, 0x000700f5, 0x00000009, 0x00000394, 0x00000387, 0x0000037b,
+    0x00000393, 0x00000389, 0x000300f7, 0x00000396, 0x00000000, 0x000400fa, 0x00000394, 0x00000395,
+    0x00000396, 0x000200f8, 0x00000395, 0x000100fc, 0x000200f8, 0x00000396, 0x0004003d, 0x00000010,
+    0x00000398, 0x00000346, 0x000500c7, 0x00000010, 0x00000399, 0x00000398, 0x00000118, 0x000500ab,
+    0x00000009, 0x0000039a, 0x00000399, 0x00000040, 0x000300f7, 0x0000039c, 0x00000000, 0x000400fa,
+    0x0000039a, 0x0000039b, 0x0000039c, 0x000200f8, 0x0000039b, 0x0004003d, 0x00000010, 0x0000039e,
+    0x00000346, 0x000500aa, 0x00000009, 0x0000039f, 0x0000039e, 0x00000158, 0x000300f7, 0x000003a2,
+    0x00000000, 0x000400fa, 0x0000039f, 0x000003a1, 0x000003a6, 0x000200f8, 0x000003a1, 0x0004003d,
+    0x0000021f, 0x000003a5, 0x000003a4, 0x0003003e, 0x000003a0, 0x000003a5, 0x000200f9, 0x000003a2,
+    0x000200f8, 0x000003a6, 0x0004003d, 0x00000010, 0x000003a7, 0x00000346, 0x000500c2, 0x00000010,
+    0x000003a8, 0x000003a7, 0x00000057, 0x00060041, 0x00000227, 0x000003a9, 0x00000225, 0x000000b0,
+    0x000003a8, 0x0004003d, 0x0000021f, 0x000003aa, 0x000003a9, 0x0003003e, 0x000003a0, 0x000003aa,
+    0x000200f9, 0x000003a2, 0x000200f8, 0x000003a2, 0x0004003d, 0x0000021f, 0x000003ab, 0x000003a0,
+    0x0003003e, 0x0000039d, 0x000003ab, 0x00050041, 0x00000011, 0x000003ad, 0x0000039d, 0x00000118,
+    0x0004003d, 0x00000010, 0x000003ae, 0x000003ad, 0x00050041, 0x00000011, 0x000003af, 0x0000039d,
+    0x00000040, 0x0004003d, 0x00000010, 0x000003b0, 0x000003af, 0x00050041, 0x00000016, 0x000003b1,
+    0x0000033f, 0x00000040, 0x0004003d, 0x00000006, 0x000003b2, 0x000003b1, 0x00050084, 0x00000006,
+    0x000003b3, 0x00000057, 0x000003b2, 0x00050080, 0x00000006, 0x000003b4, 0x000003b3, 0x00000094,
+    0x0004007c, 0x00000010, 0x000003b5, 0x000003b4, 0x00050084, 0x00000010, 0x000003b6, 0x000003b0,
+    0x000003b5, 0x00050080, 0x00000010, 0x000003b7, 0x000003ae, 0x000003b6, 0x00050041, 0x00000011,
+    0x000003b8, 0x0000039d, 0x00000048, 0x0004003d, 0x00000010, 0x000003b9, 0x000003b8, 0x00050041,
+    0x00000016, 0x000003ba, 0x0000033f, 0x00000048, 0x0004003d, 0x00000006, 0x000003bb, 0x000003ba,
+    0x00050084, 0x00000006, 0x000003bc, 0x00000057, 0x000003bb, 0x00050080, 0x00000006, 0x000003bd,
+    0x000003bc, 0x00000094, 0x0004007c, 0x00000010, 0x000003be, 0x000003bd, 0x00050084, 0x00000010,
+    0x000003bf, 0x000003b9, 0x000003be, 0x00050080, 0x00000010, 0x000003c0, 0x000003b7, 0x000003bf,
+    0x0003003e, 0x000003ac, 0x000003c0, 0x0004003d, 0x00000010, 0x000003c1, 0x000003ac, 0x0004007c,
+    0x00000006, 0x000003c2, 0x000003c1, 0x000500c3, 0x00000006, 0x000003c4, 0x000003c2, 0x000003c3,
+    0x0008000c, 0x00000006, 0x000003c6, 0x00000001, 0x0000002d, 0x000003c4, 0x000000b0, 0x000003c5,
+    0x0004006f, 0x00000085, 0x000003c7, 0x000003c6, 0x00050088, 0x00000085, 0x000003c9, 0x000003c7,
+    0x000003c8, 0x0003003e, 0x00000352, 0x000003c9, 0x000200f9, 0x0000039c, 0x000200f8, 0x0000039c,
+    0x000200f9, 0x0000036c, 0x000200f8, 0x000003ca, 0x0004003d, 0x00000010, 0x000003cb, 0x0000034d,
+    0x000500aa, 0x00000009, 0x000003cc, 0x000003cb, 0x00000048, 0x000300f7, 0x000003ce, 0x00000000,
+    0x000400fa, 0x000003cc, 0x000003cd, 0x0000043d, 0x000200f8, 0x000003cd, 0x00050041, 0x00000016,
+    0x000003d0, 0x0000033f, 0x00000040, 0x0004003d, 0x00000006, 0x000003d1, 0x000003d0, 0x00050041,
+    0x000003d2, 0x000003d3, 0x0000037d, 0x00000040, 0x0004003d, 0x00000006, 0x000003d4, 0x000003d3,
+    0x00050082, 0x00000006, 0x000003d5, 0x000003d1, 0x000003d4, 0x0003003e, 0x000003cf, 0x000003d5,
+    0x00050041, 0x00000016, 0x000003d7, 0x0000033f, 0x00000048, 0x0004003d, 0x00000006, 0x000003d8,
+    0x000003d7, 0x00050041, 0x000003d2, 0x000003d9, 0x0000037d, 0x00000048, 0x0004003d, 0x00000006,
+    0x000003da, 0x000003d9, 0x00050082, 0x00000006, 0x000003db, 0x000003d8, 0x000003da, 0x0003003e,
+    0x000003d6, 0x000003db, 0x0004003d, 0x00000010, 0x000003dc, 0x00000346, 0x000500c7, 0x00000010,
+    0x000003de, 0x000003dc, 0x000003dd, 0x000500aa, 0x00000009, 0x000003df, 0x000003de, 0x000003dd,
+    0x000300f7, 0x000003e1, 0x00000000, 0x000400fa, 0x000003df, 0x000003e0, 0x000003ee, 0x000200f8,
+    0x000003e0, 0x0004003d, 0x00000010, 0x000003e2, 0x00000346, 0x000500c7, 0x00000010, 0x000003e4,
+    0x000003e2, 0x000003e3, 0x0004003d, 0x00000007, 0x000003e6, 0x0000033f, 0x0003003e, 0x000003e5,
+    0x000003e6, 0x0003003e, 0x000003e7, 0x000003e4, 0x0004003d, 0x00000007, 0x000003e9, 0x0000037d,
+    0x0003003e, 0x000003e8, 0x000003e9, 0x0004003d, 0x00000010, 0x000003eb, 0x00000355, 0x0003003e,
+    0x000003ea, 0x000003eb, 0x00080039, 0x00000010, 0x000003ec, 0x0000003b, 0x000003e5, 0x000003e7,
+    0x000003e8, 0x000003ea, 0x0004003d, 0x00000010, 0x000003ed, 0x000003ea, 0x0003003e, 0x00000355,
+    0x000003ed, 0x0003003e, 0x00000354, 0x000003ec, 0x000200f9, 0x000003e1, 0x000200f8, 0x000003ee,
+    0x0004003d, 0x00000010, 0x000003ef, 0x00000346, 0x000500c7, 0x00000010, 0x000003f0, 0x000003ef,
+    0x000003dd, 0x000500aa, 0x00000009, 0x000003f1, 0x000003f0, 0x00000040, 0x000300f7, 0x000003f3,
+    0x00000000, 0x000400fa, 0x000003f1, 0x000003f2, 0x00000409, 0x000200f8, 0x000003f2, 0x0004003d,
+    0x00000010, 0x000003f5, 0x00000346, 0x000500c7, 0x00000010, 0x000003f7, 0x000003f5, 0x000003f6,
+    0x0004007c, 0x00000006, 0x000003f8, 0x000003f7, 0x0003003e, 0x000003f4, 0x000003f8, 0x0004003d,
+    0x00000006, 0x000003f9, 0x000003cf, 0x0004003d, 0x00000006, 0x000003fa, 0x000003cf, 0x00050084,
+    0x00000006, 0x000003fb, 0x000003f9, 0x000003fa, 0x0004003d, 0x00000006, 0x000003fc, 0x000003d6,
+    0x0004003d, 0x00000006, 0x000003fd, 0x000003d6, 0x00050084, 0x00000006, 0x000003fe, 0x000003fc,
+    0x000003fd, 0x00050080, 0x00000006, 0x000003ff, 0x000003fb, 0x000003fe, 0x0004003d, 0x00000006,
+    0x00000400, 0x000003f4, 0x0004003d, 0x00000006, 0x00000401, 0x000003f4, 0x00050084, 0x00000006,
+    0x00000402, 0x00000400, 0x00000401, 0x0004003d, 0x00000006, 0x00000403, 0x000003f4, 0x00050080,
+    0x00000006, 0x00000404, 0x00000402, 0x00000403, 0x000500ad, 0x00000009, 0x00000405, 0x000003ff,
+    0x00000404, 0x000300f7, 0x00000407, 0x00000000, 0x000400fa, 0x00000405, 0x00000406, 0x00000407,
+    0x000200f8, 0x00000406, 0x000100fc, 0x000200f8, 0x00000407, 0x000200f9, 0x000003f3, 0x000200f8,
+    0x00000409, 0x0004003d, 0x00000006, 0x0000040b, 0x000003cf, 0x00050084, 0x00000006, 0x0000040c,
+    0x00000057, 0x0000040b, 0x00050080, 0x00000006, 0x0000040d, 0x0000040c, 0x00000094, 0x0003003e,
+    0x0000040a, 0x0000040d, 0x0004003d, 0x00000006, 0x0000040f, 0x000003d6, 0x00050084, 0x00000006,
+    0x00000410, 0x00000057, 0x0000040f, 0x00050080, 0x00000006, 0x00000411, 0x00000410, 0x00000094,
+    0x0003003e, 0x0000040e, 0x00000411, 0x0004003d, 0x00000006, 0x00000413, 0x0000040a, 0x0004003d,
+    0x00000006, 0x00000414, 0x0000040a, 0x00050084, 0x00000006, 0x00000415, 0x00000413, 0x00000414,
+    0x0004003d, 0x00000006, 0x00000416, 0x0000040e, 0x0004003d, 0x00000006, 0x00000417, 0x0000040e,
+    0x00050084, 0x00000006, 0x00000418, 0x00000416, 0x00000417, 0x00050080, 0x00000006, 0x00000419,
+    0x00000415, 0x00000418, 0x0004007c, 0x00000010, 0x0000041a, 0x00000419, 0x0003003e, 0x00000412,
+    0x0000041a, 0x0004003d, 0x00000010, 0x0000041b, 0x00000346, 0x000500c7, 0x00000010, 0x0000041d,
+    0x0000041b, 0x0000041c, 0x000500ab, 0x00000009, 0x0000041e, 0x0000041d, 0x00000040, 0x000300f7,
+    0x00000420, 0x00000000, 0x000400fa, 0x0000041e, 0x0000041f, 0x0000042d, 0x000200f8, 0x0000041f,
+    0x0004003d, 0x00000010, 0x00000421, 0x00000346, 0x000500c7, 0x00000010, 0x00000423, 0x00000421,
+    0x00000422, 0x0004007c, 0x00000006, 0x00000424, 0x00000423, 0x0004003d, 0x00000010, 0x00000426,
+    0x00000412, 0x0003003e, 0x00000425, 0x00000426, 0x0003003e, 0x00000427, 0x00000424, 0x00060039,
+    0x00000010, 0x00000428, 0x0000001a, 0x00000425, 0x00000427, 0x0004003d, 0x00000010, 0x00000429,
+    0x00000354, 0x00050084, 0x00000010, 0x0000042a, 0x00000428, 0x00000429, 0x00050080, 0x00000010,
+    0x0000042b, 0x0000042a, 0x0000029d, 0x00050086, 0x00000010, 0x0000042c, 0x0000042b, 0x000000bd,
+    0x0003003e, 0x00000354, 0x0000042c, 0x000200f9, 0x00000420, 0x000200f8, 0x0000042d, 0x0004003d,
+    0x00000010, 0x0000042e, 0x00000346, 0x000500c7, 0x00000010, 0x0000042f, 0x0000042e, 0x00000422,
+    0x0004007c, 0x00000006, 0x00000430, 0x0000042f, 0x0004003d, 0x00000010, 0x00000431, 0x00000346,
+    0x000500c2, 0x00000010, 0x00000433, 0x00000431, 0x00000432, 0x000500c7, 0x00000010, 0x00000434,
+    0x00000433, 0x00000422, 0x0004007c, 0x00000006, 0x00000435, 0x00000434, 0x0004003d, 0x00000010,
+    0x00000437, 0x00000412, 0x0003003e, 0x00000436, 0x00000437, 0x0003003e, 0x00000438, 0x00000430,
+    0x0003003e, 0x00000439, 0x00000435, 0x0004003d, 0x00000010, 0x0000043b, 0x00000354, 0x0003003e,
+    0x0000043a, 0x0000043b, 0x00080039, 0x00000010, 0x0000043c, 0x00000021, 0x00000436, 0x00000438,
+    0x00000439, 0x0000043a, 0x0003003e, 0x00000354, 0x0000043c, 0x000200f9, 0x00000420, 0x000200f8,
+    0x00000420, 0x000200f9, 0x000003f3, 0x000200f8, 0x000003f3, 0x000200f9, 0x000003e1, 0x000200f8,
+    0x000003e1, 0x000200f9, 0x000003ce, 0x000200f8, 0x0000043d, 0x0004003d, 0x00000010, 0x0000043e,
+    0x0000034d, 0x000500aa, 0x00000009, 0x0000043f, 0x0000043e, 0x00000118, 0x000300f7, 0x00000441,
+    0x00000000, 0x000400fa, 0x0000043f, 0x00000440, 0x00000441, 0x000200f8, 0x00000440, 0x0004003d,
+    0x00000010, 0x00000443, 0x00000346, 0x000500c7, 0x00000010, 0x00000444, 0x00000443, 0x000003f6,
+    0x0004007c, 0x00000006, 0x00000445, 0x00000444, 0x0003003e, 0x00000442, 0x00000445, 0x00050041,
+    0x00000016, 0x00000447, 0x0000033f, 0x00000040, 0x0004003d, 0x00000006, 0x00000448, 0x00000447,
+    0x00050041, 0x000003d2, 0x00000449, 0x0000037d, 0x00000040, 0x0004003d, 0x00000006, 0x0000044a,
+    0x00000449, 0x00050082, 0x00000006, 0x0000044b, 0x00000448, 0x0000044a, 0x0004003d, 0x00000006,
+    0x0000044c, 0x00000442, 0x00050087, 0x00000006, 0x0000044d, 0x0000044b, 0x0000044c, 0x0003003e,
+    0x00000446, 0x0000044d, 0x00050041, 0x00000016, 0x0000044f, 0x0000033f, 0x00000048, 0x0004003d,
+    0x00000006, 0x00000450, 0x0000044f, 0x00050041, 0x000003d2, 0x00000451, 0x0000037d, 0x00000048,
+    0x0004003d, 0x00000006, 0x00000452, 0x00000451, 0x00050082, 0x00000006, 0x00000453, 0x00000450,
+    0x00000452, 0x0004003d, 0x00000006, 0x00000454, 0x00000442, 0x00050087, 0x00000006, 0x00000455,
+    0x00000453, 0x00000454, 0x0003003e, 0x0000044e, 0x00000455, 0x0004003d, 0x00000010, 0x00000457,
+    0x00000346, 0x000500c2, 0x00000010, 0x00000459, 0x00000457, 0x00000458, 0x000500c7, 0x00000010,
+    0x0000045a, 0x00000459, 0x000000bd, 0x0003003e, 0x00000456, 0x0000045a, 0x0004003d, 0x00000010,
+    0x00000461, 0x00000456, 0x0004003d, 0x00000006, 0x00000462, 0x0000044e, 0x000500c3, 0x00000006,
+    0x00000463, 0x00000462, 0x00000057, 0x00070041, 0x00000464, 0x00000465, 0x00000460, 0x000000b0,
+    0x00000461, 0x00000463, 0x0004003d, 0x00000010, 0x00000466, 0x00000465, 0x0004003d, 0x00000006,
+    0x00000467, 0x0000044e, 0x000500c7, 0x00000006, 0x00000468, 0x00000467, 0x00000105, 0x0004007c,
+    0x00000010, 0x00000469, 0x00000468, 0x00050084, 0x00000010, 0x0000046a, 0x00000469, 0x00000283,
+    0x000500c2, 0x00000010, 0x0000046b, 0x00000466, 0x0000046a, 0x000500c7, 0x00000010, 0x0000046c,
+    0x0000046b, 0x000000bd, 0x0003003e, 0x0000045b, 0x0000046c, 0x0004003d, 0x00000010, 0x0000046d,
+    0x0000045b, 0x0004003d, 0x00000006, 0x0000046f, 0x00000446, 0x0004007c, 0x00000010, 0x00000470,
+    0x0000046f, 0x000500c2, 0x00000010, 0x00000471, 0x0000046e, 0x00000470, 0x000500c7, 0x00000010,
+    0x00000472, 0x0000046d, 0x00000471, 0x000500aa, 0x00000009, 0x00000473, 0x00000472, 0x00000040,
+    0x000300f7, 0x00000475, 0x00000000, 0x000400fa, 0x00000473, 0x00000474, 0x00000475, 0x000200f8,
+    0x00000474, 0x000100fc, 0x000200f8, 0x00000475, 0x000200f9, 0x00000441, 0x000200f8, 0x00000441,
+    0x000200f9, 0x000003ce, 0x000200f8, 0x000003ce, 0x000200f9, 0x0000036c, 0x000200f8, 0x0000036c,
+    0x0004003d, 0x00000010, 0x00000477, 0x00000354, 0x000500aa, 0x00000009, 0x00000478, 0x00000477,
+    0x00000040, 0x000300f7, 0x0000047a, 0x00000000, 0x000400fa, 0x00000478, 0x00000479, 0x0000047a,
+    0x000200f8, 0x00000479, 0x000100fc, 0x000200f8, 0x0000047a, 0x0004003d, 0x00000010, 0x0000047c,
+    0x0000034d, 0x000500aa, 0x00000009, 0x0000047d, 0x0000047c, 0x00000158, 0x000300f7, 0x0000047f,
+    0x00000000, 0x000400fa, 0x0000047d, 0x0000047e, 0x0000047f, 0x000200f8, 0x0000047e, 0x00050041,
+    0x0000034a, 0x00000485, 0x00000349, 0x00000040, 0x0004003d, 0x00000010, 0x00000486, 0x00000485,
+    0x00050041, 0x00000016, 0x00000487, 0x0000033f, 0x00000048, 0x0004003d, 0x00000006, 0x00000488,
+    0x00000487, 0x00050041, 0x000003d2, 0x00000489, 0x0000037d, 0x00000048, 0x0004003d, 0x00000006,
+    0x0000048a, 0x00000489, 0x00050082, 0x00000006, 0x0000048b, 0x00000488, 0x0000048a, 0x0004007c,
+    0x00000010, 0x0000048c, 0x0000048b, 0x0004003d, 0x00000010, 0x0000048d, 0x00000346, 0x000500c7,
+    0x00000010, 0x0000048e, 0x0000048d, 0x000003f6, 0x00050084, 0x00000010, 0x0000048f, 0x0000048c,
+    0x0000048e, 0x00050080, 0x00000010, 0x00000490, 0x00000486, 0x0000048f, 0x00050041, 0x00000016,
+    0x00000491, 0x0000033f, 0x00000040, 0x0004003d, 0x00000006, 0x00000492, 0x00000491, 0x00050041,
+    0x000003d2, 0x00000493, 0x0000037d, 0x00000040, 0x0004003d, 0x00000006, 0x00000494, 0x00000493,
+    0x00050082, 0x00000006, 0x00000495, 0x00000492, 0x00000494, 0x0004007c, 0x00000010, 0x00000496,
+    0x00000495, 0x00050080, 0x00000010, 0x00000497, 0x00000490, 0x00000496, 0x00060041, 0x00000464,
+    0x00000498, 0x00000484, 0x000000b0, 0x00000497, 0x0004003d, 0x00000010, 0x00000499, 0x00000498,
+    0x0003003e, 0x00000480, 0x00000499, 0x0004003d, 0x00000010, 0x0000049a, 0x00000480, 0x000500c2,
+    0x00000010, 0x0000049b, 0x0000049a, 0x00000289, 0x0003003e, 0x00000354, 0x0000049b, 0x0004003d,
+    0x00000010, 0x0000049c, 0x00000346, 0x000500c7, 0x00000010, 0x0000049d, 0x0000049c, 0x0000041c,
+    0x000500ab, 0x00000009, 0x0000049e, 0x0000049d, 0x00000040, 0x000300f7, 0x000004a0, 0x00000000,
+    0x000400fa, 0x0000049e, 0x0000049f, 0x000004a6, 0x000200f8, 0x0000049f, 0x0004003d, 0x00000010,
+    0x000004a1, 0x00000354, 0x000500aa, 0x00000009, 0x000004a2, 0x000004a1, 0x00000040, 0x000300f7,
+    0x000004a4, 0x00000000, 0x000400fa, 0x000004a2, 0x000004a3, 0x000004a4, 0x000200f8, 0x000004a3,
+    0x000100fc, 0x000200f8, 0x000004a4, 0x000200f9, 0x000004a0, 0x000200f8, 0x000004a6, 0x0004003d,
+    0x00000010, 0x000004a7, 0x00000354, 0x000500b0, 0x00000009, 0x000004a8, 0x000004a7, 0x0000046e,
+    0x000300f7, 0x000004aa, 0x00000000, 0x000400fa, 0x000004a8, 0x000004a9, 0x000004aa, 0x000200f8,
+    0x000004a9, 0x000100fc, 0x000200f8, 0x000004aa, 0x0003003e, 0x00000354, 0x000000bd, 0x000200f9,
+    0x000004a0, 0x000200f8, 0x000004a0, 0x0004003d, 0x00000010, 0x000004ac, 0x00000480, 0x0003003e,
+    0x00000355, 0x000004ac, 0x000200f9, 0x0000047f, 0x000200f8, 0x0000047f, 0x00050041, 0x00000126,
+    0x000004ad, 0x00000125, 0x00000057, 0x0004003d, 0x00000006, 0x000004ae, 0x000004ad, 0x000500ad,
+    0x00000009, 0x000004af, 0x000004ae, 0x000000b0, 0x000300f7, 0x000004b1, 0x00000000, 0x000400fa,
+    0x000004af, 0x000004b0, 0x000004b1, 0x000200f8, 0x000004b0, 0x0004003d, 0x00000010, 0x000004b2,
+    0x0000034d, 0x000500aa, 0x00000009, 0x000004b3, 0x000004b2, 0x00000040, 0x000300f7, 0x000004b5,
+    0x00000000, 0x000400fa, 0x000004b3, 0x000004b4, 0x000004b5, 0x000200f8, 0x000004b4, 0x0004003d,
+    0x00000010, 0x000004b6, 0x00000346, 0x000500c7, 0x00000010, 0x000004b7, 0x000004b6, 0x00000118,
+    0x000500ab, 0x00000009, 0x000004b8, 0x000004b7, 0x00000040, 0x000200f9, 0x000004b5, 0x000200f8,
+    0x000004b5, 0x000700f5, 0x00000009, 0x000004b9, 0x000004b3, 0x000004b0, 0x000004b8, 0x000004b4,
+    0x000400a8, 0x00000009, 0x000004ba, 0x000004b9, 0x000200f9, 0x000004b1, 0x000200f8, 0x000004b1,
+    0x000700f5, 0x00000009, 0x000004bb, 0x000004af, 0x0000047f, 0x000004ba, 0x000004b5, 0x000300f7,
+    0x000004bd, 0x00000000, 0x000400fa, 0x000004bb, 0x000004bc, 0x000004bd, 0x000200f8, 0x000004bc,
+    0x0004003d, 0x00000010, 0x000004be, 0x00000354, 0x0004003d, 0x00000007, 0x000004c0, 0x0000033f,
+    0x0003003e, 0x000004bf, 0x000004c0, 0x00050039, 0x00000010, 0x000004c1, 0x00000025, 0x000004bf,
+    0x00050084, 0x00000010, 0x000004c2, 0x000004be, 0x000004c1, 0x00050080, 0x00000010, 0x000004c3,
+    0x000004c2, 0x0000029d, 0x00050086, 0x00000010, 0x000004c4, 0x000004c3, 0x000000bd, 0x0003003e,
+    0x00000354, 0x000004c4, 0x0004003d, 0x00000010, 0x000004c5, 0x00000354, 0x000500aa, 0x00000009,
+    0x000004c6, 0x000004c5, 0x00000040, 0x000300f7, 0x000004c8, 0x00000000, 0x000400fa, 0x000004c6,
+    0x000004c7, 0x000004c8, 0x000200f8, 0x000004c7, 0x000100fc, 0x000200f8, 0x000004c8, 0x000200f9,
+    0x000004bd, 0x000200f8, 0x000004bd, 0x0004003d, 0x00000085, 0x000004cc, 0x00000352, 0x0003003e,
+    0x000004cb, 0x000004cc, 0x0004003d, 0x00000010, 0x000004d0, 0x00000355, 0x000500c2, 0x00000010,
+    0x000004d1, 0x000004d0, 0x00000055, 0x000500c7, 0x00000010, 0x000004d2, 0x000004d1, 0x000000bd,
+    0x0004003d, 0x00000010, 0x000004d3, 0x00000355, 0x000500c2, 0x00000010, 0x000004d4, 0x000004d3,
+    0x000001de, 0x000500c7, 0x00000010, 0x000004d5, 0x000004d4, 0x000000bd, 0x0004003d, 0x00000010,
+    0x000004d6, 0x00000355, 0x000500c7, 0x00000010, 0x000004d7, 0x000004d6, 0x000000bd, 0x00060050,
+    0x000004cd, 0x000004d8, 0x000004d2, 0x000004d5, 0x000004d7, 0x0004003d, 0x00000010, 0x000004d9,
+    0x00000354, 0x00060050, 0x000004cd, 0x000004da, 0x000004d9, 0x000004d9, 0x000004d9, 0x00050084,
+    0x000004cd, 0x000004db, 0x000004d8, 0x000004da, 0x00060050, 0x000004cd, 0x000004dc, 0x0000029d,
+    0x0000029d, 0x0000029d, 0x00050080, 0x000004cd, 0x000004dd, 0x000004db, 0x000004dc, 0x00060050,
+    0x000004cd, 0x000004de, 0x000000bd, 0x000000bd, 0x000000bd, 0x00050086, 0x000004cd, 0x000004df,
+    0x000004dd, 0x000004de, 0x0003003e, 0x000004cf, 0x000004df, 0x0004003d, 0x000004cd, 0x000004e2,
+    0x000004cf, 0x00040070, 0x000004e3, 0x000004e4, 0x000004e2, 0x0004003d, 0x00000010, 0x000004e5,
+    0x00000354, 0x00040070, 0x00000085, 0x000004e6, 0x000004e5, 0x00050051, 0x00000085, 0x000004e7,
+    0x000004e4, 0x00000000, 0x00050051, 0x00000085, 0x000004e8, 0x000004e4, 0x00000001, 0x00050051,
+    0x00000085, 0x000004e9, 0x000004e4, 0x00000002, 0x00070050, 0x00000340, 0x000004ea, 0x000004e7,
+    0x000004e8, 0x000004e9, 0x000004e6, 0x00070050, 0x00000340, 0x000004ec, 0x000004eb, 0x000004eb,
+    0x000004eb, 0x000004eb, 0x00050088, 0x00000340, 0x000004ed, 0x000004ea, 0x000004ec, 0x0003003e,
+    0x000004e1, 0x000004ed, 0x000100fd, 0x00010038, 0x00050036, 0x00000009, 0x0000000e, 0x00000000,
     0x0000000a, 0x00030037, 0x00000008, 0x0000000b, 0x00030037, 0x00000008, 0x0000000c, 0x00030037,
-    0x00000008, 0x0000000d, 0x000200f8, 0x0000000f, 0x0004003b, 0x00000028, 0x00000029, 0x00000007,
-    0x0004003b, 0x00000028, 0x00000031, 0x00000007, 0x0004003b, 0x00000028, 0x00000039, 0x00000007,
-    0x00050041, 0x00000016, 0x0000002b, 0x0000000c, 0x0000002a, 0x0004003d, 0x00000006, 0x0000002c,
-    0x0000002b, 0x00050041, 0x00000016, 0x0000002d, 0x0000000b, 0x0000002a, 0x0004003d, 0x00000006,
-    0x0000002e, 0x0000002d, 0x00050082, 0x00000006, 0x0000002f, 0x0000002c, 0x0000002e, 0x00040072,
-    0x00000027, 0x00000030, 0x0000002f, 0x0003003e, 0x00000029, 0x00000030, 0x00050041, 0x00000016,
-    0x00000033, 0x0000000c, 0x00000032, 0x0004003d, 0x00000006, 0x00000034, 0x00000033, 0x00050041,
-    0x00000016, 0x00000035, 0x0000000b, 0x00000032, 0x0004003d, 0x00000006, 0x00000036, 0x00000035,
-    0x00050082, 0x00000006, 0x00000037, 0x00000034, 0x00000036, 0x00040072, 0x00000027, 0x00000038,
-    0x00000037, 0x0003003e, 0x00000031, 0x00000038, 0x0004003d, 0x00000027, 0x0000003a, 0x00000029,
-    0x00050041, 0x00000016, 0x0000003c, 0x0000000d, 0x00000032, 0x0004003d, 0x00000006, 0x0000003d,
-    0x0000003c, 0x00050084, 0x00000006, 0x0000003e, 0x0000003b, 0x0000003d, 0x00050080, 0x00000006,
-    0x00000040, 0x0000003e, 0x0000003f, 0x00050041, 0x00000016, 0x00000042, 0x0000000b, 0x00000032,
-    0x0004003d, 0x00000006, 0x00000043, 0x00000042, 0x00050084, 0x00000006, 0x00000044, 0x00000041,
-    0x00000043, 0x00050082, 0x00000006, 0x00000045, 0x00000040, 0x00000044, 0x00040072, 0x00000027,
-    0x00000046, 0x00000045, 0x00050084, 0x00000027, 0x00000047, 0x0000003a, 0x00000046, 0x0004003d,
-    0x00000027, 0x00000048, 0x00000031, 0x00050041, 0x00000016, 0x00000049, 0x0000000d, 0x0000002a,
-    0x0004003d, 0x00000006, 0x0000004a, 0x00000049, 0x00050084, 0x00000006, 0x0000004b, 0x0000003b,
-    0x0000004a, 0x00050080, 0x00000006, 0x0000004c, 0x0000004b, 0x0000003f, 0x00050041, 0x00000016,
-    0x0000004d, 0x0000000b, 0x0000002a, 0x0004003d, 0x00000006, 0x0000004e, 0x0000004d, 0x00050084,
-    0x00000006, 0x0000004f, 0x00000041, 0x0000004e, 0x00050082, 0x00000006, 0x00000050, 0x0000004c,
-    0x0000004f, 0x00040072, 0x00000027, 0x00000051, 0x00000050, 0x00050084, 0x00000027, 0x00000052,
-    0x00000048, 0x00000051, 0x00050082, 0x00000027, 0x00000053, 0x00000047, 0x00000052, 0x0003003e,
-    0x00000039, 0x00000053, 0x0004003d, 0x00000027, 0x00000054, 0x00000039, 0x000500ad, 0x00000009,
-    0x00000056, 0x00000054, 0x00000055, 0x000400a8, 0x00000009, 0x00000057, 0x00000056, 0x000300f7,
-    0x00000059, 0x00000000, 0x000400fa, 0x00000057, 0x00000058, 0x00000059, 0x000200f8, 0x00000058,
-    0x0004003d, 0x00000027, 0x0000005a, 0x00000039, 0x000500aa, 0x00000009, 0x0000005b, 0x0000005a,
-    0x00000055, 0x000300f7, 0x0000005d, 0x00000000, 0x000400fa, 0x0000005b, 0x0000005c, 0x0000005d,
-    0x000200f8, 0x0000005c, 0x0004003d, 0x00000027, 0x0000005e, 0x00000031, 0x000500ad, 0x00000009,
-    0x0000005f, 0x0000005e, 0x00000055, 0x000400a8, 0x00000009, 0x00000060, 0x0000005f, 0x000300f7,
-    0x00000062, 0x00000000, 0x000400fa, 0x00000060, 0x00000061, 0x00000062, 0x000200f8, 0x00000061,
-    0x0004003d, 0x00000027, 0x00000063, 0x00000031, 0x000500aa, 0x00000009, 0x00000064, 0x00000063,
-    0x00000055, 0x0004003d, 0x00000027, 0x00000065, 0x00000029, 0x000500b1, 0x00000009, 0x00000066,
-    0x00000065, 0x00000055, 0x000500a7, 0x00000009, 0x00000067, 0x00000064, 0x00000066, 0x000200f9,
-    0x00000062, 0x000200f8, 0x00000062, 0x000700f5, 0x00000009, 0x00000068, 0x0000005f, 0x0000005c,
-    0x00000067, 0x00000061, 0x000200f9, 0x0000005d, 0x000200f8, 0x0000005d, 0x000700f5, 0x00000009,
-    0x00000069, 0x0000005b, 0x00000058, 0x00000068, 0x00000062, 0x000200f9, 0x00000059, 0x000200f8,
-    0x00000059, 0x000700f5, 0x00000009, 0x0000006a, 0x00000056, 0x0000000f, 0x00000069, 0x0000005d,
-    0x000200fe, 0x0000006a, 0x00010038, 0x00050036, 0x00000010, 0x00000014, 0x00000000, 0x00000012,
-    0x00030037, 0x00000011, 0x00000013, 0x000200f8, 0x00000015, 0x0004003b, 0x00000011, 0x0000006d,
-    0x00000007, 0x0004003d, 0x00000010, 0x0000006e, 0x00000013, 0x00040070, 0x0000006f, 0x00000070,
-    0x0000006e, 0x0006000c, 0x0000006f, 0x00000071, 0x00000001, 0x0000001f, 0x00000070, 0x0004006d,
-    0x00000010, 0x00000072, 0x00000071, 0x0003003e, 0x0000006d, 0x00000072, 0x000200f9, 0x00000073,
-    0x000200f8, 0x00000073, 0x000400f6, 0x00000075, 0x00000076, 0x00000000, 0x000200f9, 0x00000077,
-    0x000200f8, 0x00000077, 0x0004003d, 0x00000010, 0x00000078, 0x0000006d, 0x0004003d, 0x00000010,
-    0x00000079, 0x0000006d, 0x00050084, 0x00000010, 0x0000007a, 0x00000078, 0x00000079, 0x0004003d,
-    0x00000010, 0x0000007b, 0x00000013, 0x000500ac, 0x00000009, 0x0000007c, 0x0000007a, 0x0000007b,
-    0x000400fa, 0x0000007c, 0x00000074, 0x00000075, 0x000200f8, 0x00000074, 0x0004003d, 0x00000010,
-    0x0000007d, 0x0000006d, 0x00050082, 0x00000010, 0x0000007f, 0x0000007d, 0x0000007e, 0x0003003e,
-    0x0000006d, 0x0000007f, 0x000200f9, 0x00000076, 0x000200f8, 0x00000076, 0x000200f9, 0x00000073,
-    0x000200f8, 0x00000075, 0x000200f9, 0x00000080, 0x000200f8, 0x00000080, 0x000400f6, 0x00000082,
-    0x00000083, 0x00000000, 0x000200f9, 0x00000084, 0x000200f8, 0x00000084, 0x0004003d, 0x00000010,
-    0x00000085, 0x0000006d, 0x00050080, 0x00000010, 0x00000086, 0x00000085, 0x00000032, 0x0004003d,
-    0x00000010, 0x00000087, 0x0000006d, 0x00050080, 0x00000010, 0x00000088, 0x00000087, 0x00000032,
-    0x00050084, 0x00000010, 0x00000089, 0x00000086, 0x00000088, 0x0004003d, 0x00000010, 0x0000008a,
-    0x00000013, 0x000500b2, 0x00000009, 0x0000008b, 0x00000089, 0x0000008a, 0x000400fa, 0x0000008b,
-    0x00000081, 0x00000082, 0x000200f8, 0x00000081, 0x0004003d, 0x00000010, 0x0000008c, 0x0000006d,
-    0x00050080, 0x00000010, 0x0000008d, 0x0000008c, 0x0000007e, 0x0003003e, 0x0000006d, 0x0000008d,
-    0x000200f9, 0x00000083, 0x000200f8, 0x00000083, 0x000200f9, 0x00000080, 0x000200f8, 0x00000082,
-    0x0004003d, 0x00000010, 0x0000008e, 0x0000006d, 0x000200fe, 0x0000008e, 0x00010038, 0x00050036,
+    0x00000008, 0x0000000d, 0x000200f8, 0x0000000f, 0x0004003b, 0x0000003e, 0x0000003f, 0x00000007,
+    0x0004003b, 0x0000003e, 0x00000047, 0x00000007, 0x0004003b, 0x0000003e, 0x0000004f, 0x00000007,
+    0x00050041, 0x00000016, 0x00000041, 0x0000000c, 0x00000040, 0x0004003d, 0x00000006, 0x00000042,
+    0x00000041, 0x00050041, 0x00000016, 0x00000043, 0x0000000b, 0x00000040, 0x0004003d, 0x00000006,
+    0x00000044, 0x00000043, 0x00050082, 0x00000006, 0x00000045, 0x00000042, 0x00000044, 0x00040072,
+    0x0000003d, 0x00000046, 0x00000045, 0x0003003e, 0x0000003f, 0x00000046, 0x00050041, 0x00000016,
+    0x00000049, 0x0000000c, 0x00000048, 0x0004003d, 0x00000006, 0x0000004a, 0x00000049, 0x00050041,
+    0x00000016, 0x0000004b, 0x0000000b, 0x00000048, 0x0004003d, 0x00000006, 0x0000004c, 0x0000004b,
+    0x00050082, 0x00000006, 0x0000004d, 0x0000004a, 0x0000004c, 0x00040072, 0x0000003d, 0x0000004e,
+    0x0000004d, 0x0003003e, 0x00000047, 0x0000004e, 0x0004003d, 0x0000003d, 0x00000050, 0x0000003f,
+    0x00050041, 0x00000016, 0x00000052, 0x0000000d, 0x00000048, 0x0004003d, 0x00000006, 0x00000053,
+    0x00000052, 0x00050084, 0x00000006, 0x00000054, 0x00000051, 0x00000053, 0x00050080, 0x00000006,
+    0x00000056, 0x00000054, 0x00000055, 0x00050041, 0x00000016, 0x00000058, 0x0000000b, 0x00000048,
+    0x0004003d, 0x00000006, 0x00000059, 0x00000058, 0x00050084, 0x00000006, 0x0000005a, 0x00000057,
+    0x00000059, 0x00050082, 0x00000006, 0x0000005b, 0x00000056, 0x0000005a, 0x00040072, 0x0000003d,
+    0x0000005c, 0x0000005b, 0x00050084, 0x0000003d, 0x0000005d, 0x00000050, 0x0000005c, 0x0004003d,
+    0x0000003d, 0x0000005e, 0x00000047, 0x00050041, 0x00000016, 0x0000005f, 0x0000000d, 0x00000040,
+    0x0004003d, 0x00000006, 0x00000060, 0x0000005f, 0x00050084, 0x00000006, 0x00000061, 0x00000051,
+    0x00000060, 0x00050080, 0x00000006, 0x00000062, 0x00000061, 0x00000055, 0x00050041, 0x00000016,
+    0x00000063, 0x0000000b, 0x00000040, 0x0004003d, 0x00000006, 0x00000064, 0x00000063, 0x00050084,
+    0x00000006, 0x00000065, 0x00000057, 0x00000064, 0x00050082, 0x00000006, 0x00000066, 0x00000062,
+    0x00000065, 0x00040072, 0x0000003d, 0x00000067, 0x00000066, 0x00050084, 0x0000003d, 0x00000068,
+    0x0000005e, 0x00000067, 0x00050082, 0x0000003d, 0x00000069, 0x0000005d, 0x00000068, 0x0003003e,
+    0x0000004f, 0x00000069, 0x0004003d, 0x0000003d, 0x0000006a, 0x0000004f, 0x000500ad, 0x00000009,
+    0x0000006c, 0x0000006a, 0x0000006b, 0x000400a8, 0x00000009, 0x0000006d, 0x0000006c, 0x000300f7,
+    0x0000006f, 0x00000000, 0x000400fa, 0x0000006d, 0x0000006e, 0x0000006f, 0x000200f8, 0x0000006e,
+    0x0004003d, 0x0000003d, 0x00000070, 0x0000004f, 0x000500aa, 0x00000009, 0x00000071, 0x00000070,
+    0x0000006b, 0x000300f7, 0x00000073, 0x00000000, 0x000400fa, 0x00000071, 0x00000072, 0x00000073,
+    0x000200f8, 0x00000072, 0x0004003d, 0x0000003d, 0x00000074, 0x00000047, 0x000500ad, 0x00000009,
+    0x00000075, 0x00000074, 0x0000006b, 0x000400a8, 0x00000009, 0x00000076, 0x00000075, 0x000300f7,
+    0x00000078, 0x00000000, 0x000400fa, 0x00000076, 0x00000077, 0x00000078, 0x000200f8, 0x00000077,
+    0x0004003d, 0x0000003d, 0x00000079, 0x00000047, 0x000500aa, 0x00000009, 0x0000007a, 0x00000079,
+    0x0000006b, 0x0004003d, 0x0000003d, 0x0000007b, 0x0000003f, 0x000500b1, 0x00000009, 0x0000007c,
+    0x0000007b, 0x0000006b, 0x000500a7, 0x00000009, 0x0000007d, 0x0000007a, 0x0000007c, 0x000200f9,
+    0x00000078, 0x000200f8, 0x00000078, 0x000700f5, 0x00000009, 0x0000007e, 0x00000075, 0x00000072,
+    0x0000007d, 0x00000077, 0x000200f9, 0x00000073, 0x000200f8, 0x00000073, 0x000700f5, 0x00000009,
+    0x0000007f, 0x00000071, 0x0000006e, 0x0000007e, 0x00000078, 0x000200f9, 0x0000006f, 0x000200f8,
+    0x0000006f, 0x000700f5, 0x00000009, 0x00000080, 0x0000006c, 0x0000000f, 0x0000007f, 0x00000073,
+    0x000200fe, 0x00000080, 0x00010038, 0x00050036, 0x00000010, 0x00000014, 0x00000000, 0x00000012,
+    0x00030037, 0x00000011, 0x00000013, 0x000200f8, 0x00000015, 0x0004003b, 0x00000011, 0x00000083,
+    0x00000007, 0x0004003d, 0x00000010, 0x00000084, 0x00000013, 0x00040070, 0x00000085, 0x00000086,
+    0x00000084, 0x0006000c, 0x00000085, 0x00000087, 0x00000001, 0x0000001f, 0x00000086, 0x0004006d,
+    0x00000010, 0x00000088, 0x00000087, 0x0003003e, 0x00000083, 0x00000088, 0x000200f9, 0x00000089,
+    0x000200f8, 0x00000089, 0x000400f6, 0x0000008b, 0x0000008c, 0x00000000, 0x000200f9, 0x0000008d,
+    0x000200f8, 0x0000008d, 0x0004003d, 0x00000010, 0x0000008e, 0x00000083, 0x0004003d, 0x00000010,
+    0x0000008f, 0x00000083, 0x00050084, 0x00000010, 0x00000090, 0x0000008e, 0x0000008f, 0x0004003d,
+    0x00000010, 0x00000091, 0x00000013, 0x000500ac, 0x00000009, 0x00000092, 0x00000090, 0x00000091,
+    0x000400fa, 0x00000092, 0x0000008a, 0x0000008b, 0x000200f8, 0x0000008a, 0x0004003d, 0x00000010,
+    0x00000093, 0x00000083, 0x00050082, 0x00000010, 0x00000095, 0x00000093, 0x00000094, 0x0003003e,
+    0x00000083, 0x00000095, 0x000200f9, 0x0000008c, 0x000200f8, 0x0000008c, 0x000200f9, 0x00000089,
+    0x000200f8, 0x0000008b, 0x000200f9, 0x00000096, 0x000200f8, 0x00000096, 0x000400f6, 0x00000098,
+    0x00000099, 0x00000000, 0x000200f9, 0x0000009a, 0x000200f8, 0x0000009a, 0x0004003d, 0x00000010,
+    0x0000009b, 0x00000083, 0x00050080, 0x00000010, 0x0000009c, 0x0000009b, 0x00000048, 0x0004003d,
+    0x00000010, 0x0000009d, 0x00000083, 0x00050080, 0x00000010, 0x0000009e, 0x0000009d, 0x00000048,
+    0x00050084, 0x00000010, 0x0000009f, 0x0000009c, 0x0000009e, 0x0004003d, 0x00000010, 0x000000a0,
+    0x00000013, 0x000500b2, 0x00000009, 0x000000a1, 0x0000009f, 0x000000a0, 0x000400fa, 0x000000a1,
+    0x00000097, 0x00000098, 0x000200f8, 0x00000097, 0x0004003d, 0x00000010, 0x000000a2, 0x00000083,
+    0x00050080, 0x00000010, 0x000000a3, 0x000000a2, 0x00000094, 0x0003003e, 0x00000083, 0x000000a3,
+    0x000200f9, 0x00000099, 0x000200f8, 0x00000099, 0x000200f9, 0x00000096, 0x000200f8, 0x00000098,
+    0x0004003d, 0x00000010, 0x000000a4, 0x00000083, 0x000200fe, 0x000000a4, 0x00010038, 0x00050036,
     0x00000010, 0x0000001a, 0x00000000, 0x00000017, 0x00030037, 0x00000011, 0x00000018, 0x00030037,
-    0x00000016, 0x00000019, 0x000200f8, 0x0000001b, 0x0004003b, 0x00000016, 0x00000091, 0x00000007,
-    0x0004003b, 0x00000016, 0x00000095, 0x00000007, 0x0004003b, 0x00000016, 0x000000b2, 0x00000007,
-    0x0004003b, 0x00000011, 0x000000bb, 0x00000007, 0x0004003d, 0x00000006, 0x00000092, 0x00000019,
-    0x00050084, 0x00000006, 0x00000093, 0x00000041, 0x00000092, 0x00050082, 0x00000006, 0x00000094,
-    0x00000093, 0x0000007e, 0x0003003e, 0x00000091, 0x00000094, 0x0004003d, 0x00000006, 0x00000096,
-    0x00000019, 0x00050084, 0x00000006, 0x00000097, 0x00000041, 0x00000096, 0x00050080, 0x00000006,
-    0x00000098, 0x00000097, 0x0000007e, 0x0003003e, 0x00000095, 0x00000098, 0x0004003d, 0x00000006,
-    0x00000099, 0x00000091, 0x000500af, 0x00000009, 0x0000009b, 0x00000099, 0x0000009a, 0x000300f7,
-    0x0000009d, 0x00000000, 0x000400fa, 0x0000009b, 0x0000009c, 0x0000009d, 0x000200f8, 0x0000009c,
-    0x0004003d, 0x00000010, 0x0000009e, 0x00000018, 0x0004003d, 0x00000006, 0x0000009f, 0x00000091,
-    0x0004003d, 0x00000006, 0x000000a0, 0x00000091, 0x00050084, 0x00000006, 0x000000a1, 0x0000009f,
-    0x000000a0, 0x0004007c, 0x00000010, 0x000000a2, 0x000000a1, 0x000500b2, 0x00000009, 0x000000a3,
-    0x0000009e, 0x000000a2, 0x000200f9, 0x0000009d, 0x000200f8, 0x0000009d, 0x000700f5, 0x00000009,
-    0x000000a4, 0x0000009b, 0x0000001b, 0x000000a3, 0x0000009c, 0x000300f7, 0x000000a6, 0x00000000,
-    0x000400fa, 0x000000a4, 0x000000a5, 0x000000a6, 0x000200f8, 0x000000a5, 0x000200fe, 0x000000a7,
-    0x000200f8, 0x000000a6, 0x0004003d, 0x00000010, 0x000000a9, 0x00000018, 0x0004003d, 0x00000006,
-    0x000000aa, 0x00000095, 0x0004003d, 0x00000006, 0x000000ab, 0x00000095, 0x00050084, 0x00000006,
-    0x000000ac, 0x000000aa, 0x000000ab, 0x0004007c, 0x00000010, 0x000000ad, 0x000000ac, 0x000500ae,
-    0x00000009, 0x000000ae, 0x000000a9, 0x000000ad, 0x000300f7, 0x000000b0, 0x00000000, 0x000400fa,
-    0x000000ae, 0x000000af, 0x000000b0, 0x000200f8, 0x000000af, 0x000200fe, 0x0000002a, 0x000200f8,
-    0x000000b0, 0x0004003d, 0x00000006, 0x000000b3, 0x00000019, 0x00050084, 0x00000006, 0x000000b4,
-    0x00000041, 0x000000b3, 0x00050080, 0x00000006, 0x000000b5, 0x000000b4, 0x0000007e, 0x00050084,
-    0x00000006, 0x000000b7, 0x000000b5, 0x000000b6, 0x0004003d, 0x00000010, 0x000000b8, 0x00000018,
-    0x00050084, 0x00000010, 0x000000ba, 0x000000b8, 0x000000b9, 0x0003003e, 0x000000bb, 0x000000ba,
-    0x00050039, 0x00000010, 0x000000bc, 0x00000014, 0x000000bb, 0x0004007c, 0x00000006, 0x000000bd,
-    0x000000bc, 0x00050082, 0x00000006, 0x000000be, 0x000000b7, 0x000000bd, 0x0007000c, 0x00000006,
-    0x000000bf, 0x00000001, 0x0000002a, 0x000000be, 0x0000009a, 0x0003003e, 0x000000b2, 0x000000bf,
-    0x0004003d, 0x00000006, 0x000000c0, 0x000000b2, 0x00050084, 0x00000006, 0x000000c2, 0x000000c0,
-    0x000000c1, 0x00050080, 0x00000006, 0x000000c3, 0x000000c2, 0x000000b6, 0x00050087, 0x00000006,
-    0x000000c5, 0x000000c3, 0x000000c4, 0x0007000c, 0x00000006, 0x000000c6, 0x00000001, 0x00000027,
-    0x000000c5, 0x000000c1, 0x0004007c, 0x00000010, 0x000000c7, 0x000000c6, 0x000200fe, 0x000000c7,
+    0x00000016, 0x00000019, 0x000200f8, 0x0000001b, 0x0004003b, 0x00000016, 0x000000a7, 0x00000007,
+    0x0004003b, 0x00000016, 0x000000ab, 0x00000007, 0x0004003b, 0x00000016, 0x000000c8, 0x00000007,
+    0x0004003b, 0x00000011, 0x000000d1, 0x00000007, 0x0004003d, 0x00000006, 0x000000a8, 0x00000019,
+    0x00050084, 0x00000006, 0x000000a9, 0x00000057, 0x000000a8, 0x00050082, 0x00000006, 0x000000aa,
+    0x000000a9, 0x00000094, 0x0003003e, 0x000000a7, 0x000000aa, 0x0004003d, 0x00000006, 0x000000ac,
+    0x00000019, 0x00050084, 0x00000006, 0x000000ad, 0x00000057, 0x000000ac, 0x00050080, 0x00000006,
+    0x000000ae, 0x000000ad, 0x00000094, 0x0003003e, 0x000000ab, 0x000000ae, 0x0004003d, 0x00000006,
+    0x000000af, 0x000000a7, 0x000500af, 0x00000009, 0x000000b1, 0x000000af, 0x000000b0, 0x000300f7,
+    0x000000b3, 0x00000000, 0x000400fa, 0x000000b1, 0x000000b2, 0x000000b3, 0x000200f8, 0x000000b2,
+    0x0004003d, 0x00000010, 0x000000b4, 0x00000018, 0x0004003d, 0x00000006, 0x000000b5, 0x000000a7,
+    0x0004003d, 0x00000006, 0x000000b6, 0x000000a7, 0x00050084, 0x00000006, 0x000000b7, 0x000000b5,
+    0x000000b6, 0x0004007c, 0x00000010, 0x000000b8, 0x000000b7, 0x000500b2, 0x00000009, 0x000000b9,
+    0x000000b4, 0x000000b8, 0x000200f9, 0x000000b3, 0x000200f8, 0x000000b3, 0x000700f5, 0x00000009,
+    0x000000ba, 0x000000b1, 0x0000001b, 0x000000b9, 0x000000b2, 0x000300f7, 0x000000bc, 0x00000000,
+    0x000400fa, 0x000000ba, 0x000000bb, 0x000000bc, 0x000200f8, 0x000000bb, 0x000200fe, 0x000000bd,
+    0x000200f8, 0x000000bc, 0x0004003d, 0x00000010, 0x000000bf, 0x00000018, 0x0004003d, 0x00000006,
+    0x000000c0, 0x000000ab, 0x0004003d, 0x00000006, 0x000000c1, 0x000000ab, 0x00050084, 0x00000006,
+    0x000000c2, 0x000000c0, 0x000000c1, 0x0004007c, 0x00000010, 0x000000c3, 0x000000c2, 0x000500ae,
+    0x00000009, 0x000000c4, 0x000000bf, 0x000000c3, 0x000300f7, 0x000000c6, 0x00000000, 0x000400fa,
+    0x000000c4, 0x000000c5, 0x000000c6, 0x000200f8, 0x000000c5, 0x000200fe, 0x00000040, 0x000200f8,
+    0x000000c6, 0x0004003d, 0x00000006, 0x000000c9, 0x00000019, 0x00050084, 0x00000006, 0x000000ca,
+    0x00000057, 0x000000c9, 0x00050080, 0x00000006, 0x000000cb, 0x000000ca, 0x00000094, 0x00050084,
+    0x00000006, 0x000000cd, 0x000000cb, 0x000000cc, 0x0004003d, 0x00000010, 0x000000ce, 0x00000018,
+    0x00050084, 0x00000010, 0x000000d0, 0x000000ce, 0x000000cf, 0x0003003e, 0x000000d1, 0x000000d0,
+    0x00050039, 0x00000010, 0x000000d2, 0x00000014, 0x000000d1, 0x0004007c, 0x00000006, 0x000000d3,
+    0x000000d2, 0x00050082, 0x00000006, 0x000000d4, 0x000000cd, 0x000000d3, 0x0007000c, 0x00000006,
+    0x000000d5, 0x00000001, 0x0000002a, 0x000000d4, 0x000000b0, 0x0003003e, 0x000000c8, 0x000000d5,
+    0x0004003d, 0x00000006, 0x000000d6, 0x000000c8, 0x00050084, 0x00000006, 0x000000d8, 0x000000d6,
+    0x000000d7, 0x00050080, 0x00000006, 0x000000d9, 0x000000d8, 0x000000cc, 0x00050087, 0x00000006,
+    0x000000db, 0x000000d9, 0x000000da, 0x0007000c, 0x00000006, 0x000000dc, 0x00000001, 0x00000027,
+    0x000000db, 0x000000d7, 0x0004007c, 0x00000010, 0x000000dd, 0x000000dc, 0x000200fe, 0x000000dd,
     0x00010038, 0x00050036, 0x00000010, 0x00000021, 0x00000000, 0x0000001c, 0x00030037, 0x00000011,
     0x0000001d, 0x00030037, 0x00000016, 0x0000001e, 0x00030037, 0x00000016, 0x0000001f, 0x00030037,
-    0x00000011, 0x00000020, 0x000200f8, 0x00000022, 0x0004003b, 0x00000016, 0x000000e4, 0x00000007,
-    0x0004003b, 0x00000011, 0x000000eb, 0x00000007, 0x0004003b, 0x00000011, 0x000000f4, 0x00000007,
-    0x0004003d, 0x00000010, 0x000000ca, 0x0000001d, 0x0004003d, 0x00000006, 0x000000cc, 0x0000001e,
-    0x00050084, 0x00000006, 0x000000cd, 0x000000cb, 0x000000cc, 0x0004003d, 0x00000006, 0x000000ce,
-    0x0000001e, 0x00050084, 0x00000006, 0x000000cf, 0x000000cd, 0x000000ce, 0x0004007c, 0x00000010,
-    0x000000d0, 0x000000cf, 0x000500b2, 0x00000009, 0x000000d1, 0x000000ca, 0x000000d0, 0x000300f7,
-    0x000000d3, 0x00000000, 0x000400fa, 0x000000d1, 0x000000d2, 0x000000d3, 0x000200f8, 0x000000d2,
-    0x0004003d, 0x00000010, 0x000000d4, 0x00000020, 0x000200fe, 0x000000d4, 0x000200f8, 0x000000d3,
-    0x0004003d, 0x00000010, 0x000000d6, 0x0000001d, 0x0004003d, 0x00000006, 0x000000d7, 0x0000001e,
-    0x0004003d, 0x00000006, 0x000000d8, 0x0000001f, 0x00050080, 0x00000006, 0x000000d9, 0x000000d7,
-    0x000000d8, 0x00050084, 0x00000006, 0x000000da, 0x000000cb, 0x000000d9, 0x0004003d, 0x00000006,
-    0x000000db, 0x0000001e, 0x0004003d, 0x00000006, 0x000000dc, 0x0000001f, 0x00050080, 0x00000006,
-    0x000000dd, 0x000000db, 0x000000dc, 0x00050084, 0x00000006, 0x000000de, 0x000000da, 0x000000dd,
-    0x0004007c, 0x00000010, 0x000000df, 0x000000de, 0x000500ae, 0x00000009, 0x000000e0, 0x000000d6,
-    0x000000df, 0x000300f7, 0x000000e2, 0x00000000, 0x000400fa, 0x000000e0, 0x000000e1, 0x000000e2,
-    0x000200f8, 0x000000e1, 0x000200fe, 0x0000002a, 0x000200f8, 0x000000e2, 0x0004003d, 0x00000006,
-    0x000000e5, 0x0000001e, 0x0004003d, 0x00000006, 0x000000e6, 0x0000001f, 0x00050080, 0x00000006,
-    0x000000e7, 0x000000e5, 0x000000e6, 0x00050084, 0x00000006, 0x000000e8, 0x000000e7, 0x000000c4,
-    0x0004003d, 0x00000010, 0x000000e9, 0x0000001d, 0x00050084, 0x00000010, 0x000000ea, 0x000000e9,
-    0x000000b9, 0x0003003e, 0x000000eb, 0x000000ea, 0x00050039, 0x00000010, 0x000000ec, 0x00000014,
-    0x000000eb, 0x0004007c, 0x00000006, 0x000000ed, 0x000000ec, 0x00050082, 0x00000006, 0x000000ee,
-    0x000000e8, 0x000000ed, 0x000500c3, 0x00000006, 0x000000f0, 0x000000ee, 0x000000ef, 0x0004003d,
-    0x00000006, 0x000000f1, 0x0000001f, 0x00050084, 0x00000006, 0x000000f2, 0x000000f1, 0x0000003f,
-    0x0008000c, 0x00000006, 0x000000f3, 0x00000001, 0x0000002d, 0x000000f0, 0x0000009a, 0x000000f2,
-    0x0003003e, 0x000000e4, 0x000000f3, 0x0004003d, 0x00000006, 0x000000f5, 0x0000001f, 0x00050084,
-    0x00000006, 0x000000f6, 0x000000f5, 0x0000003f, 0x0004007c, 0x00000010, 0x000000f7, 0x000000f6,
-    0x0003003e, 0x000000f4, 0x000000f7, 0x0004003d, 0x00000010, 0x000000f8, 0x00000020, 0x0004003d,
-    0x00000006, 0x000000f9, 0x000000e4, 0x0004007c, 0x00000010, 0x000000fa, 0x000000f9, 0x00050084,
-    0x00000010, 0x000000fb, 0x000000f8, 0x000000fa, 0x0004003d, 0x00000006, 0x000000fc, 0x000000e4,
-    0x0004007c, 0x00000010, 0x000000fd, 0x000000fc, 0x00050084, 0x00000010, 0x000000fe, 0x000000fb,
-    0x000000fd, 0x0004003d, 0x00000010, 0x000000ff, 0x000000f4, 0x0004003d, 0x00000010, 0x00000100,
-    0x000000f4, 0x00050084, 0x00000010, 0x00000101, 0x000000ff, 0x00000100, 0x00050086, 0x00000010,
-    0x00000103, 0x00000101, 0x00000102, 0x00050080, 0x00000010, 0x00000104, 0x000000fe, 0x00000103,
-    0x0004003d, 0x00000010, 0x00000105, 0x000000f4, 0x0004003d, 0x00000010, 0x00000106, 0x000000f4,
-    0x00050084, 0x00000010, 0x00000107, 0x00000105, 0x00000106, 0x00050086, 0x00000010, 0x00000108,
-    0x00000104, 0x00000107, 0x000200fe, 0x00000108, 0x00010038, 0x00050036, 0x00000010, 0x00000025,
+    0x00000011, 0x00000020, 0x000200f8, 0x00000022, 0x0004003b, 0x00000016, 0x000000fa, 0x00000007,
+    0x0004003b, 0x00000011, 0x00000101, 0x00000007, 0x0004003b, 0x00000011, 0x0000010a, 0x00000007,
+    0x0004003d, 0x00000010, 0x000000e0, 0x0000001d, 0x0004003d, 0x00000006, 0x000000e2, 0x0000001e,
+    0x00050084, 0x00000006, 0x000000e3, 0x000000e1, 0x000000e2, 0x0004003d, 0x00000006, 0x000000e4,
+    0x0000001e, 0x00050084, 0x00000006, 0x000000e5, 0x000000e3, 0x000000e4, 0x0004007c, 0x00000010,
+    0x000000e6, 0x000000e5, 0x000500b2, 0x00000009, 0x000000e7, 0x000000e0, 0x000000e6, 0x000300f7,
+    0x000000e9, 0x00000000, 0x000400fa, 0x000000e7, 0x000000e8, 0x000000e9, 0x000200f8, 0x000000e8,
+    0x0004003d, 0x00000010, 0x000000ea, 0x00000020, 0x000200fe, 0x000000ea, 0x000200f8, 0x000000e9,
+    0x0004003d, 0x00000010, 0x000000ec, 0x0000001d, 0x0004003d, 0x00000006, 0x000000ed, 0x0000001e,
+    0x0004003d, 0x00000006, 0x000000ee, 0x0000001f, 0x00050080, 0x00000006, 0x000000ef, 0x000000ed,
+    0x000000ee, 0x00050084, 0x00000006, 0x000000f0, 0x000000e1, 0x000000ef, 0x0004003d, 0x00000006,
+    0x000000f1, 0x0000001e, 0x0004003d, 0x00000006, 0x000000f2, 0x0000001f, 0x00050080, 0x00000006,
+    0x000000f3, 0x000000f1, 0x000000f2, 0x00050084, 0x00000006, 0x000000f4, 0x000000f0, 0x000000f3,
+    0x0004007c, 0x00000010, 0x000000f5, 0x000000f4, 0x000500ae, 0x00000009, 0x000000f6, 0x000000ec,
+    0x000000f5, 0x000300f7, 0x000000f8, 0x00000000, 0x000400fa, 0x000000f6, 0x000000f7, 0x000000f8,
+    0x000200f8, 0x000000f7, 0x000200fe, 0x00000040, 0x000200f8, 0x000000f8, 0x0004003d, 0x00000006,
+    0x000000fb, 0x0000001e, 0x0004003d, 0x00000006, 0x000000fc, 0x0000001f, 0x00050080, 0x00000006,
+    0x000000fd, 0x000000fb, 0x000000fc, 0x00050084, 0x00000006, 0x000000fe, 0x000000fd, 0x000000da,
+    0x0004003d, 0x00000010, 0x000000ff, 0x0000001d, 0x00050084, 0x00000010, 0x00000100, 0x000000ff,
+    0x000000cf, 0x0003003e, 0x00000101, 0x00000100, 0x00050039, 0x00000010, 0x00000102, 0x00000014,
+    0x00000101, 0x0004007c, 0x00000006, 0x00000103, 0x00000102, 0x00050082, 0x00000006, 0x00000104,
+    0x000000fe, 0x00000103, 0x000500c3, 0x00000006, 0x00000106, 0x00000104, 0x00000105, 0x0004003d,
+    0x00000006, 0x00000107, 0x0000001f, 0x00050084, 0x00000006, 0x00000108, 0x00000107, 0x00000055,
+    0x0008000c, 0x00000006, 0x00000109, 0x00000001, 0x0000002d, 0x00000106, 0x000000b0, 0x00000108,
+    0x0003003e, 0x000000fa, 0x00000109, 0x0004003d, 0x00000006, 0x0000010b, 0x0000001f, 0x00050084,
+    0x00000006, 0x0000010c, 0x0000010b, 0x00000055, 0x0004007c, 0x00000010, 0x0000010d, 0x0000010c,
+    0x0003003e, 0x0000010a, 0x0000010d, 0x0004003d, 0x00000010, 0x0000010e, 0x00000020, 0x0004003d,
+    0x00000006, 0x0000010f, 0x000000fa, 0x0004007c, 0x00000010, 0x00000110, 0x0000010f, 0x00050084,
+    0x00000010, 0x00000111, 0x0000010e, 0x00000110, 0x0004003d, 0x00000006, 0x00000112, 0x000000fa,
+    0x0004007c, 0x00000010, 0x00000113, 0x00000112, 0x00050084, 0x00000010, 0x00000114, 0x00000111,
+    0x00000113, 0x0004003d, 0x00000010, 0x00000115, 0x0000010a, 0x0004003d, 0x00000010, 0x00000116,
+    0x0000010a, 0x00050084, 0x00000010, 0x00000117, 0x00000115, 0x00000116, 0x00050086, 0x00000010,
+    0x00000119, 0x00000117, 0x00000118, 0x00050080, 0x00000010, 0x0000011a, 0x00000114, 0x00000119,
+    0x0004003d, 0x00000010, 0x0000011b, 0x0000010a, 0x0004003d, 0x00000010, 0x0000011c, 0x0000010a,
+    0x00050084, 0x00000010, 0x0000011d, 0x0000011b, 0x0000011c, 0x00050086, 0x00000010, 0x0000011e,
+    0x0000011a, 0x0000011d, 0x000200fe, 0x0000011e, 0x00010038, 0x00050036, 0x00000010, 0x00000025,
     0x00000000, 0x00000023, 0x00030037, 0x00000008, 0x00000024, 0x000200f8, 0x00000026, 0x0004003b,
-    0x00000016, 0x0000010b, 0x00000007, 0x0004003b, 0x00000016, 0x0000011d, 0x00000007, 0x0004003b,
-    0x00000016, 0x0000013b, 0x00000007, 0x0004003b, 0x00000016, 0x00000151, 0x00000007, 0x0004003b,
-    0x00000016, 0x00000158, 0x00000007, 0x0004003b, 0x00000011, 0x00000167, 0x00000007, 0x0004003b,
-    0x00000016, 0x00000168, 0x00000007, 0x00050041, 0x00000111, 0x00000112, 0x00000110, 0x00000041,
-    0x0004003d, 0x00000006, 0x00000113, 0x00000112, 0x0003003e, 0x0000010b, 0x00000113, 0x00050041,
-    0x00000016, 0x00000114, 0x00000024, 0x0000002a, 0x0004003d, 0x00000006, 0x00000115, 0x00000114,
-    0x00060041, 0x00000111, 0x00000116, 0x00000110, 0x0000007e, 0x0000002a, 0x0004003d, 0x00000006,
-    0x00000117, 0x00000116, 0x0004003d, 0x00000006, 0x00000118, 0x0000010b, 0x00050080, 0x00000006,
-    0x00000119, 0x00000117, 0x00000118, 0x000500b1, 0x00000009, 0x0000011a, 0x00000115, 0x00000119,
-    0x000300f7, 0x0000011c, 0x00000000, 0x000400fa, 0x0000011a, 0x0000011b, 0x00000122, 0x000200f8,
-    0x0000011b, 0x00060041, 0x00000111, 0x0000011e, 0x00000110, 0x0000007e, 0x0000002a, 0x0004003d,
-    0x00000006, 0x0000011f, 0x0000011e, 0x0004003d, 0x00000006, 0x00000120, 0x0000010b, 0x00050080,
-    0x00000006, 0x00000121, 0x0000011f, 0x00000120, 0x0003003e, 0x0000011d, 0x00000121, 0x000200f9,
-    0x0000011c, 0x000200f8, 0x00000122, 0x00050041, 0x00000016, 0x00000123, 0x00000024, 0x0000002a,
-    0x0004003d, 0x00000006, 0x00000124, 0x00000123, 0x00060041, 0x00000111, 0x00000125, 0x00000110,
-    0x0000007e, 0x00000102, 0x0004003d, 0x00000006, 0x00000126, 0x00000125, 0x0004003d, 0x00000006,
-    0x00000127, 0x0000010b, 0x00050082, 0x00000006, 0x00000128, 0x00000126, 0x00000127, 0x000500af,
-    0x00000009, 0x00000129, 0x00000124, 0x00000128, 0x000300f7, 0x0000012b, 0x00000000, 0x000400fa,
-    0x00000129, 0x0000012a, 0x00000130, 0x000200f8, 0x0000012a, 0x00060041, 0x00000111, 0x0000012c,
-    0x00000110, 0x0000007e, 0x00000102, 0x0004003d, 0x00000006, 0x0000012d, 0x0000012c, 0x0004003d,
-    0x00000006, 0x0000012e, 0x0000010b, 0x00050082, 0x00000006, 0x0000012f, 0x0000012d, 0x0000012e,
-    0x0003003e, 0x0000011d, 0x0000012f, 0x000200f9, 0x0000012b, 0x000200f8, 0x00000130, 0x000200fe,
-    0x000000a7, 0x000200f8, 0x0000012b, 0x000200f9, 0x0000011c, 0x000200f8, 0x0000011c, 0x00050041,
-    0x00000016, 0x00000132, 0x00000024, 0x00000032, 0x0004003d, 0x00000006, 0x00000133, 0x00000132,
-    0x00060041, 0x00000111, 0x00000134, 0x00000110, 0x0000007e, 0x00000032, 0x0004003d, 0x00000006,
-    0x00000135, 0x00000134, 0x0004003d, 0x00000006, 0x00000136, 0x0000010b, 0x00050080, 0x00000006,
-    0x00000137, 0x00000135, 0x00000136, 0x000500b1, 0x00000009, 0x00000138, 0x00000133, 0x00000137,
-    0x000300f7, 0x0000013a, 0x00000000, 0x000400fa, 0x00000138, 0x00000139, 0x00000140, 0x000200f8,
-    0x00000139, 0x00060041, 0x00000111, 0x0000013c, 0x00000110, 0x0000007e, 0x00000032, 0x0004003d,
-    0x00000006, 0x0000013d, 0x0000013c, 0x0004003d, 0x00000006, 0x0000013e, 0x0000010b, 0x00050080,
-    0x00000006, 0x0000013f, 0x0000013d, 0x0000013e, 0x0003003e, 0x0000013b, 0x0000013f, 0x000200f9,
-    0x0000013a, 0x000200f8, 0x00000140, 0x00050041, 0x00000016, 0x00000141, 0x00000024, 0x00000032,
-    0x0004003d, 0x00000006, 0x00000142, 0x00000141, 0x00060041, 0x00000111, 0x00000144, 0x00000110,
-    0x0000007e, 0x00000143, 0x0004003d, 0x00000006, 0x00000145, 0x00000144, 0x0004003d, 0x00000006,
-    0x00000146, 0x0000010b, 0x00050082, 0x00000006, 0x00000147, 0x00000145, 0x00000146, 0x000500af,
-    0x00000009, 0x00000148, 0x00000142, 0x00000147, 0x000300f7, 0x0000014a, 0x00000000, 0x000400fa,
-    0x00000148, 0x00000149, 0x0000014f, 0x000200f8, 0x00000149, 0x00060041, 0x00000111, 0x0000014b,
-    0x00000110, 0x0000007e, 0x00000143, 0x0004003d, 0x00000006, 0x0000014c, 0x0000014b, 0x0004003d,
-    0x00000006, 0x0000014d, 0x0000010b, 0x00050082, 0x00000006, 0x0000014e, 0x0000014c, 0x0000014d,
-    0x0003003e, 0x0000013b, 0x0000014e, 0x000200f9, 0x0000014a, 0x000200f8, 0x0000014f, 0x000200fe,
-    0x000000a7, 0x000200f8, 0x0000014a, 0x000200f9, 0x0000013a, 0x000200f8, 0x0000013a, 0x00050041,
-    0x00000016, 0x00000152, 0x00000024, 0x0000002a, 0x0004003d, 0x00000006, 0x00000153, 0x00000152,
-    0x0004003d, 0x00000006, 0x00000154, 0x0000011d, 0x00050082, 0x00000006, 0x00000155, 0x00000153,
-    0x00000154, 0x00050084, 0x00000006, 0x00000156, 0x00000041, 0x00000155, 0x00050080, 0x00000006,
-    0x00000157, 0x00000156, 0x0000007e, 0x0003003e, 0x00000151, 0x00000157, 0x00050041, 0x00000016,
-    0x00000159, 0x00000024, 0x00000032, 0x0004003d, 0x00000006, 0x0000015a, 0x00000159, 0x0004003d,
-    0x00000006, 0x0000015b, 0x0000013b, 0x00050082, 0x00000006, 0x0000015c, 0x0000015a, 0x0000015b,
-    0x00050084, 0x00000006, 0x0000015d, 0x00000041, 0x0000015c, 0x00050080, 0x00000006, 0x0000015e,
-    0x0000015d, 0x0000007e, 0x0003003e, 0x00000158, 0x0000015e, 0x0004003d, 0x00000006, 0x0000015f,
-    0x00000151, 0x0004003d, 0x00000006, 0x00000160, 0x00000151, 0x00050084, 0x00000006, 0x00000161,
-    0x0000015f, 0x00000160, 0x0004003d, 0x00000006, 0x00000162, 0x00000158, 0x0004003d, 0x00000006,
-    0x00000163, 0x00000158, 0x00050084, 0x00000006, 0x00000164, 0x00000162, 0x00000163, 0x00050080,
-    0x00000006, 0x00000165, 0x00000161, 0x00000164, 0x0004007c, 0x00000010, 0x00000166, 0x00000165,
-    0x0003003e, 0x00000167, 0x00000166, 0x0004003d, 0x00000006, 0x00000169, 0x0000010b, 0x0003003e,
-    0x00000168, 0x00000169, 0x00060039, 0x00000010, 0x0000016a, 0x0000001a, 0x00000167, 0x00000168,
-    0x000200fe, 0x0000016a, 0x00010038,
+    0x00000016, 0x00000121, 0x00000007, 0x0004003b, 0x00000016, 0x00000132, 0x00000007, 0x0004003b,
+    0x00000016, 0x00000150, 0x00000007, 0x0004003b, 0x00000016, 0x00000166, 0x00000007, 0x0004003b,
+    0x00000016, 0x0000016d, 0x00000007, 0x0004003b, 0x00000011, 0x0000017c, 0x00000007, 0x0004003b,
+    0x00000016, 0x0000017d, 0x00000007, 0x00050041, 0x00000126, 0x00000127, 0x00000125, 0x00000057,
+    0x0004003d, 0x00000006, 0x00000128, 0x00000127, 0x0003003e, 0x00000121, 0x00000128, 0x00050041,
+    0x00000016, 0x00000129, 0x00000024, 0x00000040, 0x0004003d, 0x00000006, 0x0000012a, 0x00000129,
+    0x00060041, 0x00000126, 0x0000012b, 0x00000125, 0x00000094, 0x00000040, 0x0004003d, 0x00000006,
+    0x0000012c, 0x0000012b, 0x0004003d, 0x00000006, 0x0000012d, 0x00000121, 0x00050080, 0x00000006,
+    0x0000012e, 0x0000012c, 0x0000012d, 0x000500b1, 0x00000009, 0x0000012f, 0x0000012a, 0x0000012e,
+    0x000300f7, 0x00000131, 0x00000000, 0x000400fa, 0x0000012f, 0x00000130, 0x00000137, 0x000200f8,
+    0x00000130, 0x00060041, 0x00000126, 0x00000133, 0x00000125, 0x00000094, 0x00000040, 0x0004003d,
+    0x00000006, 0x00000134, 0x00000133, 0x0004003d, 0x00000006, 0x00000135, 0x00000121, 0x00050080,
+    0x00000006, 0x00000136, 0x00000134, 0x00000135, 0x0003003e, 0x00000132, 0x00000136, 0x000200f9,
+    0x00000131, 0x000200f8, 0x00000137, 0x00050041, 0x00000016, 0x00000138, 0x00000024, 0x00000040,
+    0x0004003d, 0x00000006, 0x00000139, 0x00000138, 0x00060041, 0x00000126, 0x0000013a, 0x00000125,
+    0x00000094, 0x00000118, 0x0004003d, 0x00000006, 0x0000013b, 0x0000013a, 0x0004003d, 0x00000006,
+    0x0000013c, 0x00000121, 0x00050082, 0x00000006, 0x0000013d, 0x0000013b, 0x0000013c, 0x000500af,
+    0x00000009, 0x0000013e, 0x00000139, 0x0000013d, 0x000300f7, 0x00000140, 0x00000000, 0x000400fa,
+    0x0000013e, 0x0000013f, 0x00000145, 0x000200f8, 0x0000013f, 0x00060041, 0x00000126, 0x00000141,
+    0x00000125, 0x00000094, 0x00000118, 0x0004003d, 0x00000006, 0x00000142, 0x00000141, 0x0004003d,
+    0x00000006, 0x00000143, 0x00000121, 0x00050082, 0x00000006, 0x00000144, 0x00000142, 0x00000143,
+    0x0003003e, 0x00000132, 0x00000144, 0x000200f9, 0x00000140, 0x000200f8, 0x00000145, 0x000200fe,
+    0x000000bd, 0x000200f8, 0x00000140, 0x000200f9, 0x00000131, 0x000200f8, 0x00000131, 0x00050041,
+    0x00000016, 0x00000147, 0x00000024, 0x00000048, 0x0004003d, 0x00000006, 0x00000148, 0x00000147,
+    0x00060041, 0x00000126, 0x00000149, 0x00000125, 0x00000094, 0x00000048, 0x0004003d, 0x00000006,
+    0x0000014a, 0x00000149, 0x0004003d, 0x00000006, 0x0000014b, 0x00000121, 0x00050080, 0x00000006,
+    0x0000014c, 0x0000014a, 0x0000014b, 0x000500b1, 0x00000009, 0x0000014d, 0x00000148, 0x0000014c,
+    0x000300f7, 0x0000014f, 0x00000000, 0x000400fa, 0x0000014d, 0x0000014e, 0x00000155, 0x000200f8,
+    0x0000014e, 0x00060041, 0x00000126, 0x00000151, 0x00000125, 0x00000094, 0x00000048, 0x0004003d,
+    0x00000006, 0x00000152, 0x00000151, 0x0004003d, 0x00000006, 0x00000153, 0x00000121, 0x00050080,
+    0x00000006, 0x00000154, 0x00000152, 0x00000153, 0x0003003e, 0x00000150, 0x00000154, 0x000200f9,
+    0x0000014f, 0x000200f8, 0x00000155, 0x00050041, 0x00000016, 0x00000156, 0x00000024, 0x00000048,
+    0x0004003d, 0x00000006, 0x00000157, 0x00000156, 0x00060041, 0x00000126, 0x00000159, 0x00000125,
+    0x00000094, 0x00000158, 0x0004003d, 0x00000006, 0x0000015a, 0x00000159, 0x0004003d, 0x00000006,
+    0x0000015b, 0x00000121, 0x00050082, 0x00000006, 0x0000015c, 0x0000015a, 0x0000015b, 0x000500af,
+    0x00000009, 0x0000015d, 0x00000157, 0x0000015c, 0x000300f7, 0x0000015f, 0x00000000, 0x000400fa,
+    0x0000015d, 0x0000015e, 0x00000164, 0x000200f8, 0x0000015e, 0x00060041, 0x00000126, 0x00000160,
+    0x00000125, 0x00000094, 0x00000158, 0x0004003d, 0x00000006, 0x00000161, 0x00000160, 0x0004003d,
+    0x00000006, 0x00000162, 0x00000121, 0x00050082, 0x00000006, 0x00000163, 0x00000161, 0x00000162,
+    0x0003003e, 0x00000150, 0x00000163, 0x000200f9, 0x0000015f, 0x000200f8, 0x00000164, 0x000200fe,
+    0x000000bd, 0x000200f8, 0x0000015f, 0x000200f9, 0x0000014f, 0x000200f8, 0x0000014f, 0x00050041,
+    0x00000016, 0x00000167, 0x00000024, 0x00000040, 0x0004003d, 0x00000006, 0x00000168, 0x00000167,
+    0x0004003d, 0x00000006, 0x00000169, 0x00000132, 0x00050082, 0x00000006, 0x0000016a, 0x00000168,
+    0x00000169, 0x00050084, 0x00000006, 0x0000016b, 0x00000057, 0x0000016a, 0x00050080, 0x00000006,
+    0x0000016c, 0x0000016b, 0x00000094, 0x0003003e, 0x00000166, 0x0000016c, 0x00050041, 0x00000016,
+    0x0000016e, 0x00000024, 0x00000048, 0x0004003d, 0x00000006, 0x0000016f, 0x0000016e, 0x0004003d,
+    0x00000006, 0x00000170, 0x00000150, 0x00050082, 0x00000006, 0x00000171, 0x0000016f, 0x00000170,
+    0x00050084, 0x00000006, 0x00000172, 0x00000057, 0x00000171, 0x00050080, 0x00000006, 0x00000173,
+    0x00000172, 0x00000094, 0x0003003e, 0x0000016d, 0x00000173, 0x0004003d, 0x00000006, 0x00000174,
+    0x00000166, 0x0004003d, 0x00000006, 0x00000175, 0x00000166, 0x00050084, 0x00000006, 0x00000176,
+    0x00000174, 0x00000175, 0x0004003d, 0x00000006, 0x00000177, 0x0000016d, 0x0004003d, 0x00000006,
+    0x00000178, 0x0000016d, 0x00050084, 0x00000006, 0x00000179, 0x00000177, 0x00000178, 0x00050080,
+    0x00000006, 0x0000017a, 0x00000176, 0x00000179, 0x0004007c, 0x00000010, 0x0000017b, 0x0000017a,
+    0x0003003e, 0x0000017c, 0x0000017b, 0x0004003d, 0x00000006, 0x0000017e, 0x00000121, 0x0003003e,
+    0x0000017d, 0x0000017e, 0x00060039, 0x00000010, 0x0000017f, 0x0000001a, 0x0000017c, 0x0000017d,
+    0x000200fe, 0x0000017f, 0x00010038, 0x00050036, 0x00000010, 0x0000002d, 0x00000000, 0x00000029,
+    0x00030037, 0x00000008, 0x0000002a, 0x00030037, 0x00000028, 0x0000002b, 0x00030037, 0x00000016,
+    0x0000002c, 0x000200f8, 0x0000002e, 0x0004003b, 0x00000016, 0x0000018b, 0x00000007, 0x0004003b,
+    0x00000016, 0x000001a9, 0x00000007, 0x0004003b, 0x00000016, 0x000001be, 0x00000007, 0x0004003b,
+    0x00000016, 0x000001c5, 0x00000007, 0x0004003b, 0x00000011, 0x000001d4, 0x00000007, 0x0004003b,
+    0x00000016, 0x000001d5, 0x00000007, 0x00050041, 0x00000016, 0x00000182, 0x0000002a, 0x00000040,
+    0x0004003d, 0x00000006, 0x00000183, 0x00000182, 0x00050041, 0x00000016, 0x00000184, 0x0000002b,
+    0x00000040, 0x0004003d, 0x00000006, 0x00000185, 0x00000184, 0x0004003d, 0x00000006, 0x00000186,
+    0x0000002c, 0x00050080, 0x00000006, 0x00000187, 0x00000185, 0x00000186, 0x000500b1, 0x00000009,
+    0x00000188, 0x00000183, 0x00000187, 0x000300f7, 0x0000018a, 0x00000000, 0x000400fa, 0x00000188,
+    0x00000189, 0x00000190, 0x000200f8, 0x00000189, 0x00050041, 0x00000016, 0x0000018c, 0x0000002b,
+    0x00000040, 0x0004003d, 0x00000006, 0x0000018d, 0x0000018c, 0x0004003d, 0x00000006, 0x0000018e,
+    0x0000002c, 0x00050080, 0x00000006, 0x0000018f, 0x0000018d, 0x0000018e, 0x0003003e, 0x0000018b,
+    0x0000018f, 0x000200f9, 0x0000018a, 0x000200f8, 0x00000190, 0x00050041, 0x00000016, 0x00000191,
+    0x0000002a, 0x00000040, 0x0004003d, 0x00000006, 0x00000192, 0x00000191, 0x00050041, 0x00000016,
+    0x00000193, 0x0000002b, 0x00000118, 0x0004003d, 0x00000006, 0x00000194, 0x00000193, 0x0004003d,
+    0x00000006, 0x00000195, 0x0000002c, 0x00050082, 0x00000006, 0x00000196, 0x00000194, 0x00000195,
+    0x000500af, 0x00000009, 0x00000197, 0x00000192, 0x00000196, 0x000300f7, 0x00000199, 0x00000000,
+    0x000400fa, 0x00000197, 0x00000198, 0x0000019e, 0x000200f8, 0x00000198, 0x00050041, 0x00000016,
+    0x0000019a, 0x0000002b, 0x00000118, 0x0004003d, 0x00000006, 0x0000019b, 0x0000019a, 0x0004003d,
+    0x00000006, 0x0000019c, 0x0000002c, 0x00050082, 0x00000006, 0x0000019d, 0x0000019b, 0x0000019c,
+    0x0003003e, 0x0000018b, 0x0000019d, 0x000200f9, 0x00000199, 0x000200f8, 0x0000019e, 0x000200fe,
+    0x000000bd, 0x000200f8, 0x00000199, 0x000200f9, 0x0000018a, 0x000200f8, 0x0000018a, 0x00050041,
+    0x00000016, 0x000001a0, 0x0000002a, 0x00000048, 0x0004003d, 0x00000006, 0x000001a1, 0x000001a0,
+    0x00050041, 0x00000016, 0x000001a2, 0x0000002b, 0x00000048, 0x0004003d, 0x00000006, 0x000001a3,
+    0x000001a2, 0x0004003d, 0x00000006, 0x000001a4, 0x0000002c, 0x00050080, 0x00000006, 0x000001a5,
+    0x000001a3, 0x000001a4, 0x000500b1, 0x00000009, 0x000001a6, 0x000001a1, 0x000001a5, 0x000300f7,
+    0x000001a8, 0x00000000, 0x000400fa, 0x000001a6, 0x000001a7, 0x000001ae, 0x000200f8, 0x000001a7,
+    0x00050041, 0x00000016, 0x000001aa, 0x0000002b, 0x00000048, 0x0004003d, 0x00000006, 0x000001ab,
+    0x000001aa, 0x0004003d, 0x00000006, 0x000001ac, 0x0000002c, 0x00050080, 0x00000006, 0x000001ad,
+    0x000001ab, 0x000001ac, 0x0003003e, 0x000001a9, 0x000001ad, 0x000200f9, 0x000001a8, 0x000200f8,
+    0x000001ae, 0x00050041, 0x00000016, 0x000001af, 0x0000002a, 0x00000048, 0x0004003d, 0x00000006,
+    0x000001b0, 0x000001af, 0x00050041, 0x00000016, 0x000001b1, 0x0000002b, 0x00000158, 0x0004003d,
+    0x00000006, 0x000001b2, 0x000001b1, 0x0004003d, 0x00000006, 0x000001b3, 0x0000002c, 0x00050082,
+    0x00000006, 0x000001b4, 0x000001b2, 0x000001b3, 0x000500af, 0x00000009, 0x000001b5, 0x000001b0,
+    0x000001b4, 0x000300f7, 0x000001b7, 0x00000000, 0x000400fa, 0x000001b5, 0x000001b6, 0x000001bc,
+    0x000200f8, 0x000001b6, 0x00050041, 0x00000016, 0x000001b8, 0x0000002b, 0x00000158, 0x0004003d,
+    0x00000006, 0x000001b9, 0x000001b8, 0x0004003d, 0x00000006, 0x000001ba, 0x0000002c, 0x00050082,
+    0x00000006, 0x000001bb, 0x000001b9, 0x000001ba, 0x0003003e, 0x000001a9, 0x000001bb, 0x000200f9,
+    0x000001b7, 0x000200f8, 0x000001bc, 0x000200fe, 0x000000bd, 0x000200f8, 0x000001b7, 0x000200f9,
+    0x000001a8, 0x000200f8, 0x000001a8, 0x00050041, 0x00000016, 0x000001bf, 0x0000002a, 0x00000040,
+    0x0004003d, 0x00000006, 0x000001c0, 0x000001bf, 0x0004003d, 0x00000006, 0x000001c1, 0x0000018b,
+    0x00050082, 0x00000006, 0x000001c2, 0x000001c0, 0x000001c1, 0x00050084, 0x00000006, 0x000001c3,
+    0x00000057, 0x000001c2, 0x00050080, 0x00000006, 0x000001c4, 0x000001c3, 0x00000094, 0x0003003e,
+    0x000001be, 0x000001c4, 0x00050041, 0x00000016, 0x000001c6, 0x0000002a, 0x00000048, 0x0004003d,
+    0x00000006, 0x000001c7, 0x000001c6, 0x0004003d, 0x00000006, 0x000001c8, 0x000001a9, 0x00050082,
+    0x00000006, 0x000001c9, 0x000001c7, 0x000001c8, 0x00050084, 0x00000006, 0x000001ca, 0x00000057,
+    0x000001c9, 0x00050080, 0x00000006, 0x000001cb, 0x000001ca, 0x00000094, 0x0003003e, 0x000001c5,
+    0x000001cb, 0x0004003d, 0x00000006, 0x000001cc, 0x000001be, 0x0004003d, 0x00000006, 0x000001cd,
+    0x000001be, 0x00050084, 0x00000006, 0x000001ce, 0x000001cc, 0x000001cd, 0x0004003d, 0x00000006,
+    0x000001cf, 0x000001c5, 0x0004003d, 0x00000006, 0x000001d0, 0x000001c5, 0x00050084, 0x00000006,
+    0x000001d1, 0x000001cf, 0x000001d0, 0x00050080, 0x00000006, 0x000001d2, 0x000001ce, 0x000001d1,
+    0x0004007c, 0x00000010, 0x000001d3, 0x000001d2, 0x0003003e, 0x000001d4, 0x000001d3, 0x0004003d,
+    0x00000006, 0x000001d6, 0x0000002c, 0x0003003e, 0x000001d5, 0x000001d6, 0x00060039, 0x00000010,
+    0x000001d7, 0x0000001a, 0x000001d4, 0x000001d5, 0x000200fe, 0x000001d7, 0x00010038, 0x00050036,
+    0x00000010, 0x00000034, 0x00000000, 0x0000002f, 0x00030037, 0x00000008, 0x00000030, 0x00030037,
+    0x00000016, 0x00000031, 0x00030037, 0x00000016, 0x00000032, 0x00030037, 0x00000016, 0x00000033,
+    0x000200f8, 0x00000035, 0x0004003b, 0x00000016, 0x000001da, 0x00000007, 0x0004003b, 0x00000016,
+    0x000001e2, 0x00000007, 0x0004003b, 0x00000016, 0x000001e9, 0x00000007, 0x0004003b, 0x00000016,
+    0x00000205, 0x00000007, 0x0004003b, 0x00000011, 0x00000213, 0x00000007, 0x00050041, 0x00000016,
+    0x000001db, 0x00000030, 0x00000040, 0x0004003d, 0x00000006, 0x000001dc, 0x000001db, 0x00050084,
+    0x00000006, 0x000001dd, 0x00000055, 0x000001dc, 0x00050080, 0x00000006, 0x000001df, 0x000001dd,
+    0x000001de, 0x0004003d, 0x00000006, 0x000001e0, 0x00000031, 0x00050082, 0x00000006, 0x000001e1,
+    0x000001df, 0x000001e0, 0x0003003e, 0x000001da, 0x000001e1, 0x00050041, 0x00000016, 0x000001e3,
+    0x00000030, 0x00000048, 0x0004003d, 0x00000006, 0x000001e4, 0x000001e3, 0x00050084, 0x00000006,
+    0x000001e5, 0x00000055, 0x000001e4, 0x00050080, 0x00000006, 0x000001e6, 0x000001e5, 0x000001de,
+    0x0004003d, 0x00000006, 0x000001e7, 0x00000032, 0x00050082, 0x00000006, 0x000001e8, 0x000001e6,
+    0x000001e7, 0x0003003e, 0x000001e2, 0x000001e8, 0x0004003d, 0x00000006, 0x000001ea, 0x00000033,
+    0x00050087, 0x00000006, 0x000001eb, 0x000001ea, 0x00000057, 0x00050080, 0x00000006, 0x000001ec,
+    0x000001eb, 0x00000057, 0x00050084, 0x00000006, 0x000001ed, 0x00000055, 0x000001ec, 0x0003003e,
+    0x000001e9, 0x000001ed, 0x0004003d, 0x00000006, 0x000001ee, 0x000001da, 0x0004003d, 0x00000006,
+    0x000001ef, 0x000001e9, 0x0004007e, 0x00000006, 0x000001f0, 0x000001ef, 0x000500b3, 0x00000009,
+    0x000001f1, 0x000001ee, 0x000001f0, 0x0004003d, 0x00000006, 0x000001f2, 0x000001da, 0x0004003d,
+    0x00000006, 0x000001f3, 0x000001e9, 0x000500af, 0x00000009, 0x000001f4, 0x000001f2, 0x000001f3,
+    0x000500a6, 0x00000009, 0x000001f5, 0x000001f1, 0x000001f4, 0x000400a8, 0x00000009, 0x000001f6,
+    0x000001f5, 0x000300f7, 0x000001f8, 0x00000000, 0x000400fa, 0x000001f6, 0x000001f7, 0x000001f8,
+    0x000200f8, 0x000001f7, 0x0004003d, 0x00000006, 0x000001f9, 0x000001e2, 0x0004003d, 0x00000006,
+    0x000001fa, 0x000001e9, 0x0004007e, 0x00000006, 0x000001fb, 0x000001fa, 0x000500b3, 0x00000009,
+    0x000001fc, 0x000001f9, 0x000001fb, 0x000200f9, 0x000001f8, 0x000200f8, 0x000001f8, 0x000700f5,
+    0x00000009, 0x000001fd, 0x000001f5, 0x00000035, 0x000001fc, 0x000001f7, 0x0004003d, 0x00000006,
+    0x000001fe, 0x000001e2, 0x0004003d, 0x00000006, 0x000001ff, 0x000001e9, 0x000500af, 0x00000009,
+    0x00000200, 0x000001fe, 0x000001ff, 0x000500a6, 0x00000009, 0x00000201, 0x000001fd, 0x00000200,
+    0x000300f7, 0x00000203, 0x00000000, 0x000400fa, 0x00000201, 0x00000202, 0x00000203, 0x000200f8,
+    0x00000202, 0x000200fe, 0x00000040, 0x000200f8, 0x00000203, 0x0004003d, 0x00000006, 0x00000206,
+    0x00000033, 0x00050084, 0x00000006, 0x00000207, 0x00000206, 0x00000051, 0x00050080, 0x00000006,
+    0x00000208, 0x00000207, 0x00000051, 0x0004003d, 0x00000006, 0x00000209, 0x000001da, 0x0004003d,
+    0x00000006, 0x0000020a, 0x000001da, 0x00050084, 0x00000006, 0x0000020b, 0x00000209, 0x0000020a,
+    0x0004003d, 0x00000006, 0x0000020c, 0x000001e2, 0x0004003d, 0x00000006, 0x0000020d, 0x000001e2,
+    0x00050084, 0x00000006, 0x0000020e, 0x0000020c, 0x0000020d, 0x00050080, 0x00000006, 0x0000020f,
+    0x0000020b, 0x0000020e, 0x0004007c, 0x00000010, 0x00000210, 0x0000020f, 0x00050084, 0x00000010,
+    0x00000212, 0x00000210, 0x00000211, 0x0003003e, 0x00000213, 0x00000212, 0x00050039, 0x00000010,
+    0x00000214, 0x00000014, 0x00000213, 0x0004007c, 0x00000006, 0x00000215, 0x00000214, 0x00050082,
+    0x00000006, 0x00000216, 0x00000208, 0x00000215, 0x0008000c, 0x00000006, 0x00000217, 0x00000001,
+    0x0000002d, 0x00000216, 0x000000b0, 0x000000cc, 0x0003003e, 0x00000205, 0x00000217, 0x0004003d,
+    0x00000006, 0x00000218, 0x00000205, 0x00050084, 0x00000006, 0x00000219, 0x00000218, 0x000000d7,
+    0x00050080, 0x00000006, 0x0000021a, 0x00000219, 0x00000051, 0x00050087, 0x00000006, 0x0000021b,
+    0x0000021a, 0x000000cc, 0x0004007c, 0x00000010, 0x0000021c, 0x0000021b, 0x000200fe, 0x0000021c,
+    0x00010038, 0x00050036, 0x00000010, 0x0000003b, 0x00000000, 0x00000036, 0x00030037, 0x00000008,
+    0x00000037, 0x00030037, 0x00000011, 0x00000038, 0x00030037, 0x00000008, 0x00000039, 0x00030037,
+    0x00000011, 0x0000003a, 0x000200f8, 0x0000003c, 0x0004003b, 0x00000220, 0x00000221, 0x00000007,
+    0x0004003b, 0x00000220, 0x0000022a, 0x00000007, 0x0004003b, 0x00000220, 0x0000022f, 0x00000007,
+    0x0004003b, 0x0000003e, 0x00000239, 0x00000007, 0x0004003b, 0x00000011, 0x0000025b, 0x00000007,
+    0x0004003b, 0x00000011, 0x00000262, 0x00000007, 0x0004003b, 0x00000011, 0x00000263, 0x00000007,
+    0x0004003b, 0x00000011, 0x00000287, 0x00000007, 0x0004003b, 0x00000008, 0x00000297, 0x00000007,
+    0x0004003b, 0x00000028, 0x00000299, 0x00000007, 0x0004003b, 0x00000016, 0x0000029a, 0x00000007,
+    0x0004003b, 0x00000016, 0x000002a2, 0x00000007, 0x0004003b, 0x00000016, 0x000002ab, 0x00000007,
+    0x0004003b, 0x00000016, 0x000002b4, 0x00000007, 0x0004003b, 0x00000016, 0x000002b8, 0x00000007,
+    0x0004003b, 0x00000016, 0x000002bc, 0x00000007, 0x0004003b, 0x00000016, 0x000002ca, 0x00000007,
+    0x0004003b, 0x00000011, 0x000002d2, 0x00000007, 0x0004003b, 0x00000011, 0x000002db, 0x00000007,
+    0x0004003b, 0x00000016, 0x000002e7, 0x00000007, 0x0004003b, 0x00000016, 0x000002f3, 0x00000007,
+    0x0004003b, 0x000002ff, 0x00000300, 0x00000007, 0x0004003b, 0x000002ff, 0x00000305, 0x00000007,
+    0x0004003b, 0x00000008, 0x00000320, 0x00000007, 0x0004003b, 0x00000016, 0x00000322, 0x00000007,
+    0x0004003b, 0x00000016, 0x00000323, 0x00000007, 0x0004003b, 0x00000016, 0x00000324, 0x00000007,
+    0x0004003b, 0x00000008, 0x0000032d, 0x00000007, 0x0004003b, 0x00000016, 0x0000032f, 0x00000007,
+    0x0004003b, 0x00000016, 0x00000330, 0x00000007, 0x0004003b, 0x00000016, 0x00000331, 0x00000007,
+    0x0004003d, 0x00000010, 0x00000226, 0x00000038, 0x00060041, 0x00000227, 0x00000228, 0x00000225,
+    0x000000b0, 0x00000226, 0x0004003d, 0x0000021f, 0x00000229, 0x00000228, 0x0003003e, 0x00000221,
+    0x00000229, 0x0004003d, 0x00000010, 0x0000022b, 0x00000038, 0x00050080, 0x00000010, 0x0000022c,
+    0x0000022b, 0x00000048, 0x00060041, 0x00000227, 0x0000022d, 0x00000225, 0x000000b0, 0x0000022c,
+    0x0004003d, 0x0000021f, 0x0000022e, 0x0000022d, 0x0003003e, 0x0000022a, 0x0000022e, 0x0004003d,
+    0x00000010, 0x00000230, 0x00000038, 0x00050080, 0x00000010, 0x00000231, 0x00000230, 0x00000118,
+    0x00060041, 0x00000227, 0x00000232, 0x00000225, 0x000000b0, 0x00000231, 0x0004003d, 0x0000021f,
+    0x00000233, 0x00000232, 0x0003003e, 0x0000022f, 0x00000233, 0x00050041, 0x00000016, 0x00000234,
+    0x00000039, 0x00000040, 0x0004003d, 0x00000006, 0x00000235, 0x00000234, 0x000500aa, 0x00000009,
+    0x00000236, 0x00000235, 0x000000b0, 0x000300f7, 0x00000238, 0x00000000, 0x000400fa, 0x00000236,
+    0x00000237, 0x00000238, 0x000200f8, 0x00000237, 0x00050041, 0x00000011, 0x0000023a, 0x00000221,
+    0x00000040, 0x0004003d, 0x00000010, 0x0000023b, 0x0000023a, 0x0004007c, 0x00000006, 0x0000023c,
+    0x0000023b, 0x00040072, 0x0000003d, 0x0000023d, 0x0000023c, 0x00050041, 0x00000016, 0x0000023e,
+    0x00000037, 0x00000040, 0x0004003d, 0x00000006, 0x0000023f, 0x0000023e, 0x00050084, 0x00000006,
+    0x00000240, 0x00000057, 0x0000023f, 0x00050080, 0x00000006, 0x00000241, 0x00000240, 0x00000094,
+    0x00040072, 0x0000003d, 0x00000242, 0x00000241, 0x00050084, 0x0000003d, 0x00000243, 0x0000023d,
+    0x00000242, 0x00050041, 0x00000011, 0x00000244, 0x00000221, 0x00000048, 0x0004003d, 0x00000010,
+    0x00000245, 0x00000244, 0x0004007c, 0x00000006, 0x00000246, 0x00000245, 0x00040072, 0x0000003d,
+    0x00000247, 0x00000246, 0x00050041, 0x00000016, 0x00000248, 0x00000037, 0x00000048, 0x0004003d,
+    0x00000006, 0x00000249, 0x00000248, 0x00050084, 0x00000006, 0x0000024a, 0x00000057, 0x00000249,
+    0x00050080, 0x00000006, 0x0000024b, 0x0000024a, 0x00000094, 0x00040072, 0x0000003d, 0x0000024c,
+    0x0000024b, 0x00050084, 0x0000003d, 0x0000024d, 0x00000247, 0x0000024c, 0x00050080, 0x0000003d,
+    0x0000024e, 0x00000243, 0x0000024d, 0x00050041, 0x00000011, 0x0000024f, 0x00000221, 0x00000158,
+    0x0004003d, 0x00000010, 0x00000250, 0x0000024f, 0x0004007c, 0x00000006, 0x00000251, 0x00000250,
+    0x00040072, 0x0000003d, 0x00000252, 0x00000251, 0x000500c4, 0x0000003d, 0x00000253, 0x00000252,
+    0x00000051, 0x00050041, 0x00000011, 0x00000254, 0x00000221, 0x00000118, 0x0004003d, 0x00000010,
+    0x00000255, 0x00000254, 0x00040071, 0x00000256, 0x00000257, 0x00000255, 0x0004007c, 0x0000003d,
+    0x00000258, 0x00000257, 0x00050080, 0x0000003d, 0x00000259, 0x00000253, 0x00000258, 0x00050080,
+    0x0000003d, 0x0000025a, 0x0000024e, 0x00000259, 0x0003003e, 0x00000239, 0x0000025a, 0x0004003d,
+    0x0000003d, 0x0000025c, 0x00000239, 0x000500c3, 0x0000003d, 0x0000025d, 0x0000025c, 0x00000055,
+    0x0008000c, 0x0000003d, 0x0000025f, 0x00000001, 0x0000002d, 0x0000025d, 0x0000006b, 0x0000025e,
+    0x00040072, 0x00000006, 0x00000260, 0x0000025f, 0x0004007c, 0x00000010, 0x00000261, 0x00000260,
+    0x0003003e, 0x0000025b, 0x00000261, 0x0003003e, 0x00000262, 0x00000040, 0x0003003e, 0x00000263,
+    0x00000040, 0x000200f9, 0x00000264, 0x000200f8, 0x00000264, 0x000400f6, 0x00000266, 0x00000267,
+    0x00000000, 0x000200f9, 0x00000268, 0x000200f8, 0x00000268, 0x0004003d, 0x00000010, 0x00000269,
+    0x00000263, 0x000500b2, 0x00000009, 0x0000026b, 0x00000269, 0x0000026a, 0x000400fa, 0x0000026b,
+    0x00000265, 0x00000266, 0x000200f8, 0x00000265, 0x0004003d, 0x00000010, 0x0000026c, 0x0000003a,
+    0x0004003d, 0x00000010, 0x0000026d, 0x00000263, 0x000500c2, 0x00000010, 0x0000026e, 0x0000026c,
+    0x0000026d, 0x000500c7, 0x00000010, 0x0000026f, 0x0000026e, 0x000000bd, 0x0004003d, 0x00000010,
+    0x00000270, 0x0000025b, 0x00050082, 0x00000010, 0x00000271, 0x000000cf, 0x00000270, 0x00050084,
+    0x00000010, 0x00000272, 0x0000026f, 0x00000271, 0x00050041, 0x00000011, 0x00000273, 0x0000022f,
+    0x00000048, 0x0004003d, 0x00000010, 0x00000274, 0x00000273, 0x0004003d, 0x00000010, 0x00000275,
+    0x00000263, 0x000500c2, 0x00000010, 0x00000276, 0x00000274, 0x00000275, 0x000500c7, 0x00000010,
+    0x00000277, 0x00000276, 0x000000bd, 0x0004003d, 0x00000010, 0x00000278, 0x0000025b, 0x00050084,
+    0x00000010, 0x00000279, 0x00000277, 0x00000278, 0x00050080, 0x00000010, 0x0000027a, 0x00000272,
+    0x00000279, 0x00050080, 0x00000010, 0x0000027c, 0x0000027a, 0x0000027b, 0x000500c2, 0x00000010,
+    0x0000027e, 0x0000027c, 0x0000027d, 0x0004003d, 0x00000010, 0x0000027f, 0x00000263, 0x000500c4,
+    0x00000010, 0x00000280, 0x0000027e, 0x0000027f, 0x0004003d, 0x00000010, 0x00000281, 0x00000262,
+    0x000500c5, 0x00000010, 0x00000282, 0x00000281, 0x00000280, 0x0003003e, 0x00000262, 0x00000282,
+    0x000200f9, 0x00000267, 0x000200f8, 0x00000267, 0x0004003d, 0x00000010, 0x00000284, 0x00000263,
+    0x00050080, 0x00000010, 0x00000285, 0x00000284, 0x00000283, 0x0003003e, 0x00000263, 0x00000285,
+    0x000200f9, 0x00000264, 0x000200f8, 0x00000266, 0x0004003d, 0x00000010, 0x00000286, 0x00000262,
+    0x0003003e, 0x0000003a, 0x00000286, 0x0004003d, 0x00000010, 0x00000288, 0x00000262, 0x000500c2,
+    0x00000010, 0x0000028a, 0x00000288, 0x00000289, 0x00050082, 0x00000010, 0x0000028b, 0x000000bd,
+    0x0000028a, 0x0003003e, 0x00000287, 0x0000028b, 0x00050041, 0x00000011, 0x0000028c, 0x0000022f,
+    0x00000040, 0x0004003d, 0x00000010, 0x0000028d, 0x0000028c, 0x000500ab, 0x00000009, 0x0000028e,
+    0x0000028d, 0x00000040, 0x000300f7, 0x00000290, 0x00000000, 0x000400fa, 0x0000028e, 0x0000028f,
+    0x00000290, 0x000200f8, 0x0000028f, 0x0004003d, 0x00000010, 0x00000291, 0x00000287, 0x0004003d,
+    0x0000021f, 0x00000292, 0x0000022a, 0x0004007c, 0x00000027, 0x00000293, 0x00000292, 0x00050041,
+    0x00000011, 0x00000294, 0x0000022f, 0x00000040, 0x0004003d, 0x00000010, 0x00000295, 0x00000294,
+    0x0004007c, 0x00000006, 0x00000296, 0x00000295, 0x0004003d, 0x00000007, 0x00000298, 0x00000037,
+    0x0003003e, 0x00000297, 0x00000298, 0x0003003e, 0x00000299, 0x00000293, 0x0003003e, 0x0000029a,
+    0x00000296, 0x00070039, 0x00000010, 0x0000029b, 0x0000002d, 0x00000297, 0x00000299, 0x0000029a,
+    0x00050084, 0x00000010, 0x0000029c, 0x00000291, 0x0000029b, 0x00050080, 0x00000010, 0x0000029e,
+    0x0000029c, 0x0000029d, 0x00050086, 0x00000010, 0x0000029f, 0x0000029e, 0x000000bd, 0x0003003e,
+    0x00000287, 0x0000029f, 0x000200f9, 0x00000290, 0x000200f8, 0x00000290, 0x0004003d, 0x00000010,
+    0x000002a0, 0x00000287, 0x000200fe, 0x000002a0, 0x000200f8, 0x00000238, 0x00050041, 0x00000016,
+    0x000002a3, 0x00000037, 0x00000040, 0x0004003d, 0x00000006, 0x000002a4, 0x000002a3, 0x00050084,
+    0x00000006, 0x000002a5, 0x00000057, 0x000002a4, 0x00050080, 0x00000006, 0x000002a6, 0x000002a5,
+    0x00000094, 0x00050041, 0x00000011, 0x000002a7, 0x00000221, 0x00000040, 0x0004003d, 0x00000010,
+    0x000002a8, 0x000002a7, 0x0004007c, 0x00000006, 0x000002a9, 0x000002a8, 0x00050082, 0x00000006,
+    0x000002aa, 0x000002a6, 0x000002a9, 0x0003003e, 0x000002a2, 0x000002aa, 0x00050041, 0x00000016,
+    0x000002ac, 0x00000037, 0x00000048, 0x0004003d, 0x00000006, 0x000002ad, 0x000002ac, 0x00050084,
+    0x00000006, 0x000002ae, 0x00000057, 0x000002ad, 0x00050080, 0x00000006, 0x000002af, 0x000002ae,
+    0x00000094, 0x00050041, 0x00000011, 0x000002b0, 0x00000221, 0x00000048, 0x0004003d, 0x00000010,
+    0x000002b1, 0x000002b0, 0x0004007c, 0x00000006, 0x000002b2, 0x000002b1, 0x00050082, 0x00000006,
+    0x000002b3, 0x000002af, 0x000002b2, 0x0003003e, 0x000002ab, 0x000002b3, 0x00050041, 0x00000011,
+    0x000002b5, 0x00000221, 0x00000118, 0x0004003d, 0x00000010, 0x000002b6, 0x000002b5, 0x0004007c,
+    0x00000006, 0x000002b7, 0x000002b6, 0x0003003e, 0x000002b4, 0x000002b7, 0x00050041, 0x00000011,
+    0x000002b9, 0x00000221, 0x00000158, 0x0004003d, 0x00000010, 0x000002ba, 0x000002b9, 0x0004007c,
+    0x00000006, 0x000002bb, 0x000002ba, 0x0003003e, 0x000002b8, 0x000002bb, 0x0004003d, 0x00000006,
+    0x000002bd, 0x000002a2, 0x0004003d, 0x00000006, 0x000002be, 0x000002a2, 0x00050084, 0x00000006,
+    0x000002bf, 0x000002bd, 0x000002be, 0x0004003d, 0x00000006, 0x000002c0, 0x000002ab, 0x0004003d,
+    0x00000006, 0x000002c1, 0x000002ab, 0x00050084, 0x00000006, 0x000002c2, 0x000002c0, 0x000002c1,
+    0x00050080, 0x00000006, 0x000002c3, 0x000002bf, 0x000002c2, 0x0003003e, 0x000002bc, 0x000002c3,
+    0x0004003d, 0x00000006, 0x000002c4, 0x000002bc, 0x000500ad, 0x00000009, 0x000002c6, 0x000002c4,
+    0x000002c5, 0x000300f7, 0x000002c8, 0x00000000, 0x000400fa, 0x000002c6, 0x000002c7, 0x000002c8,
+    0x000200f8, 0x000002c7, 0x000200fe, 0x00000040, 0x000200f8, 0x000002c8, 0x0004003d, 0x00000006,
+    0x000002cb, 0x000002b8, 0x00050084, 0x00000006, 0x000002cc, 0x000002cb, 0x00000051, 0x00050080,
+    0x00000006, 0x000002cd, 0x000002cc, 0x00000051, 0x0004003d, 0x00000006, 0x000002ce, 0x000002bc,
+    0x0004007c, 0x00000010, 0x000002cf, 0x000002ce, 0x00050084, 0x00000010, 0x000002d1, 0x000002cf,
+    0x000002d0, 0x0003003e, 0x000002d2, 0x000002d1, 0x00050039, 0x00000010, 0x000002d3, 0x00000014,
+    0x000002d2, 0x0004007c, 0x00000006, 0x000002d4, 0x000002d3, 0x0004003d, 0x00000006, 0x000002d5,
+    0x000002b4, 0x00050084, 0x00000006, 0x000002d6, 0x000000cc, 0x000002d5, 0x00050082, 0x00000006,
+    0x000002d7, 0x000002d4, 0x000002d6, 0x0006000c, 0x00000006, 0x000002d8, 0x00000001, 0x00000005,
+    0x000002d7, 0x00050082, 0x00000006, 0x000002d9, 0x000002cd, 0x000002d8, 0x0008000c, 0x00000006,
+    0x000002da, 0x00000001, 0x0000002d, 0x000002d9, 0x000000b0, 0x000000cc, 0x0003003e, 0x000002ca,
+    0x000002da, 0x0004003d, 0x00000006, 0x000002dc, 0x000002ca, 0x00050084, 0x00000006, 0x000002dd,
+    0x000002dc, 0x000000d7, 0x00050080, 0x00000006, 0x000002de, 0x000002dd, 0x00000051, 0x00050087,
+    0x00000006, 0x000002df, 0x000002de, 0x000000cc, 0x0004007c, 0x00000010, 0x000002e0, 0x000002df,
+    0x0003003e, 0x000002db, 0x000002e0, 0x00050041, 0x00000016, 0x000002e1, 0x00000039, 0x00000048,
+    0x0004003d, 0x00000006, 0x000002e2, 0x000002e1, 0x000500c7, 0x00000006, 0x000002e3, 0x000002e2,
+    0x00000094, 0x000500aa, 0x00000009, 0x000002e4, 0x000002e3, 0x000000b0, 0x000300f7, 0x000002e6,
+    0x00000000, 0x000400fa, 0x000002e4, 0x000002e5, 0x000002e6, 0x000200f8, 0x000002e5, 0x00050041,
+    0x00000011, 0x000002e8, 0x0000022a, 0x00000040, 0x0004003d, 0x00000010, 0x000002e9, 0x000002e8,
+    0x0004007c, 0x00000006, 0x000002ea, 0x000002e9, 0x0004003d, 0x00000006, 0x000002eb, 0x000002ab,
+    0x00050084, 0x00000006, 0x000002ec, 0x000002ea, 0x000002eb, 0x00050041, 0x00000011, 0x000002ed,
+    0x0000022a, 0x00000048, 0x0004003d, 0x00000010, 0x000002ee, 0x000002ed, 0x0004007c, 0x00000006,
+    0x000002ef, 0x000002ee, 0x0004003d, 0x00000006, 0x000002f0, 0x000002a2, 0x00050084, 0x00000006,
+    0x000002f1, 0x000002ef, 0x000002f0, 0x00050082, 0x00000006, 0x000002f2, 0x000002ec, 0x000002f1,
+    0x0003003e, 0x000002e7, 0x000002f2, 0x0004003d, 0x00000006, 0x000002f4, 0x000002a2, 0x00050041,
+    0x00000011, 0x000002f5, 0x0000022a, 0x00000158, 0x0004003d, 0x00000010, 0x000002f6, 0x000002f5,
+    0x0004007c, 0x00000006, 0x000002f7, 0x000002f6, 0x00050084, 0x00000006, 0x000002f8, 0x000002f4,
+    0x000002f7, 0x0004003d, 0x00000006, 0x000002f9, 0x000002ab, 0x00050041, 0x00000011, 0x000002fa,
+    0x0000022a, 0x00000118, 0x0004003d, 0x00000010, 0x000002fb, 0x000002fa, 0x0004007c, 0x00000006,
+    0x000002fc, 0x000002fb, 0x00050084, 0x00000006, 0x000002fd, 0x000002f9, 0x000002fc, 0x00050082,
+    0x00000006, 0x000002fe, 0x000002f8, 0x000002fd, 0x0003003e, 0x000002f3, 0x000002fe, 0x00050041,
+    0x00000016, 0x00000301, 0x00000039, 0x00000048, 0x0004003d, 0x00000006, 0x00000302, 0x00000301,
+    0x000500c7, 0x00000006, 0x00000303, 0x00000302, 0x00000057, 0x000500ab, 0x00000009, 0x00000304,
+    0x00000303, 0x000000b0, 0x000300f7, 0x00000307, 0x00000000, 0x000400fa, 0x00000304, 0x00000306,
+    0x0000030e, 0x000200f8, 0x00000306, 0x0004003d, 0x00000006, 0x00000308, 0x000002e7, 0x000500b1,
+    0x00000009, 0x00000309, 0x00000308, 0x000000b0, 0x0004003d, 0x00000006, 0x0000030a, 0x000002f3,
+    0x000500b1, 0x00000009, 0x0000030b, 0x0000030a, 0x000000b0, 0x000500a7, 0x00000009, 0x0000030c,
+    0x00000309, 0x0000030b, 0x000400a8, 0x00000009, 0x0000030d, 0x0000030c, 0x0003003e, 0x00000305,
+    0x0000030d, 0x000200f9, 0x00000307, 0x000200f8, 0x0000030e, 0x0004003d, 0x00000006, 0x0000030f,
+    0x000002e7, 0x000500af, 0x00000009, 0x00000310, 0x0000030f, 0x000000b0, 0x0004003d, 0x00000006,
+    0x00000311, 0x000002f3, 0x000500af, 0x00000009, 0x00000312, 0x00000311, 0x000000b0, 0x000500a7,
+    0x00000009, 0x00000313, 0x00000310, 0x00000312, 0x0003003e, 0x00000305, 0x00000313, 0x000200f9,
+    0x00000307, 0x000200f8, 0x00000307, 0x0004003d, 0x00000009, 0x00000314, 0x00000305, 0x0003003e,
+    0x00000300, 0x00000314, 0x0004003d, 0x00000009, 0x00000315, 0x00000300, 0x000400a8, 0x00000009,
+    0x00000316, 0x00000315, 0x000300f7, 0x00000318, 0x00000000, 0x000400fa, 0x00000316, 0x00000317,
+    0x00000318, 0x000200f8, 0x00000317, 0x0003003e, 0x000002db, 0x00000040, 0x000200f9, 0x00000318,
+    0x000200f8, 0x00000318, 0x0004003d, 0x00000010, 0x00000319, 0x000002db, 0x00050041, 0x00000011,
+    0x0000031a, 0x0000022f, 0x00000040, 0x0004003d, 0x00000010, 0x0000031b, 0x0000031a, 0x0004007c,
+    0x00000006, 0x0000031c, 0x0000031b, 0x00050041, 0x00000011, 0x0000031d, 0x0000022f, 0x00000048,
+    0x0004003d, 0x00000010, 0x0000031e, 0x0000031d, 0x0004007c, 0x00000006, 0x0000031f, 0x0000031e,
+    0x0004003d, 0x00000007, 0x00000321, 0x00000037, 0x0003003e, 0x00000320, 0x00000321, 0x0003003e,
+    0x00000322, 0x0000031c, 0x0003003e, 0x00000323, 0x0000031f, 0x0004003d, 0x00000006, 0x00000325,
+    0x000002b8, 0x0003003e, 0x00000324, 0x00000325, 0x00080039, 0x00000010, 0x00000326, 0x00000034,
+    0x00000320, 0x00000322, 0x00000323, 0x00000324, 0x00050041, 0x00000011, 0x00000327, 0x0000022f,
+    0x00000118, 0x0004003d, 0x00000010, 0x00000328, 0x00000327, 0x0004007c, 0x00000006, 0x00000329,
+    0x00000328, 0x00050041, 0x00000011, 0x0000032a, 0x0000022f, 0x00000158, 0x0004003d, 0x00000010,
+    0x0000032b, 0x0000032a, 0x0004007c, 0x00000006, 0x0000032c, 0x0000032b, 0x0004003d, 0x00000007,
+    0x0000032e, 0x00000037, 0x0003003e, 0x0000032d, 0x0000032e, 0x0003003e, 0x0000032f, 0x00000329,
+    0x0003003e, 0x00000330, 0x0000032c, 0x0004003d, 0x00000006, 0x00000332, 0x000002b8, 0x0003003e,
+    0x00000331, 0x00000332, 0x00080039, 0x00000010, 0x00000333, 0x00000034, 0x0000032d, 0x0000032f,
+    0x00000330, 0x00000331, 0x0007000c, 0x00000010, 0x00000334, 0x00000001, 0x00000029, 0x00000326,
+    0x00000333, 0x0007000c, 0x00000010, 0x00000335, 0x00000001, 0x00000029, 0x00000319, 0x00000334,
+    0x0003003e, 0x000002db, 0x00000335, 0x000200f9, 0x000002e6, 0x000200f8, 0x000002e6, 0x0004003d,
+    0x00000010, 0x00000336, 0x0000003a, 0x000500c2, 0x00000010, 0x00000337, 0x00000336, 0x00000289,
+    0x00050082, 0x00000010, 0x00000338, 0x000000bd, 0x00000337, 0x0004003d, 0x00000010, 0x00000339,
+    0x000002db, 0x00050084, 0x00000010, 0x0000033a, 0x00000338, 0x00000339, 0x00050080, 0x00000010,
+    0x0000033b, 0x0000033a, 0x0000029d, 0x00050086, 0x00000010, 0x0000033c, 0x0000033b, 0x000000bd,
+    0x000200fe, 0x0000033c, 0x00010038,
 };
 TB_API const uint32_t tb_spv_vert3[3626] = {
     0x07230203, 0x00010000, 0x0008000b, 0x0000027a, 0x00000000, 0x00020011, 0x00000001, 0x00020011,
@@ -9258,12 +10641,52 @@ TB_API const char tb_msl[] =
     "    int dx = 2 * (p.x - ox) + 1, dy = 2 * (p.y - oy) + 1;\n"
     "    return tb_round_cov(uint(dx * dx + dy * dy), r);\n"
     "}\n"
+    "// градиент и дуга (draw_gradient, draw_arc): те же целые формулы, что tb_fancy_px в runtime.h\n"
+    "static uint tb_rrcov(int2 p, int4 k, int r) {\n"
+    "    int ox, oy;\n"
+    "    if (p.x < k.x + r) ox = k.x + r; else if (p.x >= k.z - r) ox = k.z - r; else return 255u;\n"
+    "    if (p.y < k.y + r) oy = k.y + r; else if (p.y >= k.w - r) oy = k.w - r; else return 255u;\n"
+    "    int dx = 2 * (p.x - ox) + 1, dy = 2 * (p.y - oy) + 1;\n"
+    "    return tb_round_cov(uint(dx * dx + dy * dy), r);\n"
+    "}\n"
+    "static uint tb_cap_cov(int2 p, int cx16, int cy16, int W) {\n"
+    "    int dx = 16 * p.x + 8 - cx16, dy = 16 * p.y + 8 - cy16, lim = 16 * (W / 2 + 2);\n"
+    "    if (dx <= -lim || dx >= lim || dy <= -lim || dy >= lim) return 0u;\n"
+    "    int v = clamp(W * 32 + 32 - int(tb_isq(uint(dx * dx + dy * dy) * 16u)), 0, 64);\n"
+    "    return uint((v * 255 + 32) / 64);\n"
+    "}\n"
+    "static uint tb_fancy(int2 p, uint at, int2 o, thread uint &c, const device uint4 *pl) {\n"
+    "    uint4 P0 = pl[at], P1 = pl[at + 1u], P2 = pl[at + 2u];\n"
+    "    if (o.x == 0) {\n"
+    "        long e = long(int(P0.x)) * long(2 * p.x + 1) + long(int(P0.y)) * long(2 * p.y + 1) + ((long(int(P0.w)) << 32) + long(P0.z));\n"
+    "        uint t = uint(clamp(e >> 16, long(0), long(4096)));\n"
+    "        uint o2 = 0u;\n"
+    "        for (uint sh = 0u; sh <= 24u; sh += 8u) o2 |= ((((c >> sh) & 255u) * (4096u - t) + ((P2.y >> sh) & 255u) * t + 2048u) >> 12) << sh;\n"
+    "        c = o2;\n"
+    "        uint a = 255u - (o2 >> 24);\n"
+    "        if (P2.x != 0u) a = (a * tb_rrcov(p, int4(P1), int(P2.x)) + 127u) / 255u;\n"
+    "        return a;\n"
+    "    }\n"
+    "    int dx = 2 * p.x + 1 - int(P0.x), dy = 2 * p.y + 1 - int(P0.y), R = int(P0.z), W = int(P0.w);\n"
+    "    int q = dx * dx + dy * dy;\n"
+    "    if (q > 4194303) return 0u;\n"
+    "    int v = clamp(W * 32 + 32 - abs(int(tb_isq(uint(q) * 1024u)) - 64 * R), 0, 64);\n"
+    "    uint cov = uint((v * 255 + 32) / 64);\n"
+    "    if ((o.y & 1) == 0) {\n"
+    "        int cs = int(P1.x) * dy - int(P1.y) * dx, ce = dx * int(P1.w) - dy * int(P1.z);\n"
+    "        bool inside = (o.y & 2) != 0 ? !(cs < 0 && ce < 0) : (cs >= 0 && ce >= 0);\n"
+    "        if (!inside) cov = 0u;\n"
+    "        cov = max(cov, max(tb_cap_cov(p, int(P2.x), int(P2.y), W), tb_cap_cov(p, int(P2.z), int(P2.w), W)));\n"
+    "    }\n"
+    "    return ((255u - (c >> 24)) * cov + 127u) / 255u;\n"
+    "}\n"
     "fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], const device uint *img [[buffer(1)]],\n"
     "                       const device uint4 *pl [[buffer(2)]], constant TbK &kc [[buffer(14)]]) {\n"
     "    int2 p = int2(v.pos.xy);\n"
     "    uint m = v.cm.y, k = m >> 30;\n"
     "    float depth = 0.0;\n"
     "    uint a = 255u;   // прямоугольник и круг: старший байт цвета — прозрачность (rgba)\n"
+    "    uint c = v.cm.x;\n"
     "    if ((k == 0u && m == 0u) || k == 1u) a = 255u - (v.cm.x >> 24);\n"
     "    if (m != 0u && k == 0u) {   // треугольник: m = 1 — плоский, m = 2 | (место << 2) — из сетки (3D), m = 3 — сетка с видеокарты (tb_vert3)\n"
     "        if (!tb_edge(v.q.xy, v.q.zw, p) || !tb_edge(v.q.zw, v.o, p) || !tb_edge(v.o, v.q.xy, p)) discard_fragment();\n"
@@ -9274,7 +10697,8 @@ TB_API const char tb_msl[] =
     "        }\n"
     "    } else if (k == 1u) {\n"
     "        int i = p.x - v.o.x, j = p.y - v.o.y;\n"
-    "        if ((m & (3u << 28)) == 0u) {\n"
+    "        if ((m & (3u << 28)) == (3u << 28)) a = tb_fancy(p, m & 0x0FFFFFFFu, v.o, c, pl);   // градиент или дуга\n"
+    "        else if ((m & (3u << 28)) == 0u) {\n"
     "            int r = int(m & 0x3FFFFFu);\n"
     "            if (i * i + j * j > r * r + r) discard_fragment();\n"
     "        } else {   // сглаженный угол (бит 29) или угол тени (бит 28): центр v.o — угол между точками\n"
@@ -9290,7 +10714,6 @@ TB_API const char tb_msl[] =
     "        if ((b & (0x80u >> uint(cx))) == 0u) discard_fragment();\n"
     "    }\n"
     "    if (a == 0u) discard_fragment();\n"
-    "    uint c = v.cm.x;\n"
     "    if (k == 3u) {\n"
     "        uint px = img[v.cm.x + uint(p.y - v.o.y) * (m & 0x3FFFFFu) + uint(p.x - v.o.x)];\n"
     "        a = px >> 24;\n"
@@ -11270,6 +12693,7 @@ static void tb_hud_draw(void) {
     tb_draw_text(x + 6, y + 6, line, 1, tb_hud_work_avg > 16 ? 0xFF6B6B : tb_hud_work_avg > 8 ? 0xF6C343 : 0x7CE0B0);
 }
 TB_API int tb_window_alive(void) {
+    tb_lay_reset();    // забытые слои закрываются: рисуем снова на экран
     if (tb_wn > 1) tb_windows_show();
     if (!tb_px || tb_gclosed) return 0;
     if (tb_hud_on < 0) { const char *h = getenv("TB_HUD"); tb_hud_on = h && h[0] == '1'; }
@@ -11334,7 +12758,17 @@ TB_API void tb_draw_pixel(long long x, long long y, long long c) {
 // в TB_GPU_CHECK — по таблице пробы (tb_blend_lut), тогда кадры совпадают точка в точку
 TB_INL uint32_t tb_mix_a(uint32_t d, uint32_t c, uint32_t a) {
     if (a >= 255) return c & 0xFFFFFF;
-    if (a == 0) return d & 0xFFFFFF;
+    if (a == 0) return tb_lay_n ? d : d & 0xFFFFFF;
+    if (tb_lay_n && (d >> 24)) {   // слой: под точкой пусто или полупрозрачно — «поверх» с учётом прозрачности низа
+        uint32_t da = 255 - (d >> 24), oa = a + (da * (255 - a) + 127) / 255, r = 0;
+        if (!oa) return d;
+        for (int sh = 0; sh <= 16; sh += 8) {
+            uint32_t sc = (c >> sh) & 255, dc = (d >> sh) & 255;
+            uint32_t q = (sc * a * 255 + dc * da * (255 - a) + oa * 255 / 2) / (oa * 255);
+            r |= (q > 255 ? 255 : q) << sh;
+        }
+        return r | (255 - oa) << 24;
+    }
     uint32_t r = 0;
     for (int sh = 0; sh <= 16; sh += 8) {
         uint32_t sc = (c >> sh) & 255, dc = (d >> sh) & 255;
@@ -11477,6 +12911,106 @@ TB_API int tb_corners(const char *s) {
 // прямоугольник со скруглёнными углами, края сглажены; цвет может быть полупрозрачным (rgba).
 // Куски без наложений: середина и боковые полосы — прямоугольники, углы — сглаженные квадраты r×r
 // (tb_soft_corner): процессор и видеокарта считают покрытие одной целой формулой
+// градиент (draw_gradient) и дуга (draw_arc): одна фигура на видеокарте, точки считаются целыми числами
+// одинаково здесь (tb_fancy_px) и в шейдере (fancy в tb.frag / tb.metal). Данные — в трёх плоскостях tb_gplane
+// подряд (у фигуры и двух пустых за ней); m = вид 1 | биты 28 и 29 | место; o.x — 0 градиент, 1 дуга; o.y — флаги дуги.
+// Градиент: P0 = A, B, C (64 бита): доля t = (A·(2x+1) + B·(2y+1) + C) >> 16 в 0..4096; P1 = прямоугольник; P2 = радиус, второй цвет.
+// Дуга: P0 = 2·центр, радиус середины, толщина; P1 = начало и конец (направления × 4096); P2 = центры круглых концов (× 16)
+TB_INL uint32_t tb_rrcov(long long i, long long j, long long kx0, long long ky0, long long kx1, long long ky1, long long r) {
+    long long ox, oy;
+    if (i < kx0 + r) ox = kx0 + r; else if (i >= kx1 - r) ox = kx1 - r; else return 255;
+    if (j < ky0 + r) oy = ky0 + r; else if (j >= ky1 - r) oy = ky1 - r; else return 255;
+    long long dx = 2 * (i - ox) + 1, dy = 2 * (j - oy) + 1;
+    return tb_round_cov((uint32_t)(dx * dx + dy * dy), r);
+}
+TB_INL uint32_t tb_cap_cov(long long i, long long j, int32_t cx16, int32_t cy16, int32_t W) {
+    long long dx = 16 * i + 8 - cx16, dy = 16 * j + 8 - cy16, lim = 16 * (W / 2 + 2);
+    if (dx <= -lim || dx >= lim || dy <= -lim || dy >= lim) return 0;
+    long long v = W * 32 + 32 - (long long)tb_isqrt((uint32_t)(dx * dx + dy * dy) * 16u);
+    v = v < 0 ? 0 : v > 64 ? 64 : v;
+    return (uint32_t)((v * 255 + 32) / 64);
+}
+TB_INL uint32_t tb_fancy_px(long long i, long long j, const uint32_t *P, int kind, int fl, uint32_t *c) {
+    if (kind == 0) {
+        long long e = (long long)(int32_t)P[0] * (2 * i + 1) + (long long)(int32_t)P[1] * (2 * j + 1) + (long long)(((uint64_t)P[3] << 32) | P[2]);
+        e >>= 16;
+        uint32_t t = e < 0 ? 0 : e > 4096 ? 4096 : (uint32_t)e, c1 = *c, c2 = P[9], o = 0;
+        for (int sh = 0; sh <= 24; sh += 8) o |= ((((c1 >> sh) & 255) * (4096 - t) + ((c2 >> sh) & 255) * t + 2048) >> 12) << sh;
+        *c = o;
+        uint32_t a = 255 - (o >> 24);
+        if (P[8]) a = (a * tb_rrcov(i, j, (int32_t)P[4], (int32_t)P[5], (int32_t)P[6], (int32_t)P[7], (int32_t)P[8]) + 127) / 255;
+        return a;
+    }
+    long long dx = 2 * i + 1 - (int32_t)P[0], dy = 2 * j + 1 - (int32_t)P[1];
+    int32_t R = (int32_t)P[2], W = (int32_t)P[3];
+    long long q = dx * dx + dy * dy;
+    if (q > 4194303) return 0;   // дальше 1000 точек от центра: дуги там нет (и q · 1024 не влезет в 32 бита)
+    long long D = (long long)tb_isqrt((uint32_t)q * 1024u), v = W * 32 + 32 - llabs(D - 64 * R);
+    v = v < 0 ? 0 : v > 64 ? 64 : v;
+    uint32_t cov = (uint32_t)((v * 255 + 32) / 64);
+    if (!(fl & 1)) {
+        long long cs = (long long)(int32_t)P[4] * dy - (long long)(int32_t)P[5] * dx, ce = dx * (int32_t)P[7] - dy * (int32_t)P[6];
+        int in = (fl & 2) ? !(cs < 0 && ce < 0) : (cs >= 0 && ce >= 0);
+        if (!in) cov = 0;
+        uint32_t k1 = tb_cap_cov(i, j, (int32_t)P[8], (int32_t)P[9], W), k2 = tb_cap_cov(i, j, (int32_t)P[10], (int32_t)P[11], W);
+        if (k1 > cov) cov = k1;
+        if (k2 > cov) cov = k2;
+    }
+    return ((255 - (*c >> 24)) * cov + 127) / 255;
+}
+static void tb_fancy(long long x0, long long y0, long long x1, long long y1, uint32_t c, int kind, int fl, const uint32_t *P) {
+    if (x0 < TB_KX0) x0 = TB_KX0;
+    if (y0 < TB_KY0) y0 = TB_KY0;
+    if (x1 > TB_KX1) x1 = TB_KX1;
+    if (y1 > TB_KY1) y1 = TB_KY1;
+    if (x0 >= x1 || y0 >= y1) return;
+    if (tb_gpu_on) {
+        if (tb_gin + 3 > TB_GI_CAP) tb_gpu_flush(0);
+        uint32_t at = (uint32_t)(tb_gslot * TB_GI_CAP + tb_gin);
+        memcpy(&tb_gplane[at], P, 48);
+        tb_gpu_add(x0, y0, x1, y1, kind, fl, c, (1u << 30) | (3u << 28) | at);
+        tb_gpu_add(0, 0, 0, 0, 0, 0, 0, 0);
+        tb_gpu_add(0, 0, 0, 0, 0, 0, 0, 0);
+    }
+    if (!TB_CPU_DRAW) return;
+    for (long long j = y0; j < y1; j++) for (long long i = x0; i < x1; i++) {
+        uint32_t cc = c, a = tb_fancy_px(i, j, P, kind, fl, &cc);
+        if (a) tb_put_a(i, j, cc, a);
+    }
+}
+// draw_gradient(x, y, w, h, r, цвет1, цвет2, угол): плавный переход цвет1 → цвет2, как linear-gradient(угол, ...)
+// в CSS: 180 — сверху вниз, 90 — слева направо, 135 — по диагонали; r — скругление углов. Цвета могут быть rgba
+TB_API void tb_draw_gradient(long long x, long long y, long long w, long long h, long long r, long long c1, long long c2, double deg) {
+    TB_SCENE();
+    if (!tb_px || w <= 0 || h <= 0 || w > 32768 || h > 32768) return;
+    if (r < 0) r = 0;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    if (r > 255) r = 255;
+    double a = deg * 3.14159265358979323846 / 180, dx = sin(a), dy = -cos(a);
+    double L = fabs(w * dx) + fabs(h * dy), cx = x + w / 2.0, cy = y + h / 2.0;
+    if (L < 1) L = 1;
+    // t·4096 = 4096·((X/2 − cx)·dx + (Y/2 − cy)·dy) / L + 2048, X = 2x + 1; всё × 65536
+    double A = 65536.0 * 4096 * dx / (2 * L), B = 65536.0 * 4096 * dy / (2 * L), C = 65536.0 * (2048 - 4096 * (cx * dx + cy * dy) / L);
+    long long Ci = llround(C);
+    uint32_t P[12] = { (uint32_t)(int32_t)llround(A), (uint32_t)(int32_t)llround(B), (uint32_t)(uint64_t)Ci, (uint32_t)((uint64_t)Ci >> 32),
+                       (uint32_t)(int32_t)x, (uint32_t)(int32_t)y, (uint32_t)(int32_t)(x + w), (uint32_t)(int32_t)(y + h), (uint32_t)r, (uint32_t)c2, 0, 0 };
+    tb_fancy(x, y, x + w, y + h, (uint32_t)c1, 0, 0, P);
+}
+// draw_arc(cx, cy, r, толщина, откуда, сколько, цвет): дуга кольцом со сглаженными краями и круглыми концами.
+// Углы в градусах: 0 — сверху, по часовой; сколько = 360 — целое кольцо. r — радиус середины (r + толщина/2 ≤ 1000)
+TB_API void tb_draw_arc(long long cx, long long cy, long long r, long long wd, double from, double sweep, long long c) {
+    TB_SCENE();
+    if (!tb_px || r <= 0 || wd <= 0 || !(sweep > 0) || r + wd / 2 + 2 > 1000) return;
+    int fl = sweep >= 360 ? 1 : sweep > 180 ? 2 : 0;
+    double a0 = from * 3.14159265358979323846 / 180, a1 = (from + sweep) * 3.14159265358979323846 / 180;
+    uint32_t P[12] = { (uint32_t)(int32_t)(2 * cx), (uint32_t)(int32_t)(2 * cy), (uint32_t)r, (uint32_t)wd,
+                       (uint32_t)(int32_t)llround(4096 * sin(a0)), (uint32_t)(int32_t)llround(-4096 * cos(a0)), (uint32_t)(int32_t)llround(4096 * sin(a1)), (uint32_t)(int32_t)llround(-4096 * cos(a1)),
+                       (uint32_t)(int32_t)llround(16 * (cx + r * sin(a0))), (uint32_t)(int32_t)llround(16 * (cy - r * cos(a0))),
+                       (uint32_t)(int32_t)llround(16 * (cx + r * sin(a1))), (uint32_t)(int32_t)llround(16 * (cy - r * cos(a1))) };
+    long long e = r + wd / 2 + 2;
+    tb_fancy(cx - e, cy - e, cx + e + 1, cy + e + 1, (uint32_t)c, 1, fl, P);
+}
 TB_API void tb_draw_round(long long x, long long y, long long w, long long h, long long r, const char *corners, long long c) {
     TB_SCENE();
     if (!tb_px || w <= 0 || h <= 0) return;
@@ -11787,6 +13321,7 @@ TB_API void tb_draw_image_a(long long id, long long x, long long y) {
             if (tb_kr) { tb_put_a(x + i, y + j, v, a); continue; }
             uint32_t *d = &tb_px[(y + j) * tb_gw + x + i];
             if (a == 255) { *d = v & 0xFFFFFF; continue; }
+            if (tb_lay_n) { *d = tb_mix_a(*d, v, a); continue; }
             uint32_t o = *d, r = 0;
             for (int sh = 0; sh <= 16; sh += 8) {
                 uint32_t sc = (v >> sh) & 255, dc = (o >> sh) & 255;
@@ -11796,6 +13331,157 @@ TB_API void tb_draw_image_a(long long id, long long x, long long y) {
             *d = r;
         }
     }
+}
+// новая пустая (прозрачная) картинка w×h; -1 и tb_err — не вышло
+TB_API long long tb_image_new(long long w, long long h) {
+    if (w < 1 || h < 1 || w * h > (1ll << 26)) { tb_err = "такой размер не годится"; return -1; }
+    size_t need = tb_imgpx_n + (size_t)(w * h);
+    if (need > 0xFFFFFFFFu) { tb_err = "слишком много картинок"; return -1; }
+    uint32_t *all = realloc(tb_imgpx, need * 4);
+    if (all) tb_imgpx = all;
+    tb_image *list = all ? realloc(tb_imgs, (size_t)(tb_nimg + 1) * sizeof(tb_image)) : 0;
+    if (list) tb_imgs = list;
+    if (!all || !list) { tb_err = "не хватило памяти"; return -1; }
+    memset(tb_imgpx + tb_imgpx_n, 0, (size_t)(w * h) * 4);
+    tb_imgs[tb_nimg].w = (int)w; tb_imgs[tb_nimg].h = (int)h; tb_imgs[tb_nimg].off = (uint32_t)tb_imgpx_n;
+    tb_imgpx_n = need;
+    tb_img_dirty = 1;
+    return tb_nimg++;
+}
+// открыть слой w×h: дальше 2D рисуется в него (img ≥ 0 — поверх точек этой картинки, иначе — в пустой)
+static int tb_lay_push(long long w, long long h, long long img, long long op) {
+    if (tb_lay_n >= TB_LAY_MAX) { tb_err = "слишком много слоёв друг в друге (до 16)"; return 0; }
+    if (w < 1 || h < 1 || w * h > (1ll << 26)) { tb_err = "такой размер не годится"; return 0; }
+    uint32_t *buf = malloc((size_t)(w * h) * 4);
+    if (!buf) { tb_err = "не хватило памяти"; return 0; }
+    if (img >= 0) { const uint32_t *src = tb_imgpx + tb_imgs[img].off; for (long long i = 0; i < w * h; i++) buf[i] = src[i] ^ 0xFF000000u; }
+    else for (long long i = 0; i < w * h; i++) buf[i] = 0xFF000000u;
+    tb_lay_t *L = &tb_lays[tb_lay_n++];
+    L->px = tb_px; L->gw = tb_gw; L->gh = tb_gh; L->gpu = tb_gpu_on; L->kn = tb_kn; L->kover = tb_kover; L->img = img; L->op = op;
+    long long k[9] = { tb_kx0, tb_ky0, tb_kx1, tb_ky1, tb_krx0, tb_kry0, tb_krx1, tb_kry1, tb_kr };
+    memcpy(L->k, k, sizeof k);
+    memcpy(L->ks, tb_ks, sizeof tb_ks);
+    tb_px = buf; tb_gw = (int)w; tb_gh = (int)h; tb_gpu_on = 0;
+    tb_kn = tb_kover = 0; tb_kx0 = tb_ky0 = 0; tb_kx1 = tb_ky1 = 1LL << 40; tb_krx0 = tb_kry0 = tb_krx1 = tb_kry1 = tb_kr = 0;
+    return 1;
+}
+// закрыть верхний слой: прежняя цель рисования и обрезка возвращаются; отдаёт точки слоя (их освобождает вызвавший)
+static uint32_t *tb_lay_pop(tb_lay_t *out) {
+    if (!tb_lay_n) return 0;
+    tb_lay_t *L = &tb_lays[--tb_lay_n];
+    uint32_t *buf = tb_px;
+    *out = *L; out->gw = tb_gw; out->gh = tb_gh;   // размер слоя
+    tb_px = L->px; tb_gw = L->gw; tb_gh = L->gh; tb_gpu_on = L->gpu; tb_kn = L->kn; tb_kover = L->kover;
+    tb_kx0 = L->k[0]; tb_ky0 = L->k[1]; tb_kx1 = L->k[2]; tb_ky1 = L->k[3]; tb_krx0 = L->k[4]; tb_kry0 = L->k[5]; tb_krx1 = L->k[6]; tb_kry1 = L->k[7]; tb_kr = L->k[8];
+    memcpy(tb_ks, L->ks, sizeof tb_ks);
+    return buf;
+}
+// draw_into(картинка): дальше 2D рисуется в эту картинку (поверх её точек, (0, 0) — её левый верхний угол);
+// draw_into(-1) — снова на экран. Рисовать в картинку лучше до того, как её нарисовали в этом кадре
+TB_API void tb_draw_into(long long img) {
+    TB_SCENE();
+    if (tb_lay_n && tb_lays[tb_lay_n - 1].img >= 0) {   // прежняя картинка готова: точки — обратно в неё
+        tb_lay_t L;
+        uint32_t *buf = tb_lay_pop(&L);
+        uint32_t *dst = tb_imgpx + tb_imgs[L.img].off;
+        for (long long i = 0; i < (long long)L.gw * L.gh; i++) dst[i] = buf[i] ^ 0xFF000000u;
+        free(buf);
+        tb_img_dirty = 1;
+    }
+    if (img < 0) return;
+    if (img >= tb_nimg) { tb_err = "нет такой картинки"; return; }
+    tb_lay_push(tb_imgs[img].w, tb_imgs[img].h, img, 255);
+}
+// group_begin(непрозрачность 0..255) … group_end(): всё между ними рисуется вместе и ложится одной полупрозрачной
+// картинкой (как opacity у блока в CSS): перекрытия внутри группы не просвечивают друг через друга
+TB_API void tb_group_begin(long long op) {
+    TB_SCENE();
+    if (!tb_px) return;
+    tb_lay_push(tb_gw, tb_gh, -1, op < 0 ? 0 : op > 255 ? 255 : op);
+}
+TB_API void tb_group_end(void) {
+    TB_SCENE();
+    if (!tb_lay_n || tb_lays[tb_lay_n - 1].img >= 0) return;
+    tb_lay_t L;
+    uint32_t *buf = tb_lay_pop(&L);
+    long long id = tb_grp_used < tb_grp_nimg ? tb_grp_img[tb_grp_used] : -1;
+    if (id >= 0 && (tb_imgs[id].w != L.gw || tb_imgs[id].h != L.gh)) id = -1;
+    if (id < 0) {
+        id = tb_image_new(L.gw, L.gh);
+        if (id < 0) { free(buf); return; }
+        if (tb_grp_used < TB_GRP_MAX) { tb_grp_img[tb_grp_used] = id; if (tb_grp_nimg <= tb_grp_used) tb_grp_nimg = tb_grp_used + 1; }
+    }
+    tb_grp_used++;
+    uint32_t *dst = tb_imgpx + tb_imgs[id].off;
+    for (long long i = 0; i < (long long)L.gw * L.gh; i++) {
+        uint32_t v = buf[i], a = ((255 - (v >> 24)) * (uint32_t)L.op + 127) / 255;
+        dst[i] = (v & 0xFFFFFF) | a << 24;
+    }
+    free(buf);
+    tb_img_dirty = 1;
+    tb_draw_image_a(id, 0, 0);
+}
+// draw_image_turn(картинка, cx, cy, угол, масштаб): картинка с центром в (cx, cy), повёрнутая на угол (градусы,
+// по часовой) и увеличенная в масштаб раз — как transform: rotate() scale() в CSS. Точки берутся плавно (между
+// соседними), края сглажены. Повёрнутое собирается на процессоре в картинку из запаса кадра (i-й поворот кадра
+// берёт i-ю, она только растёт), её рисуют и процессор, и видеокарта — кадры совпадают
+enum { TB_TURN_MAX = 64 };
+TB_API long long tb_turn_img[TB_TURN_MAX];
+TB_API int tb_turn_nimg = 0, tb_turn_used = 0;
+TB_API void tb_draw_image_turn(long long id, double cx, double cy, double deg, double sc) {
+    TB_SCENE();
+    if (!tb_px || id < 0 || id >= tb_nimg || !(sc > 0) || sc > 64) return;
+    int sw = tb_imgs[id].w, sh = tb_imgs[id].h;
+    double a = deg * 3.14159265358979323846 / 180, ca = cos(a), sa = sin(a);
+    double hw = sw * sc / 2, hh = sh * sc / 2;
+    double ex = fabs(ca) * hw + fabs(sa) * hh, ey = fabs(sa) * hw + fabs(ca) * hh;
+    long long x0 = (long long)floor(cx - ex) - 1, y0 = (long long)floor(cy - ey) - 1, x1 = (long long)ceil(cx + ex) + 1, y1 = (long long)ceil(cy + ey) + 1;
+    long long w = x1 - x0, h = y1 - y0;
+    if (w < 1 || h < 1 || w * h > (1ll << 24)) return;
+    long long t = tb_turn_used < tb_turn_nimg ? tb_turn_img[tb_turn_used] : -1;
+    if (t < 0 || tb_imgs[t].w < w || tb_imgs[t].h < h) {
+        long long nw = w, nh = h;
+        if (t >= 0) { if (tb_imgs[t].w > nw) nw = tb_imgs[t].w; if (tb_imgs[t].h > nh) nh = tb_imgs[t].h; }
+        t = tb_image_new(nw, nh);
+        if (t < 0) return;
+        if (tb_turn_used < TB_TURN_MAX) { tb_turn_img[tb_turn_used] = t; if (tb_turn_nimg <= tb_turn_used) tb_turn_nimg = tb_turn_used + 1; }
+    }
+    tb_turn_used++;
+    int tw = tb_imgs[t].w, th = tb_imgs[t].h;
+    uint32_t *dst = tb_imgpx + tb_imgs[t].off;
+    const uint32_t *src = tb_imgpx + tb_imgs[id].off;
+    memset(dst, 0, (size_t)tw * th * 4);
+    // обратное отображение: середина точки экрана → место в картинке; 4 соседа с весами, цвет умножен на прозрачность
+    double ic = ca / sc, is = sa / sc;
+    for (long long j = 0; j < h; j++) for (long long i = 0; i < w; i++) {
+        double dx = x0 + i + 0.5 - cx, dy = y0 + j + 0.5 - cy;
+        double u = dx * ic + dy * is + sw / 2.0 - 0.5, v = -dx * is + dy * ic + sh / 2.0 - 0.5;
+        if (u <= -1 || v <= -1 || u >= sw || v >= sh) continue;
+        long long ui = (long long)floor(u), vi = (long long)floor(v);
+        double fu = u - ui, fv = v - vi, acc[4] = { 0, 0, 0, 0 };
+        for (int k = 0; k < 4; k++) {
+            long long xx = ui + (k & 1), yy = vi + (k >> 1);
+            if (xx < 0 || yy < 0 || xx >= sw || yy >= sh) continue;
+            double wgt = ((k & 1) ? fu : 1 - fu) * ((k >> 1) ? fv : 1 - fv);
+            uint32_t p = src[yy * sw + xx];
+            double al = (p >> 24) / 255.0 * wgt;
+            acc[0] += ((p >> 16) & 255) * al; acc[1] += ((p >> 8) & 255) * al; acc[2] += (p & 255) * al; acc[3] += al;
+        }
+        if (acc[3] <= 0.5 / 255) continue;
+        uint32_t A = (uint32_t)(acc[3] * 255 + 0.5), o = (A > 255 ? 255u : A) << 24;
+        for (int ch = 0; ch < 3; ch++) { double q = acc[ch] / acc[3] + 0.5; o |= (uint32_t)(q > 255 ? 255 : q) << (16 - 8 * ch); }
+        dst[j * tw + i] = o;
+    }
+    tb_img_dirty = 1;
+    tb_draw_image_a(t, x0, y0);
+}
+// новый кадр: слои, которые забыли закрыть, закрываются (картинки получают нарисованное, группы — пропадают)
+TB_API void tb_lay_reset(void) {
+    while (tb_lay_n) {
+        if (tb_lays[tb_lay_n - 1].img >= 0) tb_draw_into(-1);
+        else { tb_lay_t L; free(tb_lay_pop(&L)); }
+    }
+    tb_grp_used = 0; tb_turn_used = 0;
 }
 // текст: буква 8×16, size — во сколько раз крупнее
 TB_API void tb_draw_text(long long x, long long y, const char *s, long long size, long long c) {
@@ -15355,7 +17041,14 @@ TB_BV(blur_rect, (long long x, long long y, long long w, long long h, long long 
 TB_BV(clip_rect, (long long x, long long y, long long w, long long h, int line), tb_clip(x, y, w, h))
 TB_BV(clip_round, (long long x, long long y, long long w, long long h, long long r, int line), tb_clip_round(x, y, w, h, r))
 TB_BV(clip_end, (int line), tb_clip_end())
+TB_B(long long, image_new, (long long w, long long h, int line), tb_image_new(w, h))
+TB_BV(draw_into, (long long i, int line), tb_draw_into(i))
+TB_BV(group_begin, (long long op, int line), tb_group_begin(op))
+TB_BV(group_end, (int line), tb_group_end())
+TB_BV(draw_image_turn, (long long i, double x, double y, double a, double s, int line), tb_draw_image_turn(i, x, y, a, s))
 TB_BV(draw_shadow, (long long x, long long y, long long w, long long h, long long r, long long size, long long c, int line), tb_draw_shadow(x, y, w, h, r, size, c))
+TB_BV(draw_gradient, (long long x, long long y, long long w, long long h, long long r, long long c1, long long c2, double a, int line), tb_draw_gradient(x, y, w, h, r, c1, c2, a))
+TB_BV(draw_arc, (long long x, long long y, long long r, long long w, double a0, double a1, long long c, int line), tb_draw_arc(x, y, r, w, a0, a1, c))
 TB_BV(draw_line, (long long x0, long long y0, long long x1, long long y1, long long c, int line), tb_draw_line(x0, y0, x1, y1, c))
 TB_BV(draw_text, (long long x, long long y, const char *s, long long n, long long c, int line), tb_draw_text(x, y, s, n, c))
 TB_B(_Bool, key_down, (const char *s, int line), tb_key_down(s))
@@ -15437,7 +17130,7 @@ TB_B(long long, image_w, (long long i, int line), tb_image_w(i))
 TB_B(long long, screen_image, (int line), tb_screen_image())
 TB_B(long long, image_h, (long long i, int line), tb_image_h(i))
 TB_B(long long, load_font, (const char *s, int line), tb_load_font(s))
-TB_BV(draw_font, (long long f, long long x, long long y, const char *s, long long size, long long c, int line), tb_draw_font(f, x, y, s, size, c))
+TB_BV(draw_font, (long long f, double x, double y, const char *s, long long size, long long c, int line), tb_draw_font(f, x, y, s, size, c))
 TB_B(long long, text_width, (long long f, const char *s, long long size, int line), tb_text_width(f, s, size))
 #endif
 #endif

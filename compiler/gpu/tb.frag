@@ -47,11 +47,51 @@ uint kcov(ivec2 p) {
     int dx = 2 * (p.x - ox) + 1, dy = 2 * (p.y - oy) + 1;
     return round_cov(uint(dx * dx + dy * dy), r);
 }
+// градиент и дуга (draw_gradient, draw_arc): те же целые формулы, что tb_fancy_px в runtime.h
+uint rrcov(ivec2 p, ivec4 k, int r) {
+    int ox, oy;
+    if (p.x < k.x + r) ox = k.x + r; else if (p.x >= k.z - r) ox = k.z - r; else return 255u;
+    if (p.y < k.y + r) oy = k.y + r; else if (p.y >= k.w - r) oy = k.w - r; else return 255u;
+    int dx = 2 * (p.x - ox) + 1, dy = 2 * (p.y - oy) + 1;
+    return round_cov(uint(dx * dx + dy * dy), r);
+}
+uint cap_cov(ivec2 p, int cx16, int cy16, int W) {
+    int dx = 16 * p.x + 8 - cx16, dy = 16 * p.y + 8 - cy16, lim = 16 * (W / 2 + 2);
+    if (dx <= -lim || dx >= lim || dy <= -lim || dy >= lim) return 0u;
+    int v = clamp(W * 32 + 32 - int(isq(uint(dx * dx + dy * dy) * 16u)), 0, 64);
+    return uint((v * 255 + 32) / 64);
+}
+uint fancy(ivec2 p, uint at, ivec2 o, inout uint c) {
+    uvec4 P0 = planes.pl[at], P1 = planes.pl[at + 1u], P2 = planes.pl[at + 2u];
+    if (o.x == 0) {
+        int64_t e = int64_t(int(P0.x)) * int64_t(2 * p.x + 1) + int64_t(int(P0.y)) * int64_t(2 * p.y + 1) + ((int64_t(int(P0.w)) << 32) + int64_t(P0.z));
+        uint t = uint(clamp(e >> 16, int64_t(0), int64_t(4096)));
+        uint o2 = 0u;
+        for (uint sh = 0u; sh <= 24u; sh += 8u) o2 |= ((((c >> sh) & 255u) * (4096u - t) + ((P2.y >> sh) & 255u) * t + 2048u) >> 12) << sh;
+        c = o2;
+        uint a = 255u - (o2 >> 24);
+        if (P2.x != 0u) a = (a * rrcov(p, ivec4(P1), int(P2.x)) + 127u) / 255u;
+        return a;
+    }
+    int dx = 2 * p.x + 1 - int(P0.x), dy = 2 * p.y + 1 - int(P0.y), R = int(P0.z), W = int(P0.w);
+    int q = dx * dx + dy * dy;
+    if (q > 4194303) return 0u;
+    int v = clamp(W * 32 + 32 - abs(int(isq(uint(q) * 1024u)) - 64 * R), 0, 64);
+    uint cov = uint((v * 255 + 32) / 64);
+    if ((o.y & 1) == 0) {
+        int cs = int(P1.x) * dy - int(P1.y) * dx, ce = dx * int(P1.w) - dy * int(P1.z);
+        bool inside = (o.y & 2) != 0 ? !(cs < 0 && ce < 0) : (cs >= 0 && ce >= 0);
+        if (!inside) cov = 0u;
+        cov = max(cov, max(cap_cov(p, int(P2.x), int(P2.y), W), cap_cov(p, int(P2.z), int(P2.w), W)));
+    }
+    return ((255u - (c >> 24)) * cov + 127u) / 255u;
+}
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     uint m = vcm.y, k = m >> 30;
     float depth = 0.0;
     uint a = 255u;   // прямоугольник и круг: старший байт цвета — прозрачность (rgba)
+    uint c = vcm.x;
     if ((k == 0u && m == 0u) || k == 1u) a = 255u - (vcm.x >> 24);
     if (m != 0u && k == 0u) {   // треугольник: m = 1 — плоский, m = 2 | (место << 2) — из сетки (3D), m = 3 — сетка с видеокарты (tb3.vert)
         if (!edge(vq.xy, vq.zw, p) || !edge(vq.zw, vo, p) || !edge(vo, vq.xy, p)) discard;
@@ -62,7 +102,8 @@ void main() {
         }
     } else if (k == 1u) {
         int i = p.x - vo.x, j = p.y - vo.y;
-        if ((m & (3u << 28)) == 0u) {
+        if ((m & (3u << 28)) == (3u << 28)) a = fancy(p, m & 0x0FFFFFFFu, vo, c);   // градиент или дуга
+        else if ((m & (3u << 28)) == 0u) {
             int r = int(m & 0x3FFFFFu);
             if (i * i + j * j > r * r + r) discard;
         } else {   // сглаженный угол (бит 29) или угол тени (бит 28): центр vo — угол между точками
@@ -78,7 +119,6 @@ void main() {
         if ((b & (0x80u >> uint(cx))) == 0u) discard;
     }
     if (a == 0u) discard;
-    uint c = vcm.x;
     if (k == 3u) {
         uint v = img.px[vcm.x + uint(p.y - vo.y) * (m & 0x3FFFFFu) + uint(p.x - vo.x)];
         a = v >> 24;

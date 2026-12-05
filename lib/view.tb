@@ -995,8 +995,40 @@ func gradient(u: Ui, x: int, y: int, w: int, h: int, r: int, spec: text, op: int
         count i from 0 to len(cols) - 1
             cols2.add(cols[len(cols) - 1 - i])
         cols = cols2
+    // ядро рисует градиент одной фигурой (draw_gradient, и на видеокарте): угол как в CSS
+    ang = 180.0
+    if across
+        ang = 90.0
+    if diag == 1
+        ang = 135.0
+    else if diag == 2
+        ang = 225.0
+    else if diag == 3
+        ang = 45.0
+    else if diag == 4
+        ang = 315.0
+    if len(cols) == 2
+        draw_gradient(x, y, w, h, r, alpha_mul(cols[0], op), alpha_mul(cols[1], op), ang)
+        return
+    if diag == 0
+        // много цветов: полосы между соседними цветами, углы — общей скруглённой обрезкой
+        if r > 0
+            clip_round(x, y, w, h, r)
+        n = len(cols) - 1
+        count k from 0 to n - 1
+            if across
+                b0 = x + w * k / n
+                b1 = x + w * (k + 1) / n
+                draw_gradient(b0, y, b1 - b0, h, 0, alpha_mul(cols[k], op), alpha_mul(cols[k + 1], op), ang)
+            else
+                b0 = y + h * k / n
+                b1 = y + h * (k + 1) / n
+                draw_gradient(x, b0, w, b1 - b0, 0, alpha_mul(cols[k], op), alpha_mul(cols[k + 1], op), ang)
+        if r > 0
+            clip_end()
+        return
     if diag > 0
-        // по диагонали: каждая строка — кусками по 24 точки, цвет по месту куска
+        // по диагонали и больше двух цветов: каждая строка — кусками по 24 точки, цвет по месту куска
         seg = max(8, w / 48)
         count i from 0 to h - 1
             ins = 0

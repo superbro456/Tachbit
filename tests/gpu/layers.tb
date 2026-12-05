@@ -1,0 +1,51 @@
+// слои и поворот: рисование в картинку (image_new, draw_into), прозрачность группы (group_begin / group_end),
+// поворот и масштаб картинки (draw_image_turn):
+// видеокарта рисует так же, как процессор
+func main()
+    try window_open(360, 220, "GPU: слои")
+    font = load_font("lib/fonts/Nunito-Bold.ttf") or -1
+    // картинка рисуется один раз, потом её много раз кладут на экран
+    badge = image_new(80, 40) or -1
+    draw_into(badge)
+    draw_round(0, 0, 80, 40, 14, "", rgba(80, 160, 255, 200))
+    draw_circle(20, 20, 10, rgb(255, 255, 255))
+    draw_font(font, 36, 10, "Ок", 18, rgb(255, 255, 255))
+    draw_into(-1)
+    print("картинка " + image_w(badge) + "×" + image_h(badge))
+    set_fps(0)
+    frame = 0
+    repeat while window_alive()
+        frame += 1
+        if frame > 6
+            stop
+        clear_window(rgb(240, 236, 228))
+        draw_rect(0, 100, 360, 30, rgb(30, 40, 70))
+        draw_image_alpha(badge, 10, 10)
+        draw_image_alpha(badge, 100 + frame, 95)
+        // группа: два круга внахлёст, прозрачны вместе (в середине не темнее)
+        group_begin(128)
+        draw_circle(220, 60, 40, rgb(230, 60, 90))
+        draw_circle(260, 60, 40, rgb(230, 60, 90))
+        draw_font(font, 200, 50, "50%", 24, rgb(255, 255, 255))
+        group_end()
+        // для сравнения: те же круги, каждый полупрозрачный сам по себе
+        draw_circle(220, 170, 40, rgba(230, 60, 90, 128))
+        draw_circle(260, 170, 40, rgba(230, 60, 90, 128))
+        // вложенная группа и обрезка внутри неё
+        group_begin(200)
+        clip_round(10, 150, 120, 60, 20)
+        draw_rect(0, 140, 200, 80, rgb(40, 180, 120))
+        group_begin(128)
+        draw_rect(30, 160, 60, 40, rgb(255, 255, 255))
+        group_end()
+        clip_end()
+        group_end()
+        // поворот и масштаб (как transform в CSS): картинка и «карточка», нарисованная в картинку
+        draw_image_turn(badge, 300, 170, frame * 15, 0.8)
+        draw_image_turn(badge, 320, 120, -30, 0.5)
+        draw_image_turn(badge, 60, 70, 0, 1.5)
+        // забытый group_end: следующий кадр рисуется на экран как обычно
+        if frame == 5 and len(args()) > 0
+            save_frame(args()[0])
+        group_begin(100)
+    print("слои нарисованы")
