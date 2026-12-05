@@ -16772,6 +16772,18 @@ static int tb_tkey_cmp(const void *a, const void *b) {
     if (x->r != y->r) return x->r < y->r ? -1 : 1;
     return x->t < y->t ? -1 : x->t > y->t;
 }
+// прозрачные сетки со своими шейдерами (дым, огонь, искры) рисуются после TAA: у них нет глубины,
+// и TAA размазал бы их по стене за ними. Ждут здесь до прохода TAA этого кадра
+typedef struct { long long id; double P[3], R[3][3]; } tb_late_t;
+static tb_late_t *tb_late = 0;
+static long long tb_nlate = 0, tb_late_cap = 0;
+static int tb_taa_later(void);
+static void tb_sh_draw(long long id, double x, double y, double z, double R[3][3], const double *bm);
+static void tb_taa_late_draw(void) {
+    long long n = tb_nlate;
+    tb_nlate = 0;
+    for (long long i = 0; i < n; i++) tb_sh_draw(tb_late[i].id, tb_late[i].P[0], tb_late[i].P[1], tb_late[i].P[2], tb_late[i].R, 0);
+}
 TB_API void tb_scene_flush(void) {
     if (!tb_nscene || tb_scene_busy) return;
     tb_scene_busy = 1;
@@ -16793,7 +16805,24 @@ TB_API void tb_scene_flush(void) {
         else nt += tb_meshes[tb_scene[i].id].n;
     }
     tb_lj_run();
-    for (long long i = 0; i < tb_nscene; i++) if (tb_scene[i].sh) tb_sh_draw(tb_scene[i].id, tb_scene[i].P[0], tb_scene[i].P[1], tb_scene[i].P[2], tb_scene[i].R, tb_scene[i].bm);
+    int later = tb_taa_later();
+    for (long long i = 0; i < tb_nscene; i++) {
+        if (!tb_scene[i].sh) continue;
+        if (later && tb_scene[i].alpha < 255 && !tb_scene[i].bm) {
+            if (tb_nlate == tb_late_cap) {
+                long long c = tb_late_cap ? 2 * tb_late_cap : 64;
+                tb_late_t *nl = (tb_late_t *)realloc(tb_late, sizeof(tb_late_t) * (size_t)c);
+                if (!nl) { later = 0; i--; continue; }
+                tb_late = nl; tb_late_cap = c;
+            }
+            tb_late_t *l = &tb_late[tb_nlate++];
+            l->id = tb_scene[i].id;
+            memcpy(l->P, tb_scene[i].P, sizeof l->P);
+            memcpy(l->R, tb_scene[i].R, sizeof l->R);
+            continue;
+        }
+        tb_sh_draw(tb_scene[i].id, tb_scene[i].P[0], tb_scene[i].P[1], tb_scene[i].P[2], tb_scene[i].R, tb_scene[i].bm);
+    }
     tb_shm_sun = 0;
     for (int i = 0; i < 8; i++) tb_lsm_of[i] = -1;
     if (nt) {
@@ -17226,8 +17255,14 @@ static void tb_scr_cpu(int ps, const float *rec, const uint32_t *hist) {
     free(src);
     free(z);
 }
+static int tb_taa_pass(void);
 TB_API void tb_screen_shader(const char *name) {
     if (!tb_px || !name || !name[0]) return;
+    if (strcmp(name, "tb_taa") == 0) {   // TAA сейчас (в середине цепочки), потом прозрачные; в конце кадра его уже не будет
+        TB_SCENE();
+        tb_taa_pass();
+        return;
+    }
     int ps = tb_sh_find(name, 2);
     if (ps < 0) { fprintf(stderr, tb_tr("screen_shader: в программе нет gpu func %s(s: screen ...)\n"), name); return; }
     TB_SCENE();
@@ -17245,6 +17280,7 @@ TB_API void tb_screen_shader(const char *name) {
 // конец кадра со своими шейдерами: яркость из кода в альфе — обратно в обычные 0…255 (ярче — обрезается), альфа 255
 static void tb_taa_frame(void);
 TB_API void tb_hdr_present(void) {
+    tb_taa_pass();   // TAA — до перевода яркости (если в кадре его ещё не было)
     if (!tb_hdr_frame || !tb_px) { tb_hdr_frame = 0; tb_taa_frame(); return; }
     tb_hdr_frame = 0;
     if (TB_CPU_DRAW) {
@@ -17270,11 +17306,17 @@ TB_API void tb_hdr_present(void) {
 }
 // ---- TAA в конце кадра: кадр с 3D → смешать с прошлым (шейдер tb_taa из прелюдии), потом новый сдвиг камеры ----
 // Выключено: TB_TAA=0, TB_GPU_CHECK=1 (сверка точка в точку), программа без gpu func (нет прелюдии), кадр без 3D
-static int tb_taa_ok = -1, tb_taa_k = 0, tb_taa_have = 0;
+static int tb_taa_ok = -1, tb_taa_k = 0, tb_taa_have = 0, tb_taa_done = 0;
 static long long tb_taa_n = 0, tb_taa_frames = 0;
 static double tb_taa_pc[12];                       // прошлая камера: место, вправо, вверх, вперёд
 static uint32_t *tb_taa_h = 0;                     // процессор: прошлый кадр после TAA
 static float tb_taa_jit[34][2];                    // сдвиги: точки решётки Фибоначчи в порядке «самое пустое место»
+static void tb_taa_init(void);
+// TAA в этом кадре ещё будет: прозрачным со своим шейдером — ждать его
+static int tb_taa_later(void) {
+    if (tb_taa_ok < 0) tb_taa_init();
+    return tb_taa_ok && !tb_taa_done && tb_px && tb_sh_find("tb_taa", 2) >= 0 && ((tb_gpu_on && tb_gpu_sh_ready() && tb_gpu_scr_ready()) || TB_CPU_DRAW);
+}
 static void tb_taa_init(void) {
     const char *e = getenv("TB_TAA");
     tb_taa_ok = !tb_gpu_check && !(e && e[0] == '0');
@@ -17298,12 +17340,17 @@ static void tb_taa_init(void) {
         at = bi;
     }
 }
-static void tb_taa_frame(void) {
+// проход TAA (один раз за кадр): в середине цепочки — screen_shader("tb_taa"), иначе сам в конце кадра
+static int tb_taa_ran = 0;
+static int tb_taa_pass(void) {
+    if (tb_taa_done) return tb_taa_ran;
+    tb_taa_done = 1;
+    tb_taa_ran = 0;
     if (tb_taa_ok < 0) tb_taa_init();
     long long n = (long long)tb_gw * tb_gh;
     int ps = tb_taa_ok && tb_px && n > 0 && tb_mdrawn > 0 ? tb_sh_find("tb_taa", 2) : -1;
     int gpu = ps >= 0 && tb_gpu_on && tb_gpu_sh_ready() && tb_gpu_scr_ready();
-    if (ps < 0 || (!gpu && !TB_CPU_DRAW)) { tb_taa_have = 0; tb_jx = tb_jy = 0; return; }
+    if (ps < 0 || (!gpu && !TB_CPU_DRAW)) { tb_taa_late_draw(); return 0; }
     double cur[12] = { tb_cam[0], tb_cam[1], tb_cam[2], tb_cam[3], tb_cam[4], tb_cam[5], tb_cam[6], tb_cam[7], tb_cam[8], tb_camf[0], tb_camf[1], tb_camf[2] };
     float rec[TB_SHR_N];
     tb_scr_record(ps, rec);
@@ -17315,7 +17362,6 @@ static void tb_taa_frame(void) {
     double a = 1.0 / (double)(tb_taa_frames + 1);
     rec[41] = (float)(a < 0.05 ? 0.05 : a);
     rec[42] = (float)(tb_taa_frames % 34);
-    tb_hdr_frame = 0;
     if (TB_CPU_DRAW) {
         if (!tb_taa_h || tb_taa_n != n) { free(tb_taa_h); tb_taa_h = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)n); if (tb_taa_h) memcpy(tb_taa_h, tb_px, sizeof(uint32_t) * (size_t)n); }
         if (tb_taa_h) {
@@ -17329,6 +17375,17 @@ static void tb_taa_frame(void) {
         tb_gpu_add(tb_shrn, 1, ps, 0, 0, 0, 0, 8u);   // y0 = 1: после прохода кадр — в буфер прошлого кадра
         tb_shrn++;
     }
+    tb_taa_late_draw();
+    tb_taa_ran = 1;
+    return 1;
+}
+static void tb_taa_frame(void) {
+    if (tb_taa_ok < 0) tb_taa_init();
+    int ran = tb_taa_pass();
+    tb_taa_done = 0;
+    if (!ran) { tb_taa_have = 0; tb_jx = tb_jy = 0; return; }
+    long long n = (long long)tb_gw * tb_gh;
+    double cur[12] = { tb_cam[0], tb_cam[1], tb_cam[2], tb_cam[3], tb_cam[4], tb_cam[5], tb_cam[6], tb_cam[7], tb_cam[8], tb_camf[0], tb_camf[1], tb_camf[2] };
     memcpy(tb_taa_pc, cur, sizeof cur);
     tb_taa_have = 1; tb_taa_n = n; tb_taa_frames++;
     tb_taa_k = (tb_taa_k + 1) % 34;

@@ -70,27 +70,41 @@ modpub func sh_prelude() gives s: text
     s = "gpu func tb_show(sc: screen)\n"
     s += "    sc.a = 1\n"
     s += "\n"
-    // TAA: прошлые кадры со сдвигом камеры на долю точки (решётка Фибоначчи 34) — гладкие края; запускает ядро в конце кадра
+    // TAA: прошлые кадры со сдвигом камеры на долю точки (решётка Фибоначчи 34) — гладкие края.
+    // Запускает ядро: screen_shader("tb_taa") в середине цепочки (mood — до bloom и filmic) или само в конце кадра.
+    // Яркость сжата перед смешиванием (Karis: c / (1 + Y)) и развёрнута после — яркая искра не мигает и не раздувается.
+    // Прошлый кадр обрезается по среднему и разбросу 9 соседей в YCoCg (variance clipping): в покое шире (1.25),
+    // в движении уже (0.75) — меньше шлейфа, тонкие блики на рёбрах не съедаются
     s += "gpu func tb_taa(sc: screen)\n"
     s += "    x = sc.x\n"
     s += "    y = sc.y\n"
-    s += "    lr = sc.r\n"
-    s += "    lg = sc.g\n"
-    s += "    lb = sc.b\n"
-    s += "    hr = sc.r\n"
-    s += "    hg = sc.g\n"
-    s += "    hb = sc.b\n"
+    s += "    my = 0.0\n"
+    s += "    mo = 0.0\n"
+    s += "    mg = 0.0\n"
+    s += "    sy = 0.0\n"
+    s += "    so = 0.0\n"
+    s += "    sg = 0.0\n"
     s += "    count i from -1 to 1\n"
     s += "        count j from -1 to 1\n"
     s += "            r = screen_r(x + i, y + j)\n"
     s += "            g = screen_g(x + i, y + j)\n"
     s += "            b = screen_b(x + i, y + j)\n"
-    s += "            lr = min(lr, r)\n"
-    s += "            lg = min(lg, g)\n"
-    s += "            lb = min(lb, b)\n"
-    s += "            hr = max(hr, r)\n"
-    s += "            hg = max(hg, g)\n"
-    s += "            hb = max(hb, b)\n"
+    s += "            k = 1 / (1 + 0.25 * r + 0.5 * g + 0.25 * b)\n"
+    s += "            ty = (0.25 * r + 0.5 * g + 0.25 * b) * k\n"
+    s += "            to = (0.5 * r - 0.5 * b) * k\n"
+    s += "            tg = (0.5 * g - 0.25 * r - 0.25 * b) * k\n"
+    s += "            my = my + ty\n"
+    s += "            mo = mo + to\n"
+    s += "            mg = mg + tg\n"
+    s += "            sy = sy + ty * ty\n"
+    s += "            so = so + to * to\n"
+    s += "            sg = sg + tg * tg\n"
+    s += "    my = my / 9\n"
+    s += "    mo = mo / 9\n"
+    s += "    mg = mg / 9\n"
+    s += "    dy = sqrt(max(sy / 9 - my * my, 0))\n"
+    s += "    dO = sqrt(max(so / 9 - mo * mo, 0))\n"
+    s += "    dg = sqrt(max(sg / 9 - mg * mg, 0))\n"
     s += "    a = tb_record(41)\n"
     s += "    if a < 1\n"
     s += "        d = screen_depth(x, y)\n"
@@ -101,22 +115,39 @@ modpub func sh_prelude() gives s: text
     s += "        qy = tb_record(17) + tb_record(20) * u + tb_record(23) * v + tb_record(26) * d - tb_record(29)\n"
     s += "        qz = tb_record(18) + tb_record(21) * u + tb_record(24) * v + tb_record(27) * d - tb_record(30)\n"
     s += "        cz = qx * tb_record(37) + qy * tb_record(38) + qz * tb_record(39)\n"
-    s += "        if cz < 0.01\n"
-    s += "            a = 1\n"
-    s += "        else\n"
+    s += "        if cz >= 0.01\n"
     s += "            ox = sc.w / 2 + f * (qx * tb_record(31) + qy * tb_record(32) + qz * tb_record(33)) / cz - 0.5\n"
     s += "            oy = sc.h / 2 - f * (qx * tb_record(34) + qy * tb_record(35) + qz * tb_record(36)) / cz - 0.5\n"
-    s += "            if ox < 0 or oy < 0 or ox > sc.w - 1 or oy > sc.h - 1\n"
-    s += "                a = 1\n"
-    s += "            else\n"
-    s += "                a = max(a, min(0.35, (abs(ox - x) + abs(oy - y)) * 0.05))\n"
-    s += "                sc.r = mix(clamp(tb_hist_r(ox, oy), lr, hr), sc.r, a)\n"
-    s += "                sc.g = mix(clamp(tb_hist_g(ox, oy), lg, hg), sc.g, a)\n"
-    s += "                sc.b = mix(clamp(tb_hist_b(ox, oy), lb, hb), sc.b, a)\n"
+    s += "            if ox >= 0 and oy >= 0 and ox <= sc.w - 1 and oy <= sc.h - 1\n"
+    s += "                mv = abs(ox - x) + abs(oy - y)\n"
+    s += "                a = max(a, min(0.35, mv * 0.05))\n"
+    s += "                gm = mix(1.25, 0.75, clamp(mv * 0.5, 0, 1))\n"
+    s += "                r = sc.r\n"
+    s += "                g = sc.g\n"
+    s += "                b = sc.b\n"
+    s += "                k = 1 / (1 + 0.25 * r + 0.5 * g + 0.25 * b)\n"
+    s += "                cy = (0.25 * r + 0.5 * g + 0.25 * b) * k\n"
+    s += "                co = (0.5 * r - 0.5 * b) * k\n"
+    s += "                cg = (0.5 * g - 0.25 * r - 0.25 * b) * k\n"
+    s += "                r = tb_hist_r(ox, oy)\n"
+    s += "                g = tb_hist_g(ox, oy)\n"
+    s += "                b = tb_hist_b(ox, oy)\n"
+    s += "                k = 1 / (1 + 0.25 * r + 0.5 * g + 0.25 * b)\n"
+    s += "                hy = clamp((0.25 * r + 0.5 * g + 0.25 * b) * k, my - gm * dy, my + gm * dy)\n"
+    s += "                ho = clamp((0.5 * r - 0.5 * b) * k, mo - gm * dO, mo + gm * dO)\n"
+    s += "                hg = clamp((0.5 * g - 0.25 * r - 0.25 * b) * k, mg - gm * dg, mg + gm * dg)\n"
+    s += "                ny = mix(hy, cy, a)\n"
+    s += "                no = mix(ho, co, a)\n"
+    s += "                ng = mix(hg, cg, a)\n"
+    s += "                k = 1 / max(1 - ny, 0.0001)\n"
+    s += "                t = ny - ng\n"
+    s += "                sc.r = (t + no) * k\n"
+    s += "                sc.g = (ny + ng) * k\n"
+    s += "                sc.b = (t - no) * k\n"
     s += "    n = (fract(sin(x * 12.9898 + y * 78.233 + tb_record(42) * 0.618) * 43758.5453) - 0.5) / 255\n"
-    s += "    sc.r = clamp(sc.r + n, 0, 1)\n"
-    s += "    sc.g = clamp(sc.g + n, 0, 1)\n"
-    s += "    sc.b = clamp(sc.b + n, 0, 1)\n"
+    s += "    sc.r = max(sc.r + n, 0)\n"
+    s += "    sc.g = max(sc.g + n, 0)\n"
+    s += "    sc.b = max(sc.b + n, 0)\n"
     s += "    sc.a = 1\n"
     s += "\n"
     s += "gpu func hash(n: dec) gives r: dec\n"
@@ -1060,7 +1091,7 @@ func sh_preamble(msl: bool, out: list text)
     // между точками — смесь четырёх соседей (размытие, свечение и сглаживание выходят мягче)
     out.add(st + "float tbs_scr(" + pu + ", float x, float y, int sh) { float x0 = tbs_floor(x), y0 = tbs_floor(y), fx = x - x0, fy = y - y0; float a = tbs_mix(tbs_scr1(p, io, x0, y0, sh), tbs_scr1(p, io, x0 + 1.0f, y0, sh), fx); float b = tbs_mix(tbs_scr1(p, io, x0, y0 + 1.0f, sh), tbs_scr1(p, io, x0 + 1.0f, y0 + 1.0f, sh), fx); return tbs_mix(a, b, fy); }\n")
     // TAA: прошлый кадр лежит в том же буфере сразу за этим (w · h точек дальше), между точками — смесь четырёх
-    out.add(st + "float tbs_hist1(" + pu + ", float x, float y, int sh) { int n = (int)io[2] * (int)io[3]; unsigned int c = p[n + tbs_scri(io, x, y)]; return (float)((c >> sh) & 255u) / 255.0f; }\n")
+    out.add(st + "float tbs_hist1(" + pu + ", float x, float y, int sh) { int n = (int)io[2] * (int)io[3]; unsigned int c = p[n + tbs_scri(io, x, y)]; unsigned int A = c >> 24; float m = (A >= 24u && A < 255u) ? 255.0f / (float)A : 1.0f; return (float)((c >> sh) & 255u) / 255.0f * m; }\n")
     out.add(st + "float tbs_hist(" + pu + ", float x, float y, int sh) { float x0 = tbs_floor(x), y0 = tbs_floor(y), fx = x - x0, fy = y - y0; float a = tbs_mix(tbs_hist1(p, io, x0, y0, sh), tbs_hist1(p, io, x0 + 1.0f, y0, sh), fx); float b = tbs_mix(tbs_hist1(p, io, x0, y0 + 1.0f, sh), tbs_hist1(p, io, x0 + 1.0f, y0 + 1.0f, sh), fx); return tbs_mix(a, b, fy); }\n")
     out.add(st + "float tbs_scrz(" + pz + ", float x, float y) { float d = p[tbs_scri(io, x, y)]; return d >= 1.0f ? 1000000.0f : 0.050048828125f / (1.0f - d); }\n")
 
@@ -1133,7 +1164,7 @@ func sh_msl_wrappers(fns: list ShFn, out: list text)
             out.add("    tbs_" + f.name + "(R, scr, scr, io, scr, scz);\n")
             out.add("    float a = metal::clamp(io[7], 0.0f, 1.0f);\n    if (a <= 0.0f) discard_fragment();\n")
             top = "8.0f"
-            if f.name == "tb_show" or f.name == "tb_taa"
+            if f.name == "tb_show"
                 top = "1.0f"
             out.add("    return tbs_hdr(io[4], io[5], io[6], a, " + top + ");\n}\n")
 
@@ -2174,7 +2205,7 @@ modpub func shader_spirv(fns: list ShFn, f: ShFn) gives words: list int
         sv_ins(s.code, 252, sv_none())
         sv_label(s, keep)
         top = 8.0
-        if f.name == "tb_show" or f.name == "tb_taa"
+        if f.name == "tb_show"
             top = 1.0
         sv_hdr_out(s, outs, sv_get_io(s, 4), sv_get_io(s, 5), sv_get_io(s, 6), a, top)
     else

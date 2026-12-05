@@ -101,10 +101,11 @@ modpub func post(sc: Scene)
     if m.edges > 0.0
         screen_shader("edges")
     screen_shader("haze")
+    // TAA — здесь, до bloom и filmic: в истории настоящая яркость; дым и огонь рисуются сразу после него
+    screen_shader("tb_taa")
     if m.bloom > 0.0
         screen_shader("bloom")
     screen_shader("filmic")
-    // края сглаживает само ядро (TAA в конце кадра), FXAA не нужен
 
 // ---------- внутри ----------
 
