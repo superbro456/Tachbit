@@ -60,6 +60,70 @@ vertex TbV tb_vert3(uint vid [[vertex_id]], uint iid [[instance_id]], constant T
 }
 // треугольник сетки с картинкой (mesh_image): то же, что tbt.frag — W = (2^24 - глубина) >> 4, u = (плоскость u·W) / W
 static long tb_i64(int lo, int hi) { return (long(hi) << 32) | long(uint(lo)); }
+// анизотропная фильтрация: то же, что tb_tex_px в runtime.h (уменьшенные копии + до 16 проб вдоль следа точки)
+static long tb_lmax(long a, long b) { return a > b ? a : b; }
+static long tb_lmin(long a, long b) { return a < b ? a : b; }
+static long tb_l20(long q) { return q < -1048576L ? -1048576L : q > 1048576L ? 1048576L : q; }
+static ulong tb_isq64(ulong n) {
+    ulong r = ulong(sqrt(float(n)));
+    while (r * r > n) r--;
+    while ((r + 1UL) * (r + 1UL) <= n) r++;
+    return r;
+}
+static uint tb_mip_at(const device uint *img, int4 t3, int k, long U, long V) {
+    uint o = uint(t3.x);
+    long w = long(uint(t3.y)), h = long(uint(t3.z));
+    if (k > 0) {
+        o = uint(t3.w);
+        for (int j = 1; j < k; j++) o += uint(tb_lmax(w >> j, 1L) * tb_lmax(h >> j, 1L));
+        w = tb_lmax(w >> k, 1L); h = tb_lmax(h >> k, 1L);
+    }
+    long u = tb_fdiv(U, 16L << k), v = tb_fdiv(V, 16L << k);
+    u -= tb_fdiv(u, w) * w;   // повтор картинки: остаток всегда 0…w-1
+    v -= tb_fdiv(v, h) * h;
+    return img[o + uint(v) * uint(w) + uint(u)];
+}
+static long tb_tex_at(long a, long b, long c, int d, long X, long Y) {
+    long W = long((16777216 - d) >> 4);
+    if (W < 1L) W = 1L;
+    return tb_fdiv((c + a * X + b * Y) >> 6, W);
+}
+static int tb_dep(uint4 P, int x, int y) {
+    uint kk = P.z + P.x * uint(2 * x + 1) + P.y * uint(2 * y + 1);
+    return clamp(as_type<int>(kk) >> 6, 0, 16777215);
+}
+static bool tb_tex_px(const device uint *img, const device int4 *tex, int r, uint4 P, int d, int2 p, thread uint &tp) {
+    int4 t0 = tex[r], t1 = tex[r + 1], t2 = tex[r + 2], t3 = tex[r + 3];
+    long au = tb_i64(t0.x, t0.y), bu = tb_i64(t0.z, t0.w), cu = tb_i64(t1.x, t1.y), av = tb_i64(t1.z, t1.w), bv = tb_i64(t2.x, t2.y), cv = tb_i64(t2.z, t2.w);
+    long X = long(2 * p.x + 1), Y = long(2 * p.y + 1);
+    long U = tb_tex_at(au, bu, cu, d, X, Y), V = tb_tex_at(av, bv, cv, d, X, Y);
+    if (t3.w != 0) {
+        int dx = tb_dep(P, p.x + 1, p.y), dy = tb_dep(P, p.x, p.y + 1);
+        long ux = tb_l20(tb_tex_at(au, bu, cu, dx, X + 2L, Y) - U), vx = tb_l20(tb_tex_at(av, bv, cv, dx, X + 2L, Y) - V);
+        long uy = tb_l20(tb_tex_at(au, bu, cu, dy, X, Y + 2L) - U), vy = tb_l20(tb_tex_at(av, bv, cv, dy, X, Y + 2L) - V);
+        long lx = ux * ux + vx * vx, ly = uy * uy + vy * vy;
+        long mj = lx > ly ? lx : ly, mn = lx > ly ? ly : lx, du = lx > ly ? ux : uy, dv = lx > ly ? vx : vy;
+        if (mj > 256L) {
+            long L = long(tb_isq64(ulong(mj))), S = long(tb_isq64(ulong(mn))), m = tb_lmax(S, 16L);
+            long N = tb_lmin((L + m - 1L) / m, 16L);
+            long f = tb_lmax(L / N, S), big = tb_lmax(long(uint(t3.y)), long(uint(t3.z)));
+            int k = 0;
+            while (f >= 32L && (big >> (k + 1)) > 0L) { f >>= 1; k++; }
+            uint sr = 0u, sg = 0u, sb = 0u, sa = 0u;
+            for (long i = 0L; i < N; i++) {
+                long q = 2L * i + 1L - N;
+                uint t = tb_mip_at(img, t3, k, U + tb_fdiv(du * q, 2L * N), V + tb_fdiv(dv * q, 2L * N)), a = t >> 24;
+                sa += a; sr += ((t >> 16) & 255u) * a; sg += ((t >> 8) & 255u) * a; sb += (t & 255u) * a;
+            }
+            uint A = (sa + uint(N) / 2u) / uint(N);
+            if (A < 128u) return false;
+            tp = A << 24 | ((sr + sa / 2u) / sa) << 16 | ((sg + sa / 2u) / sa) << 8 | ((sb + sa / 2u) / sa);
+            return true;
+        }
+    }
+    tp = tb_mip_at(img, t3, 0, U, V);
+    return (tp >> 24) >= 128u;
+}
 fragment TbOut tb_fragt(TbV v [[stage_in]], const device uint *img [[buffer(1)]], const device uint4 *pl [[buffer(2)]],
                         const device int4 *tex [[buffer(5)]]) {
     int2 p = int2(v.pos.xy);
@@ -67,19 +131,8 @@ fragment TbOut tb_fragt(TbV v [[stage_in]], const device uint *img [[buffer(1)]]
     uint4 P = pl[(v.cm.y & ~(1u << 29)) >> 2];
     uint kk = P.z + P.x * uint(2 * p.x + 1) + P.y * uint(2 * p.y + 1);
     int d = clamp(as_type<int>(kk) >> 6, 0, 16777215);
-    int r = int(P.w) * 4;
-    int4 t0 = tex[r], t1 = tex[r + 1], t2 = tex[r + 2], t3 = tex[r + 3];
-    long au = tb_i64(t0.x, t0.y), bu = tb_i64(t0.z, t0.w), cu = tb_i64(t1.x, t1.y), av = tb_i64(t1.z, t1.w), bv = tb_i64(t2.x, t2.y), cv = tb_i64(t2.z, t2.w);
-    long W = long((16777216 - d) >> 4);
-    if (W < 1) W = 1;
-    long X = long(2 * p.x + 1), Y = long(2 * p.y + 1);
-    long su = (cu + au * X + bu * Y) >> 6, sv = (cv + av * X + bv * Y) >> 6;
-    long w = long(uint(t3.y)), h = long(uint(t3.z));
-    long u = tb_fdiv(tb_fdiv(su, W), 16), vv = tb_fdiv(tb_fdiv(sv, W), 16);
-    u -= tb_fdiv(u, w) * w;
-    vv -= tb_fdiv(vv, h) * h;
-    uint tp = img[uint(t3.x) + uint(vv) * uint(w) + uint(u)];
-    if ((tp >> 24) < 128u) discard_fragment();
+    uint tp;
+    if (!tb_tex_px(img, tex, int(P.w) * 4, P, d, p, tp)) discard_fragment();
     uint c = v.cm.x;
     uint3 k = (uint3((tp >> 16) & 255u, (tp >> 8) & 255u, tp & 255u) * uint3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u) + 127u) / 255u;
     TbOut o;
@@ -104,19 +157,8 @@ fragment TbOut tb_fragl(TbV v [[stage_in]], const device uint *img [[buffer(1)]]
     uint base = v.cm.x;
     int ti = lit[R + 43];
     if (ti >= 0) {
-        int r = ti * 4;
-        int4 t0 = tex[r], t1 = tex[r + 1], t2 = tex[r + 2], t3 = tex[r + 3];
-        long au = tb_i64(t0.x, t0.y), bu = tb_i64(t0.z, t0.w), cu = tb_i64(t1.x, t1.y), av = tb_i64(t1.z, t1.w), bv = tb_i64(t2.x, t2.y), cv = tb_i64(t2.z, t2.w);
-        long W = long((16777216 - d) >> 4);
-        if (W < 1) W = 1;
-        long X = long(2 * p.x + 1), Y = long(2 * p.y + 1);
-        long su = (cu + au * X + bu * Y) >> 6, sv = (cv + av * X + bv * Y) >> 6;
-        long w = long(uint(t3.y)), h = long(uint(t3.z));
-        long u = tb_fdiv(tb_fdiv(su, W), 16), vv = tb_fdiv(tb_fdiv(sv, W), 16);
-        u -= tb_fdiv(u, w) * w;
-        vv -= tb_fdiv(vv, h) * h;
-        uint tp = img[uint(t3.x) + uint(vv) * uint(w) + uint(u)];
-        if ((tp >> 24) < 128u) discard_fragment();
+        uint tp;
+        if (!tb_tex_px(img, tex, ti * 4, P, d, p, tp)) discard_fragment();
         base = ((((tp >> 16) & 255u) * ((base >> 16) & 255u) + 127u) / 255u) << 16 | ((((tp >> 8) & 255u) * ((base >> 8) & 255u) + 127u) / 255u) << 8
              | (((tp & 255u) * (base & 255u) + 127u) / 255u);
     }

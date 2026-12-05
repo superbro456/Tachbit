@@ -1,0 +1,26 @@
+// 3D: анизотропная фильтрация — пол из клеток уходит к горизонту; вдали не рябит. TB_GPU_CHECK=1 сверяет с процессором
+func main()
+    try window_open(900, 500, "анизотропная фильтрация")
+    tex = try image_new(64, 64)
+    draw_into(tex)
+    draw_rect(0, 0, 64, 64, rgb(235, 228, 210))
+    draw_rect(0, 0, 32, 32, rgb(60, 70, 90))
+    draw_rect(32, 32, 32, 32, rgb(60, 70, 90))
+    draw_rect(0, 0, 64, 2, rgb(200, 60, 50))
+    draw_rect(0, 0, 2, 64, rgb(200, 60, 50))
+    draw_into(-1)
+    floor = mesh_new()
+    mesh_image(floor, tex)
+    mesh_add_uv(floor, -200, 0, -200, 0, 0, 200, 0, -200, 100, 0, 200, 0, 200, 100, 100)
+    mesh_add_uv(floor, -200, 0, -200, 0, 0, 200, 0, 200, 100, 100, -200, 0, 200, 0, 100)
+    frame = 0
+    repeat while window_alive() and frame < 3
+        frame += 1
+        clear_window(rgb(150, 190, 230))
+        if frame == 2
+            fog(rgb(150, 190, 230), 30, 160)   // «новый» путь 3D (туман): та же фильтрация
+        camera(0, 1.2, 0, 3, 1.0, -40)
+        draw_mesh(floor, 0, 0, 0, 0)
+        if frame == 1 and env("SHOT") != ""
+            save_frame(env("SHOT"))
+    print("пол нарисован")

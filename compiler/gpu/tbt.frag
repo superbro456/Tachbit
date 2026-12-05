@@ -20,25 +20,75 @@ int64_t fdiv(int64_t a, int64_t b) {
     return -int64_t((uint64_t(-a) + uint64_t(b) - 1ul) / uint64_t(b));
 }
 int64_t i64(int lo, int hi) { return (int64_t(hi) << 32) | int64_t(uint(lo)); }
+// анизотропная фильтрация: то же, что tb_tex_px в runtime.h (уменьшенные копии + до 16 проб вдоль следа точки)
+uint64_t isq64(uint64_t n) {
+    uint64_t r = uint64_t(sqrt(float(n)));
+    while (r * r > n) r--;
+    while ((r + 1ul) * (r + 1ul) <= n) r++;
+    return r;
+}
+uint mip_at(ivec4 t3, int k, int64_t U, int64_t V) {
+    uint o = uint(t3.x);
+    int64_t w = int64_t(uint(t3.y)), h = int64_t(uint(t3.z));
+    if (k > 0) {
+        o = uint(t3.w);
+        for (int j = 1; j < k; j++) o += uint(max(w >> j, 1l) * max(h >> j, 1l));
+        w = max(w >> k, 1l); h = max(h >> k, 1l);
+    }
+    int64_t u = fdiv(U, 16l << k), v = fdiv(V, 16l << k);
+    u -= fdiv(u, w) * w;   // повтор картинки: остаток всегда 0…w-1
+    v -= fdiv(v, h) * h;
+    return img.px[o + uint(v) * uint(w) + uint(u)];
+}
+int64_t tex_at(int64_t a, int64_t b, int64_t c, int d, int64_t X, int64_t Y) {
+    int64_t W = int64_t((16777216 - d) >> 4);
+    if (W < 1l) W = 1l;
+    return fdiv((c + a * X + b * Y) >> 6, W);
+}
+int dep(uvec4 P, int x, int y) {
+    uint kk = P.z + P.x * uint(2 * x + 1) + P.y * uint(2 * y + 1);
+    return clamp(int(kk) >> 6, 0, 16777215);
+}
+bool tex_px(int r, uvec4 P, int d, ivec2 p, out uint tp) {
+    ivec4 t0 = tex.t[r], t1 = tex.t[r + 1], t2 = tex.t[r + 2], t3 = tex.t[r + 3];
+    int64_t au = i64(t0.x, t0.y), bu = i64(t0.z, t0.w), cu = i64(t1.x, t1.y), av = i64(t1.z, t1.w), bv = i64(t2.x, t2.y), cv = i64(t2.z, t2.w);
+    int64_t X = int64_t(2 * p.x + 1), Y = int64_t(2 * p.y + 1);
+    int64_t U = tex_at(au, bu, cu, d, X, Y), V = tex_at(av, bv, cv, d, X, Y);
+    if (t3.w != 0) {
+        int dx = dep(P, p.x + 1, p.y), dy = dep(P, p.x, p.y + 1);
+        int64_t ux = clamp(tex_at(au, bu, cu, dx, X + 2l, Y) - U, -1048576l, 1048576l), vx = clamp(tex_at(av, bv, cv, dx, X + 2l, Y) - V, -1048576l, 1048576l);
+        int64_t uy = clamp(tex_at(au, bu, cu, dy, X, Y + 2l) - U, -1048576l, 1048576l), vy = clamp(tex_at(av, bv, cv, dy, X, Y + 2l) - V, -1048576l, 1048576l);
+        int64_t lx = ux * ux + vx * vx, ly = uy * uy + vy * vy;
+        int64_t mj = lx > ly ? lx : ly, mn = lx > ly ? ly : lx, du = lx > ly ? ux : uy, dv = lx > ly ? vx : vy;
+        if (mj > 256l) {
+            int64_t L = int64_t(isq64(uint64_t(mj))), S = int64_t(isq64(uint64_t(mn))), m = max(S, 16l);
+            int64_t N = min((L + m - 1l) / m, 16l);
+            int64_t f = max(L / N, S), big = max(int64_t(uint(t3.y)), int64_t(uint(t3.z)));
+            int k = 0;
+            while (f >= 32l && (big >> (k + 1)) > 0l) { f >>= 1; k++; }
+            uint sr = 0u, sg = 0u, sb = 0u, sa = 0u;
+            for (int64_t i = 0l; i < N; i++) {
+                int64_t q = 2l * i + 1l - N;
+                uint t = mip_at(t3, k, U + fdiv(du * q, 2l * N), V + fdiv(dv * q, 2l * N)), a = t >> 24;
+                sa += a; sr += ((t >> 16) & 255u) * a; sg += ((t >> 8) & 255u) * a; sb += (t & 255u) * a;
+            }
+            uint A = (sa + uint(N) / 2u) / uint(N);
+            if (A < 128u) return false;
+            tp = A << 24 | ((sr + sa / 2u) / sa) << 16 | ((sg + sa / 2u) / sa) << 8 | ((sb + sa / 2u) / sa);
+            return true;
+        }
+    }
+    tp = mip_at(t3, 0, U, V);
+    return (tp >> 24) >= 128u;
+}
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     if (!edge(vq.xy, vq.zw, p) || !edge(vq.zw, vo, p) || !edge(vo, vq.xy, p)) discard;
     uvec4 P = planes.pl[(vcm.y & ~(1u << 29)) >> 2];
     uint kk = P.z + P.x * uint(2 * p.x + 1) + P.y * uint(2 * p.y + 1);
     int d = clamp(int(kk) >> 6, 0, 16777215);
-    int r = int(P.w) * 4;
-    ivec4 t0 = tex.t[r], t1 = tex.t[r + 1], t2 = tex.t[r + 2], t3 = tex.t[r + 3];
-    int64_t au = i64(t0.x, t0.y), bu = i64(t0.z, t0.w), cu = i64(t1.x, t1.y), av = i64(t1.z, t1.w), bv = i64(t2.x, t2.y), cv = i64(t2.z, t2.w);
-    int64_t W = int64_t((16777216 - d) >> 4);
-    if (W < 1l) W = 1l;
-    int64_t X = int64_t(2 * p.x + 1), Y = int64_t(2 * p.y + 1);
-    int64_t su = (cu + au * X + bu * Y) >> 6, sv = (cv + av * X + bv * Y) >> 6;
-    int64_t w = int64_t(uint(t3.y)), h = int64_t(uint(t3.z));
-    int64_t u = fdiv(fdiv(su, W), 16l), v = fdiv(fdiv(sv, W), 16l);
-    u -= fdiv(u, w) * w;   // повтор картинки: остаток всегда 0…w-1 (% с минусом в GLSL не определён)
-    v -= fdiv(v, h) * h;
-    uint tp = img.px[uint(t3.x) + uint(v) * uint(w) + uint(u)];
-    if ((tp >> 24) < 128u) discard;
+    uint tp;
+    if (!tex_px(int(P.w) * 4, P, d, p, tp)) discard;
     uint c = vcm.x;
     uvec3 k = (uvec3((tp >> 16) & 255u, (tp >> 8) & 255u, tp & 255u) * uvec3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u) + 127u) / 255u;
     gl_FragDepth = float(d) / 16777216.0;
