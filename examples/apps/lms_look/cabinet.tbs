@@ -275,3 +275,130 @@ screen cabinet 1x1
         shape: circle
         height: 52
         shadow: medium
+
+// ---- мои курсы: обложки и фото обрезаны краями карточек (clip_round в ядре) ----
+screen courses 1x1
+    theme: solid
+    backcolor: gradient(to bottom right, #4b5563, #8b97a3, #b6d7de)
+
+    btn back (120, 60, 120, 42)
+        text: Кабинет
+        icon: back
+        backcolor: rgba(255, 255, 255, 0.55)
+        color: #1e293b
+        shape: pill
+        height: 42
+        size: 14
+        font: heavy
+    title (260, 58, 400, 44)
+        text: Мои курсы
+        font: heavy
+        size: 30
+        color: #0f172a
+
+    // обложка — картинка fit: cover; верхние углы срезает сама карточка
+    card c1 (120, 124, 330, 400)
+        backcolor: white
+        corner.radius: 28
+        corner.width: 0
+        shadow: medium
+    image (120, 124, 330, 180)
+        src: ../../../assets/pbr-room-screenshot.jpg
+        fit: cover
+    chip (140, 144, 92, 30)
+        text: Новый
+        icon: star
+        icon.color: #f59e0b
+        size: 13
+        font: heavy
+        color: #1e293b
+        backcolor: rgba(255, 255, 255, 0.85)
+    heading (144, 320, 290, 32)
+        text: Английский B1
+        font: heavy
+        color: #0f172a
+    note (144, 354, 290, 22)
+        text: 24 урока · модуль 4 из 6
+        color: #64748b
+    progress (144, 392, 280, 12)
+        look: bar
+        value: 64
+        accent: #0d9488
+        track: #e2e8f0
+    avatar (144, 434, 56, 56)
+        src: ../../../assets/mascot/portrait.jpg
+        status: online
+    text (212, 446, 220, 22)
+        text: Учитель: Манул
+        font: bold
+        size: 15
+        color: #334155
+
+    card c2 (470, 124, 330, 400)
+        backcolor: white
+        corner.radius: 28
+        corner.width: 0
+        shadow: medium
+    image (470, 124, 330, 180)
+        src: ../../../assets/corridor-screenshot.png
+        fit: cover
+    heading (494, 320, 290, 32)
+        text: Разговорный клуб
+        font: heavy
+        color: #0f172a
+    note (494, 354, 290, 22)
+        text: по средам в 19:00
+        color: #64748b
+    progress (494, 392, 280, 12)
+        look: bar
+        value: 30
+        accent: #ea580c
+        track: #e2e8f0
+    image (494, 434, 56, 56)
+        src: ../../../assets/mascot/front.jpg
+        fit: cover
+        corner.radius: 16
+    text (562, 446, 220, 22)
+        text: Ведёт: Манул
+        font: bold
+        size: 15
+        color: #334155
+
+    // фото на весь фон карточки, затемнение и свет — всё внутри скруглённых краёв
+    card c3 (820, 124, 340, 400)
+        backimage: ../../../assets/mascot/landing.jpg
+        backdim: 45
+        corner.radius: 28
+        corner.width: 0
+        shadow: medium
+        spot: rgba(13, 148, 136, 0.6)
+        spot.at: bottom left
+    text (846, 150, 300, 50)
+        text: Скоро
+        font: script
+        size: 40
+        color: white
+    heading (846, 410, 290, 32)
+        text: Бизнес-английский
+        font: heavy
+        color: white
+    btn join (846, 452, 288, 48)
+        text: Записаться
+        look: main
+        backcolor: #0d9488
+        color: white
+        shape: pill
+        arrow: yes
+        font: heavy
+        glow: #0d9488
+
+    // круглое фото: shape: circle
+    image (120, 560, 120, 120)
+        src: ../../../assets/mascot/portrait.jpg
+        fit: cover
+        shape: circle
+    text (260, 590, 700, 30)
+        text: Фото обрезаются по кругу и по скруглённым углам
+        font: heavy
+        size: 20
+        color: #0f172a

@@ -12,6 +12,8 @@ layout(set = 0, binding = 0) uniform Font { uvec4 f[161]; } font;
 layout(std430, set = 0, binding = 1) readonly buffer Img { uint px[]; } img;   // все картинки подряд
 layout(std430, set = 0, binding = 2) readonly buffer Pl { uvec4 pl[]; } planes;  // плоскости глубины 3D
 layout(location = 0) out vec4 col;
+// скругление обрезки (clip_round): углы прямоугольника k срезаны по кругу радиуса kr; kr = 0 — нет (tb_kcov в runtime.h)
+layout(push_constant) uniform P { vec2 size; layout(offset = 16) ivec4 k; int kr; } pc;
 // сторона a→b треугольника: то же правило, что tb_tri_edge в runtime.h
 bool edge(ivec2 a, ivec2 b, ivec2 p) {
     int64_t ex = int64_t(b.x - a.x), ey = int64_t(b.y - a.y), e = ex * int64_t(32 * p.y + 16 - 2 * a.y) - ey * int64_t(32 * p.x + 16 - 2 * a.x);   // углы × 16 (доля точки), центр точки 16p + 8
@@ -37,6 +39,13 @@ uint shadow_a(uint q, int r, int size, uint ca) {
     int g = clamp(((r + size) * 128 - int(isq(q * 4096u))) >> 3, 0, size * 16);
     uint S = uint(size * 16);
     return (ca * uint(g) * uint(g) + S * S / 2u) / (S * S);
+}
+uint kcov(ivec2 p) {
+    int r = pc.kr, ox, oy;
+    if (p.x < pc.k.x + r) ox = pc.k.x + r; else if (p.x >= pc.k.z - r) ox = pc.k.z - r; else return 255u;
+    if (p.y < pc.k.y + r) oy = pc.k.y + r; else if (p.y >= pc.k.w - r) oy = pc.k.w - r; else return 255u;
+    int dx = 2 * (p.x - ox) + 1, dy = 2 * (p.y - oy) + 1;
+    return round_cov(uint(dx * dx + dy * dy), r);
 }
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
@@ -76,6 +85,10 @@ void main() {
         if ((m & (1u << 29)) != 0u) { if (a == 0u) discard; }   // буква шрифта: смешать с фоном по прозрачности a
         else { if (a < 128u) discard; a = 255u; }
         c = v;
+    }
+    if (pc.kr > 0 && !(k == 0u && (m & 2u) != 0u)) {   // 2D под скруглённой обрезкой (3D её не слушает)
+        a = (a * kcov(p) + 127u) / 255u;
+        if (a == 0u) discard;
     }
     gl_FragDepth = depth;
     // смешивание ONE, ONE_MINUS_SRC_ALPHA: свою часть цвета (c * a / 255) считаем здесь целыми числами,

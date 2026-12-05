@@ -58,6 +58,12 @@ obj TbsItem
     ew: int
     eh: int
     shown: bool
+    // карточка: где её тело и скругление — по нему обрезаются вещи внутри (overflow: visible — не обрезать)
+    kx: int
+    ky: int
+    kw: int
+    kh: int
+    kr: int
 
 obj TbsScreen
     name: text
@@ -402,7 +408,7 @@ func known_prop(k0: text)
     k = k0
     if starts_with(k, "hover.")
         k = cut(k, 6, len(k) - 1)
-    each w in ["text", "color", "backcolor", "corner.radius", "corner.color", "corner.width", "size", "font", "align", "look", "hint", "value", "on", "min", "max", "items", "style", "accent", "width", "height", "scale", "padding", "margin", "opacity", "shadow", "visible", "cursor", "tip", "disabled", "spacing", "transform", "decoration", "wrap", "line.height", "min.width", "max.width", "min.height", "max.height", "layer", "src", "fit", "narrow", "order", "span", "backimage", "backfit", "backdim", "blur", "glow", "text.shadow", "transition", "from", "icon", "icon.color", "icon.side", "arrow", "shape", "spot", "spot.at", "ring", "status", "badge", "thick", "track"]
+    each w in ["text", "color", "backcolor", "corner.radius", "corner.color", "corner.width", "size", "font", "align", "look", "hint", "value", "on", "min", "max", "items", "style", "accent", "width", "height", "scale", "padding", "margin", "opacity", "shadow", "visible", "cursor", "tip", "disabled", "spacing", "transform", "decoration", "wrap", "line.height", "min.width", "max.width", "min.height", "max.height", "layer", "src", "fit", "narrow", "order", "span", "backimage", "backfit", "backdim", "blur", "glow", "text.shadow", "transition", "from", "icon", "icon.color", "icon.side", "arrow", "shape", "spot", "spot.at", "ring", "status", "badge", "thick", "track", "overflow"]
         if w == k
             return true
     return false
@@ -724,8 +730,11 @@ func screen_body(u: Ui, v: TbsView, name: text)
         each it in s.items
             if it.kind != "card" and num(v, it, "layer", 0) == L and not hidden_here(v, it, false)
                 x, y, w, h = place(u, v, xs, ys, it, bx, by, bw, bh)
-                each c in s.items
+                box = -1
+                count ci from 0 to len(s.items) - 1
+                    c = s.items[ci]
                     if c.kind == "card" and it.mode != "xy" and c.mode != "xy" and it.c0 >= c.c0 and it.c1 <= c.c1 and it.r0 >= c.r0 and it.r1 <= c.r1
+                        box = ci
                         cin = num(v, c, "padding", 16)
                         inset = ui.px(u, cin)
                         if it.c0 == c.c0
@@ -738,7 +747,31 @@ func screen_body(u: Ui, v: TbsView, name: text)
                             h -= inset
                         if it.r1 == c.r1
                             h -= inset
-                draw_any(u, v, it, x, y, w, h)
+                if box < 0
+                    box = card_around(v, s, x, y, w, h, L)
+                draw_in(u, v, it, x, y, w, h, box, s)
+
+// карточка слоя L, внутри которой целиком лежит место (x, y, w, h) (вещи в точках); из нескольких — самая маленькая
+func card_around(v: TbsView, s: TbsScreen, x: int, y: int, w: int, h: int, L: int)
+    best = -1
+    area = 0
+    count ci from 0 to len(s.items) - 1
+        c = s.items[ci]
+        if c.kind == "card" and c.kw > 0 and num(v, c, "layer", 0) <= L and x >= c.kx and y >= c.ky and x + w <= c.kx + c.kw and y + h <= c.ky + c.kh
+            if best < 0 or c.kw * c.kh < area
+                best = ci
+                area = c.kw * c.kh
+    return best
+
+// вещь внутри карточки s.items[box] (−1 — ни в какой): обрезана краями карточки, если у неё нет overflow: visible
+func draw_in(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int, box: int, s: TbsScreen)
+    if box < 0 or prop(v, s.items[box], "overflow") == "visible" or s.items[box].kw <= 0 or prop(v, s.items[box], "visible") == "no"
+        draw_any(u, v, it, x, y, w, h)
+        return
+    c = s.items[box]
+    clip_round(c.kx, c.ky, c.kw, c.kh, c.kr)
+    draw_any(u, v, it, x, y, w, h)
+    clip_end()
 
 // общее для всех вещей: видна ли, margin, min/max размеры, наведение (hover.*), тень, курсор, подсказка
 func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int)
@@ -834,11 +867,18 @@ func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int
                     ring(x, y, w, h, r, bw, border)
             else
                 frame(u, x, y, w, h, r, bw, fill, border)
+        it.kx = x
+        it.ky = y
+        it.kw = w
+        it.kh = h
+        it.kr = r
+        // всё, что дальше внутри карточки, обрезано её скруглёнными краями (clip_round)
+        clip_round(x, y, w, h, r)
         if prop(v, it, "backimage") != ""
             fit = prop(v, it, "backfit")
-            if fit == "" or fit == "cover"
-                fit = "fill"
-            pic(u, v, prop(v, it, "backimage"), x, y, w, h, fit)
+            if fit == ""
+                fit = "cover"
+            pic(u, v, prop(v, it, "backimage"), x, y, w, h, fit, 0)
         if prop(v, it, "backdim") != ""
             ui.rbox(u, x, y, w, h, r, rgba(0, 0, 0, pct(prop(v, it, "backdim"), 0) * 255 / 100))
         // spot: мягкое пятно света внутри карточки (как radial-gradient), spot.at: top right / bottom left ...
@@ -847,9 +887,10 @@ func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int
             if at == ""
                 at = "top right"
             ui.light_spot(x, y, w, h, at, color(u, prop(v, it, "spot"), u.accent))
+        clip_end()
     else
         if prop(v, it, "backimage") != ""
-            pic(u, v, prop(v, it, "backimage"), x, y, w, h, prop(v, it, "backfit"))
+            pic(u, v, prop(v, it, "backimage"), x, y, w, h, prop(v, it, "backfit"), 0)
         draw_item(u, v, it, x, y, w, h)
     v.hov = false
 
@@ -1085,14 +1126,14 @@ func screen_back(u: Ui, v: TbsView, s: TbsScreen, x: int, y: int, w: int, h: int
             v.imgs["@glass"] = ui.glass_image(u)
         g = v.imgs["@glass"]
         if g >= 0
-            pic_id(u, v, g, "@glass", x, y, w, h, "cover")
+            pic_id(u, v, g, "@glass", x, y, w, h, "cover", 0)
         else
             gradient(u, x, y, w, h, 0, "gradient(#1b2140, #2c2150, #3a1f45)", 100)
     if s.back.has("backimage")
         fit = "cover"
         if s.back.has("backfit")
             fit = s.back["backfit"]
-        pic(u, v, s.back["backimage"], x, y, w, h, fit)
+        pic(u, v, s.back["backimage"], x, y, w, h, fit, 0)
     if s.back.has("backblur")
         bl = to_int(no_fn(s.back["backblur"])) or 0
         if bl > 0
@@ -1247,7 +1288,7 @@ func flow(u: Ui, v: TbsView, s: TbsScreen, n: int, bx: int, by: int, bw: int, bh
             yy = y + cp
             each j in kids
                 kh = flow_h(u, v, s.items[j], W - 2 * cp)
-                draw_any(u, v, s.items[j], bx + pad + cp, yy, W - 2 * cp, kh)
+                draw_in(u, v, s.items[j], bx + pad + cp, yy, W - 2 * cp, kh, i, s)
                 done[j] = true
                 yy += kh + ui.px(u, 8)
             y += hh + gap
@@ -1722,11 +1763,16 @@ func draw_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
     restore(u, kept)
 
 // картинка src: вписывается в место целиком, без искажения (fit: fill — растянуть на всё место)
+// картинка: corner.radius — скруглённые углы, shape: circle — круг (обрезка clip_round по самой картинке)
 func draw_image_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
     path = prop(v, it, "src")
     if path == ""
         return
-    pic(u, v, path, x, y, w, h, prop(v, it, "fit"))
+    r = ui.px(u, num(v, it, "corner.radius", 0))
+    sh = prop(v, it, "shape")
+    if sh == "circle" or sh == "round" or sh == "pill"
+        r = 100000
+    pic(u, v, path, x, y, w, h, prop(v, it, "fit"), r)
 
 // номер картинки по пути (от программы или от папки файла .tbs); −1 — нет такой
 func image_id(v: TbsView, path: text)
@@ -1749,14 +1795,15 @@ func image_id(v: TbsView, path: text)
 
 // нарисовать картинку в месте: fit contain (по умолчанию) — вписать целиком, fill — растянуть,
 // cover — заполнить всё место, края картинки уходят за место (для фона экрана), center — как есть, по центру
-func pic(u: Ui, v: TbsView, path: text, x: int, y: int, w: int, h: int, fit: text)
+// r — скругление углов видимой части (0 — без); cover всегда обрезан местом
+func pic(u: Ui, v: TbsView, path: text, x: int, y: int, w: int, h: int, fit: text, r: int)
     img = image_id(v, path)
     if img < 0
         ui.txt(u, x, y, "нет картинки " + path, u.red)
         return
-    pic_id(u, v, img, path, x, y, w, h, fit)
+    pic_id(u, v, img, path, x, y, w, h, fit, r)
 
-func pic_id(u: Ui, v: TbsView, img: int, path: text, x: int, y: int, w: int, h: int, fit: text)
+func pic_id(u: Ui, v: TbsView, img: int, path: text, x: int, y: int, w: int, h: int, fit: text, r: int)
     iw = image_w(img)
     ih = image_h(img)
     if iw <= 0 or ih <= 0 or w <= 0 or h <= 0
@@ -1785,7 +1832,19 @@ func pic_id(u: Ui, v: TbsView, img: int, path: text, x: int, y: int, w: int, h: 
             sc = image_scaled(img, tw, th) else err
                 sc = img
         v.imgs[key] = sc
-    draw_image_alpha(v.imgs[key], x + (w - tw) / 2, y + (h - th) / 2)
+    dx = x + (w - tw) / 2
+    dy = y + (h - th) / 2
+    if r <= 0 and tw <= w and th <= h
+        draw_image_alpha(v.imgs[key], dx, dy)
+        return
+    // видимая часть: место ∩ картинка, углы скруглены
+    cx0 = max(x, dx)
+    cy0 = max(y, dy)
+    cw = min(x + w, dx + tw) - cx0
+    chh = min(y + h, dy + th) - cy0
+    clip_round(cx0, cy0, cw, chh, max(0, r))
+    draw_image_alpha(v.imgs[key], dx, dy)
+    clip_end()
 
 // своя кнопка: градиент, значок (icon: play), стрелка в кружке справа (arrow: yes), форма (shape: pill),
 // любая высота. Наведение — светлее, нажатие — чуть ниже
@@ -1942,7 +2001,7 @@ func draw_avatar(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
     fill = color(u, prop(v, it, "backcolor"), ui.alpha_of(u.accent, 70))
     draw_round(ix, iy, inner, inner, inner / 2, "all", fill)
     if prop(v, it, "src") != ""
-        pic(u, v, prop(v, it, "src"), ix, iy, inner, inner, "fill")
+        pic(u, v, prop(v, it, "src"), ix, iy, inner, inner, "cover", inner / 2)
     else
         // буквы: «Айгерим Нурланова» → «АН»
         letters = ""

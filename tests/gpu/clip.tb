@@ -1,0 +1,62 @@
+// обрезка 2D (clip_rect, clip_round / clip_end): всё, что вылезает за прямоугольник, не рисуется;
+// клипы вкладываются; видеокарта рисует так же, как процессор
+func main()
+    try window_open(420, 300, "GPU: обрезка")
+    hero = load_image("tests/gpu/hero.png") or -1
+    font = load_font("lib/fonts/Nunito-Bold.ttf") or -1
+    set_fps(0)
+    frame = 0
+    repeat while window_alive()
+        frame += 1
+        if frame > 6
+            stop
+        clear_window(rgb(24, 28, 40))
+        // карточка: всё внутри обрезано её краем
+        draw_round(20, 20, 180, 120, 16, "", rgb(60, 70, 110))
+        clip_rect(20, 20, 180, 120)
+        draw_circle(190, 30, 50, rgba(255, 200, 80, 120))
+        draw_round(150, 100, 120, 80, 20, "", rgb(240, 120, 160))
+        draw_shadow(-20, 60, 80, 40, 10, 30, rgba(0, 0, 0, 100))
+        draw_triangle(10, 10, 230, 60, 60, 170, rgb(90, 200, 140))
+        draw_line(0, 0, 300, 200, rgb(255, 255, 255))
+        draw_image(hero, 180 + frame, 120)
+        draw_text(30, 125, "длинная строка за край", 1, rgb(255, 255, 255))
+        draw_font(font, 120, 40, "Обрезка", 30, rgb(255, 255, 255))
+        // вложенная: только внутри обоих
+        clip_rect(100, 60, 200, 200)
+        draw_rect(0, 0, 420, 300, rgba(0, 0, 0, 160))
+        clip_end()
+        draw_rect(30, 100, 20, 20, rgb(255, 80, 80))
+        clip_end()
+        // снаружи снова рисуется всё
+        draw_rect(220, 20, 20, 20, rgb(255, 255, 0))
+        // пустая обрезка: ничего не видно
+        clip_rect(250, 200, 0, 50)
+        draw_rect(240, 190, 100, 100, rgb(255, 0, 0))
+        clip_end()
+        // скруглённая: карточка, картинка-аватар, вложенная прямоугольная внутри скруглённой
+        clip_round(220, 60, 180, 120, 24)
+        draw_rect(200, 40, 220, 160, rgb(70, 90, 160))
+        draw_triangle(220, 60, 400, 60, 220, 180, rgb(250, 170, 60))
+        draw_circle(400, 180, 40, rgba(255, 255, 255, 120))
+        draw_shadow(240, 150, 60, 20, 8, 20, rgba(0, 0, 0, 80))
+        draw_round(300, 70, 80, 40, 10, "", rgba(255, 255, 255, 60))
+        draw_text(225, 160, "скруглённый край", 1, rgb(255, 255, 255))
+        clip_rect(330, 120, 100, 100)
+        draw_rect(0, 0, 420, 300, rgb(200, 60, 90))
+        clip_end()
+        clip_end()
+        clip_round(30, 190, 64, 64, 32)
+        draw_image(hero, 20, 180)
+        draw_image_alpha(hero, 40, 200)
+        draw_font(font, 30, 200, "Ая", 50, rgb(255, 255, 255))
+        clip_end()
+        clip_round(120, 190, 90, 90, 200)
+        draw_rect(100, 180, 120, 120, rgba(120, 220, 160, 40))
+        draw_line(120, 190, 210, 280, rgb(0, 0, 0))
+        clip_end()
+        if frame == 5 and len(args()) > 0
+            save_frame(args()[0])
+        // забытый clip_end: следующий кадр всё равно рисуется целиком (обрезка живёт один кадр)
+        clip_rect(0, 0, 10, 10)
+    print("обрезка нарисована")

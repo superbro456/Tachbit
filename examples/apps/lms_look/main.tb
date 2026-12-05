@@ -1,5 +1,6 @@
 // Кабинет ученика из cabinet.tbs: тут только логика.
-// tb run examples/apps/lms_look/main.tb   (shot — сохранить кадр lms_look.png и выйти)
+// tb run examples/apps/lms_look/main.tb   (shot — сохранить кадр lms_look.png и выйти;
+// shot courses — экран «Мои курсы» в lms_courses.png)
 use ui
 use view
 
@@ -9,18 +10,28 @@ func main()
     u = ui.start()
     v = view.file("examples/apps/lms_look/cabinet.tbs")
     shot = len(args()) > 0 and args()[0] == "shot"
+    page = "cabinet"
+    if len(args()) > 1
+        page = args()[1]
     frames = 0
     repeat while window_alive()
         frames += 1
         ui.frame(u)
         clear_window(u.bg)
-        view.screen(u, v, "cabinet")
+        view.screen(u, v, page)
         if view.pressed(v, "study") or view.pressed(v, "go")
             print("продолжаем курс")
+        if view.pressed(v, "tab_courses")
+            page = "courses"
+        if view.pressed(v, "back")
+            page = "cabinet"
         if view.pressed(v, "quit")
             stop
         ui.end_frame(u)
         if shot and frames == 4
-            save_frame("lms_look.png")
+            if page == "courses"
+                save_frame("lms_courses.png")
+            else
+                save_frame("lms_look.png")
         if shot and frames > 4
             stop

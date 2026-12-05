@@ -48,8 +48,17 @@ static uint tb_shadow_a(uint q, int r, int size, uint ca) {
     return (ca * uint(g) * uint(g) + S * S / 2u) / (S * S);
 }
 struct TbOut { float4 c [[color(0)]]; float d [[depth(any)]]; };
+// скругление обрезки (clip_round): углы прямоугольника k срезаны по кругу радиуса r; r = 0 — нет (tb_kcov в runtime.h)
+struct TbK { int4 k; int r; };
+static uint tb_kcov(int2 p, constant TbK &kc) {
+    int r = kc.r, ox, oy;
+    if (p.x < kc.k.x + r) ox = kc.k.x + r; else if (p.x >= kc.k.z - r) ox = kc.k.z - r; else return 255u;
+    if (p.y < kc.k.y + r) oy = kc.k.y + r; else if (p.y >= kc.k.w - r) oy = kc.k.w - r; else return 255u;
+    int dx = 2 * (p.x - ox) + 1, dy = 2 * (p.y - oy) + 1;
+    return tb_round_cov(uint(dx * dx + dy * dy), r);
+}
 fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], const device uint *img [[buffer(1)]],
-                       const device uint4 *pl [[buffer(2)]]) {
+                       const device uint4 *pl [[buffer(2)]], constant TbK &kc [[buffer(14)]]) {
     int2 p = int2(v.pos.xy);
     uint m = v.cm.y, k = m >> 30;
     float depth = 0.0;
@@ -87,6 +96,10 @@ fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], c
         if ((m & (1u << 29)) != 0u) { if (a == 0u) discard_fragment(); }   // буква шрифта: смешать с фоном
         else { if (a < 128u) discard_fragment(); a = 255u; }
         c = px;
+    }
+    if (kc.r > 0 && !(k == 0u && (m & 2u) != 0u)) {   // 2D под скруглённой обрезкой (3D её не слушает)
+        a = (a * tb_kcov(p, kc) + 127u) / 255u;
+        if (a == 0u) discard_fragment();
     }
     TbOut o;
     // смешивание One, OneMinusSourceAlpha: своя часть цвета (c * a / 255) — целыми числами здесь, как tb_draw_image_a

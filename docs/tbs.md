@@ -123,6 +123,7 @@ screen main 4x7          // экран main: 4 столбца, 7 строк
 | `shadow` | `box-shadow` | тень: `none`, `small`, `medium`, `big` |
 | `visible` | `display: none`, `visibility: hidden` | `no` — вещь спрятана |
 | `layer` | `z-index` | слой: больше — выше |
+| `overflow` | `overflow` | у `card`: вещи внутри обрезаны её скруглёнными краями (так по умолчанию); `visible` — не обрезать |
 | `cursor` | `cursor` | курсор над вещью: `hand`, `text`, `move` |
 | `tip` | `title` | подсказка, если задержать мышь |
 | `disabled` | `disabled` | `yes` — кнопку не нажать (серая) |
@@ -181,7 +182,7 @@ style btn
 | Свойство | CSS | Где | Что |
 |---|---|---|---|
 | `backimage: sky.jpg` | `background-image: url(sky.jpg)` | экран, `card`, любая вещь | картинка на фоне |
-| `backfit: cover` | `background-size` | там же | `cover` — заполнить всё (у экрана так по умолчанию), `contain` — вписать целиком, `fill` — растянуть, `center` — как есть |
+| `backfit: cover` | `background-size` | там же | `cover` — заполнить всё, лишнее обрезано краями (у экрана и `card` так по умолчанию), `contain` — вписать целиком, `fill` — растянуть, `center` — как есть |
 | `backblur: 12` | `filter: blur(12px)` | экран | размыть фон-картинку |
 | `backdim: 30%` | — | экран, `card` | затемнить фон (текст поверх читается лучше) |
 | `blur: 18` | `backdrop-filter: blur(18px)` | любая вещь | размыть то, что под вещью: матовое стекло |
@@ -209,6 +210,27 @@ screen glass 3x4
 ```
 
 Весь пример — экран `glass` в `examples/apps/tbs_demo/app.tbs` (`TBS_PAGE=glass tb run examples/apps/tbs_demo/main.tb`).
+
+## Обрезка: картинки и карточки со скруглёнными углами
+
+Всё, что лежит внутри `card` (в её клетках или в точках внутри неё), обрезано её краями вместе со скруглением, как `overflow: hidden` в CSS: обложка во всю ширину, свечение кнопки, свет `spot`, фото на фоне `backimage` не вылезают за углы. Не нужно — `overflow: visible` у карточки.
+
+У `image`: `corner.radius: 16` — скруглённые углы самой картинки, `shape: circle` — круглое фото, `fit: cover` — заполнить место, лишнее обрезано. У `avatar` с `src` фото само круглое.
+
+```
+card course (120, 124, 330, 400)
+    backcolor: white
+    corner.radius: 28
+image (120, 124, 330, 180)
+    src: cover.jpg
+    fit: cover            // верхние углы срезает карточка
+image (144, 434, 56, 56)
+    src: teacher.jpg
+    fit: cover
+    corner.radius: 16
+```
+
+Пример — экран «Мои курсы» в `examples/apps/lms_look/cabinet.tbs`. В своём коде то же самое делают слова ядра `clip_rect` и `clip_round` (см. guide.md).
 
 ## Кнопки любой высоты
 

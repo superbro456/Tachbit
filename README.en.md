@@ -162,6 +162,7 @@ New features are first tried as a Tachbit library. If a new word is truly needed
 - **Pictures and models from formulas:** `lib/sdf.tb` — write `gpu func scene(x, y, z) gives d` (distance to the surface) and `look(x, y, z, k)` (material); shapes, smooth blending, noise, sun, soft shadows, AO, reflections, haze and clouds are built in; `sdf.build` + `sdf.save_obj` turn the same formulas into an OBJ model for Blender. New words: `save_frame("picture.png")` saves the shown frame as PNG, `gpu_value("scene", x, y, z)` runs a gpu func on the CPU. Examples in `examples/art`.
 - **Engine stage 2, abilities:** write `on_start`, `on_frame`, `on_click`, `on_hit` in your main file and `world.step` calls them (a main-file `on_...` function replaces the library's empty one); click picking through `world.view` + `world.pick`. Example `examples/basics/abilities_demo.tb`.
 - **Sun strength:** `sun_power(0…1)` — 1 is day, 0.2 a moonlit night, 0 ambient only; `lib/mood.tb` sets it (night is now really dark).
+- **Clipping:** `clip_rect(x, y, w, h)` and `clip_round(x, y, w, h, r)` — 2D is drawn only inside (like `overflow: hidden`), with smooth rounded corners; they nest, `clip_end()` removes the last one. In `.tbs`, a `card` clips what is inside it; `image` takes `corner.radius` and `shape: circle`.
 
 ## Speed
 
