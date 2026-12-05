@@ -1,0 +1,50 @@
+// lib/world.tb: семейства как классы — вещи получают настройки семейства, своё поверх семейства, apply, файл сцены
+use world
+
+func main()
+    w = world.new()
+    fl = try world.add_floor(w, 30.0, "камень")
+    box = world.family_new(w, "ящики")
+    box.w = 0.5
+    box.h = 0.5
+    box.d = 0.5
+    box.breaks = "shards"
+    world.family_stat(box, "здоровье", 50.0)
+    a = try world.add_thing(w, box, 0.0, 0.0, 0.0)
+    b = try world.add_thing(w, box, 2.0, 0.0, 0.0)
+    c = try world.add_thing(w, box, 4.0, 0.0, 0.0)
+    print("ящик: " + w.things[a].material + ", " + round(w.things[a].mass) + " кг, бьётся " + w.things[a].break_mode + ", здоровье " + world.stat(w, a, "здоровье"))
+    // своё у одной вещи
+    try world.set_material(w, c, "камень")
+    // меняем семейство — меняются все, кроме своего
+    box.material = "сталь"
+    box.fixed = true
+    world.family_stat(box, "броня", 3.0)
+    try world.apply(w, box)
+    each id in [a, b, c]
+        t = w.things[id]
+        print(t.family + " " + id + ": " + t.material + ", неподвижна " + t.fixed + ", броня " + world.stat(w, id, "броня") + ", своё: " + join(t.own, ","))
+    try world.reset_own(w, c)
+    print("сброс: " + w.things[c].material)
+    mb = world.family_new(w, "мячи")
+    mb.shape = "ball"
+    mb.radius = 0.3
+    mb.material = "резина"
+    m = try world.add_thing(w, mb, 6.0, 2.0, 0.0)
+    print("мяч: " + w.things[m].kind + ", семейства: " + join(world.family_names(w), ", "))
+    // в файл и обратно
+    path = "world_family_test.tbw"
+    try write_file(path, "family \"бочки\", box 0.6, 1, 0.6, material \"камень\", breaks \"never\", stat \"очки\", 10\nthing \"бочки\", 1, 0, 1\nthing \"бочки\", 3, 0, 1\n")
+    w2 = world.new()
+    try world.load(w2, path)
+    f2 = try world.family_of(w2, "бочки")
+    print("из файла: " + len(world.family(w2, "бочки")) + " бочки, " + w2.things[0].material + ", " + w2.things[1].break_mode + ", очки " + world.stat(w2, 1, "очки") + ", форма " + f2.shape)
+    try world.save(w2, path)
+    s = try read_file(path)
+    each line in split(s, "\n")
+        if starts_with(line, "family")
+            print(line)
+    try write_file(path, "family \"x\", cone 1\n")
+    world.load(w2, path) else err
+        print(err)
+    try remove(path)

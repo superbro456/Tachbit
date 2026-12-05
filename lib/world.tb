@@ -92,6 +92,7 @@ obj Thing
     fixed: bool         // неподвижная
     step_up: dec        // герой: на какую ступеньку шагает сам (0 — не шагает)
     wet: dec            // насколько в воде 0…1
+    own: list text      // поля, что вещь поменяла себе сама (семейство их не трогает)
     skeys: list text    // свои числа вещи для игры: "здоровье", "очки" (world.set_stat / world.stat)
     svals: list dec
     temp: dec           // температура, °C
@@ -190,6 +191,28 @@ obj Fx
     mesh: int           // −1 — сетку ещё не дали (дают при рисовании)
     done: bool
 
+// семейство как класс: настройки, которые получает каждая его вещь (world.add_thing).
+// Поменял поле семейства и позвал world.apply — поменялось у всех вещей семейства,
+// кроме тех полей, что вещь поменяла себе сама (set_material, set_break, make_fixed ... — Thing.own)
+obj Family
+    name: text
+    shape: text         // "box", "ball", "model"
+    w: dec              // коробка: ширина, высота, глубина
+    h: dec
+    d: dec
+    radius: dec         // шар
+    file: text          // модель: файл (.glb, .obj)
+    fit: dec            // модель: размер самой длинной стороны (0 — как в файле)
+    material: text
+    breaks: text        // как бьётся: "", "cubes", "shards", "models", "custom", "never"
+    pieces: int         // на сколько частей по оси (0 — 2)
+    fixed: bool
+    hero: dec           // > 0 — герой, шагает на ступеньки такой высоты
+    margin: dec         // мягкая зона касания
+    yaw: dec
+    skeys: list text    // свои числа по умолчанию (здоровье, урон ...)
+    svals: list dec
+
 obj Realm
     phys: World
     things: list Thing
@@ -217,6 +240,7 @@ obj Realm
     has_ground: bool
     waters: list Water
     links: list Link
+    fams: list Family
     // эффекты: пыль при поломке и копании, искры от ударов металла и камня, дым и пламя над огнём
     effects: bool       // true
     dust_count: int     // пылинок в облаке от поломки (20000; можно до 1000000)
@@ -372,11 +396,24 @@ modpub func add_floor(r: Realm, size: dec, mat: text) gives id: int
 
 // вещь больше не двигается (пол, стена, дом); вес остаётся для справки
 modpub func make_fixed(r: Realm, id: int)
-    r.phys.bodies[r.things[id].body].mass = 0.0
-    r.things[id].fixed = true
+    mark_own(r, id, "fixed")
+    fix_set(r, id, true)
+
+func fix_set(r: Realm, id: int, on: bool)
+    t = r.things[id]
+    b = r.phys.bodies[t.body]
+    if on
+        b.mass = 0.0
+    else if t.alive
+        b.mass = t.mass
+    t.fixed = on
 
 // поменять материал: вес, трение, отскок, блеск — всё следом
 modpub func set_material(r: Realm, id: int, mat: text)
+    try mat_set(r, id, mat)
+    mark_own(r, id, "material")
+
+func mat_set(r: Realm, id: int, mat: text)
     m = try material(r, mat)
     t = r.things[id]
     t.material = mat
@@ -474,11 +511,106 @@ modpub func shape_fit(r: Realm, id: int, n: int)
 // мягкая зона касания вещи: + — снаружи (касается раньше), − — внутри (глубже); метры
 modpub func set_margin(r: Realm, id: int, m: dec)
     r.phys.bodies[r.things[id].body].margin = m
+    mark_own(r, id, "margin")
 
 // ---------- семейства: общее имя для похожих вещей ----------
 
 modpub func set_family(r: Realm, id: int, fam: text)
     r.things[id].family = fam
+
+// ---------- семейства как классы ----------
+
+// семейство по имени (есть — то же самое, нет — новое: коробка 1 × 1 × 1 из дерева)
+modpub func family_new(r: Realm, name: text) gives f: Family
+    each x in r.fams
+        if x.name == name
+            f = x
+            return
+    f = Family(name: name, shape: "box", w: 1.0, h: 1.0, d: 1.0, radius: 0.5, material: "дерево")
+    r.fams.add(f)
+
+// семейство по имени; нет — ошибка
+modpub func family_of(r: Realm, name: text) gives f: Family
+    each x in r.fams
+        if x.name == name
+            f = x
+            return
+    fail "world: нет семейства «" + name + "»"
+
+// все семейства-классы (имена)
+modpub func family_names(r: Realm) gives n: list text
+    each x in r.fams
+        n.add(x.name)
+
+// новая вещь семейства в точке (x, y, z) — низ на y; форма, материал и всё остальное — от семейства
+modpub func add_thing(r: Realm, f: Family, x: dec, y: dec, z: dec) gives id: int
+    if f.shape == "ball"
+        id = try add_ball(r, f.name, f.radius, f.material, x, y, z)
+    else if f.shape == "model"
+        md = try model.load(f.file)
+        if f.fit > 0.0
+            model.fit(md, f.fit)
+        id = try add_model(r, f.name, md, f.material, x, y, z)
+        r.things[id].src = f.file
+        r.things[id].fit = f.fit
+    else if f.shape == "box"
+        id = try add_box(r, f.name, f.w, f.h, f.d, f.material, x, y, z)
+    else
+        fail "world: форма семейства бывает box, ball, model, а не «" + f.shape + "»"
+    r.things[id].family = f.name
+    r.things[id].yaw = f.yaw
+    try put_family(r, id, f)
+
+// раздать настройки семейства всем его вещам (кроме полей, что вещь поменяла себе сама)
+modpub func apply(r: Realm, f: Family)
+    count i from 0 to len(r.things) - 1
+        if r.things[i].family == f.name and r.things[i].alive
+            try put_family(r, i, f)
+
+// вещь снова как семейство: забыть её свои поля
+modpub func reset_own(r: Realm, id: int)
+    r.things[id].own.clear()
+    f = family_of(r, r.things[id].family) else err
+        return
+    try put_family(r, id, f)
+
+// поменяла ли вещь это поле себе сама
+modpub func is_own(r: Realm, id: int, field: text) gives yes: bool
+    yes = has(r.things[id].own, field)
+
+func mark_own(r: Realm, id: int, field: text)
+    if not has(r.things[id].own, field)
+        r.things[id].own.add(field)
+
+func put_family(r: Realm, id: int, f: Family)
+    t = r.things[id]
+    if not has(t.own, "material") and t.material != f.material
+        try mat_set(r, id, f.material)
+    if not has(t.own, "breaks")
+        t.break_mode = f.breaks
+        t.break_n = f.pieces
+    if not has(t.own, "fixed") and t.fixed != f.fixed
+        fix_set(r, id, f.fixed)
+    if not has(t.own, "hero")
+        t.step_up = f.hero
+        if f.hero > 0.0
+            r.phys.bodies[t.body].bounce = 0.0
+    if not has(t.own, "margin")
+        r.phys.bodies[t.body].margin = f.margin
+    // свои числа: семейство даёт те, которых у вещи ещё нет
+    count i from 0 to len(f.skeys) - 1
+        if not has(t.skeys, f.skeys[i])
+            t.skeys.add(f.skeys[i])
+            t.svals.add(f.svals[i])
+
+// число семейства по умолчанию (здоровье, урон ...): получат новые вещи и те, у кого его нет
+modpub func family_stat(f: Family, key: text, v: dec)
+    count i from 0 to len(f.skeys) - 1
+        if f.skeys[i] == key
+            f.svals[i] = v
+            return
+    f.skeys.add(key)
+    f.svals.add(v)
 
 // все вещи семейства (номера)
 modpub func family(r: Realm, fam: text) gives ids: list int
@@ -603,6 +735,10 @@ modpub func step(r: Realm, dt: dec)
 // Поля: like, density, strength, friction, bounce, burns, color r g b, shine, drag, hardness, melts, heat,
 //       ore, value, rarity, depth от до, vein, ignite, flame, burn_time, smoke, heat_cap, tone, ring, bright,
 //       hit_file "удар.wav", break_file "треск.wav", data "имя" число. Без like — начинает с пустого (плотность 1000, серый).
+// Семейство-класс и его вещи:
+//   family "ящики", box 1, 1, 1, material "дерево", breaks "shards", pieces 3, stat "здоровье", 50
+//   family "мячи", ball 0.35, material "резина"      family "бочки", model "бочка.glb", 1.2, material "дерево", fixed
+//   thing "ящики", -2, 0, 3                           // вещь семейства в точке (низ на y)
 // Мир целиком (сохранение игры): time 12.5, air 20, wind 1, 0,
 //   ground 40, 12, 40, 0.5, "камень", "земля", 1, 11   (как make_ground) и edit клетка, значение — что меняли,
 //   water -3, -1, 3, 4, -1.5, density 1000, drag 0.5, temp 15, flow 1, 0, waves 0.1, 4, 1.5, color 40, 110, 150, clear 0.6
@@ -635,6 +771,9 @@ func scene_line(r: Realm, w: list text, folder: text, base: int)
     if k == "water"
         try water_line(r, w)
         return
+    if k == "family"
+        try family_line(r, w)
+        return
     // что ждём после слова: t — текст в кавычках, n — число
     pat = ""
     if k == "mood"
@@ -649,6 +788,8 @@ func scene_line(r: Realm, w: list text, folder: text, base: int)
         pat = "tntnnn"
     else if k == "model"
         pat = "ttntnnn"
+    else if k == "thing"
+        pat = "tnnn"
     else if k == "time" or k == "air"
         pat = "n"
     else if k == "wind" or k == "edit"
@@ -660,7 +801,7 @@ func scene_line(r: Realm, w: list text, folder: text, base: int)
     else if k == "tie_to"
         pat = "nnnntn"
     else
-        fail "не знаю «" + k + "» (бывает: mood, camera, material, floor, box, ball, model, ground, edit, water, tie, tie_to, time, air, wind)"
+        fail "не знаю «" + k + "» (бывает: mood, camera, material, family, thing, floor, box, ball, model, ground, edit, water, tie, tie_to, time, air, wind)"
     count i from 1 to len(pat)
         if i >= len(w)
             fail k + ": мало значений, нужно " + len(pat)
@@ -722,7 +863,10 @@ func scene_line(r: Realm, w: list text, folder: text, base: int)
             l = try tie_to(r, a, num(w, 2), num(w, 3), num(w, 4), txt(w, 5), num(w, 6))
         return
     id = -1
-    if k == "floor"
+    if k == "thing"
+        f = try family_of(r, txt(w, 1))
+        id = try add_thing(r, f, num(w, 2), num(w, 3), num(w, 4))
+    else if k == "floor"
         id = try add_floor(r, num(w, 1), txt(w, 2))
     else if k == "box"
         id = try add_box(r, txt(w, 1), num(w, 2), num(w, 3), num(w, 4), txt(w, 5), num(w, 6), num(w, 7), num(w, 8))
@@ -806,6 +950,8 @@ modpub func save(r: Realm, path: text)
                 same = true
         if not same
             s += line + "\n"
+    each f in r.fams
+        s += family_text(f) + "\n"
     if r.time != 0.0
         s += "time " + r.time + "\n"
     if r.air_temp != 20.0
@@ -879,6 +1025,90 @@ modpub func save(r: Realm, path: text)
         else
             s += "tie_to " + order[l.a] + ", " + l.px + ", " + l.py + ", " + l.pz + ", " + quote(l.kind) + ", " + l.length + "\n"
     try write_file(path, s)
+
+// семейство строкой файла сцены
+func family_text(f: Family) gives s: text
+    s = "family " + quote(f.name) + ", " + f.shape
+    if f.shape == "ball"
+        s += " " + f.radius
+    else if f.shape == "model"
+        s += " " + quote(f.file) + ", " + f.fit
+    else
+        s += " " + f.w + ", " + f.h + ", " + f.d
+    s += ", material " + quote(f.material)
+    if f.breaks != ""
+        s += ", breaks " + quote(f.breaks)
+    if f.pieces > 0
+        s += ", pieces " + f.pieces
+    if f.fixed
+        s += ", fixed"
+    if f.hero > 0.0
+        s += ", hero " + f.hero
+    if f.margin != 0.0
+        s += ", margin " + f.margin
+    if f.yaw != 0.0
+        s += ", yaw " + f.yaw
+    count i from 0 to len(f.skeys) - 1
+        s += ", stat " + quote(f.skeys[i]) + ", " + f.svals[i]
+
+// family "имя", box ш, в, г | ball радиус | model "файл", размер, поле значение, ...
+func family_line(r: Realm, w: list text)
+    if len(w) < 3 or not starts_with(w[1], "\"")
+        fail "family: сначала имя в кавычках, потом форма (box, ball, model)"
+    f = family_new(r, txt(w, 1))
+    sh = w[2]
+    i = 3
+    if sh == "box"
+        f.w = try mat_num(w, 3)
+        f.h = try mat_num(w, 4)
+        f.d = try mat_num(w, 5)
+        i = 6
+    else if sh == "ball"
+        f.radius = try mat_num(w, 3)
+        i = 4
+    else if sh == "model"
+        if len(w) < 5 or not starts_with(w[3], "\"")
+            fail "family: после model — файл в кавычках и размер"
+        f.file = txt(w, 3)
+        f.fit = try mat_num(w, 4)
+        i = 5
+    else
+        fail "family: форма бывает box, ball, model, а не «" + sh + "»"
+    f.shape = sh
+    repeat while i < len(w)
+        k = w[i]
+        if k == "fixed"
+            f.fixed = true
+            i += 1
+        else if k == "material" or k == "breaks"
+            if i + 1 >= len(w) or not starts_with(w[i + 1], "\"")
+                fail "family: после " + k + " — текст в кавычках"
+            if k == "material"
+                f.material = txt(w, i + 1)
+            else
+                f.breaks = txt(w, i + 1)
+            i += 2
+        else if k == "stat"
+            if i + 2 >= len(w) or not starts_with(w[i + 1], "\"")
+                fail "family: после stat — имя в кавычках и число"
+            v = try mat_num(w, i + 2)
+            family_stat(f, txt(w, i + 1), v)
+            i += 3
+        else if k == "pieces" or k == "hero" or k == "margin" or k == "yaw"
+            if i + 1 >= len(w)
+                fail "family: после " + k + " — число"
+            v = try mat_num(w, i + 1)
+            if k == "pieces"
+                f.pieces = round(v)
+            else if k == "hero"
+                f.hero = v
+            else if k == "margin"
+                f.margin = v
+            else
+                f.yaw = v
+            i += 2
+        else
+            fail "family: не знаю поле «" + k + "» (бывает: material, breaks, pieces, fixed, hero, margin, yaw, stat)"
 
 // строка water x0, z0, x1, z1, уровень, поле значение, ...
 func water_line(r: Realm, w: list text)
@@ -1360,6 +1590,7 @@ modpub func set_break(r: Realm, id: int, mode: text, n: int)
         fail "world: разбитие бывает cubes, shards, models, custom, never, а не «" + mode + "»"
     r.things[id].break_mode = mode
     r.things[id].break_n = n
+    mark_own(r, id, "breaks")
 
 // свои куски (например, разрезанные в Blender): каждая модель — в тех же координатах, что целая
 modpub func set_break_models(r: Realm, id: int, parts: list Model)
@@ -2115,6 +2346,7 @@ func links_step(r: Realm, dt: dec)
 
 // сделать вещь героем: не толкается в стороны после шага, шагает на ступеньки до stair метров
 modpub func make_hero(r: Realm, id: int, stair: dec)
+    mark_own(r, id, "hero")
     r.things[id].step_up = stair
     b = r.phys.bodies[r.things[id].body]
     b.bounce = 0.0
