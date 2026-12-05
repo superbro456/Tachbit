@@ -1597,18 +1597,35 @@ func sv_scr_idx(s: Spv, x: int, y: int)
         i = sv_op(s, 128, it, [i, sv_op(s, 132, it, [w, h])])
     return i
 
+// номер точки кадра (сам кадр читает sv_scr_chan: формат кадра узнаётся из записи)
 func sv_scr_word(s: Spv, x: int, y: int)
-    u = sv_uint(s)
-    p = sv_op(s, 65, sv_ptr(s, 2, u), [s.scr, sv_cint(s, 0), sv_scr_idx(s, x, y)])
-    return sv_load(s, u, p)
+    return sv_scr_idx(s, x, y)
 
-func sv_scr_chan(s: Spv, word: int, sh: int)
+// кадр RGBA16F (число 214 записи = 1): точка — 2 слова, половинки R G | B A; иначе 1 слово BGRA 8 бит + код HDR
+func sv_hdr16(s: Spv)
+    return sv_op(s, 186, sv_bool(s), [sv_world_rec(s, sv_cint(s, 214)), sv_cflt(s, 0.5)])
+
+func sv_scr_chan(s: Spv, i: int, sh: int)
     u = sv_uint(s)
+    it = sv_int(s)
+    fl = sv_float(s)
+    h = sv_hdr16(s)
+    k = 0
+    if sh == 0
+        k = 1
+    i2 = sv_op(s, 128, it, [sv_op(s, 132, it, [i, sv_cint(s, 2)]), sv_cint(s, k)])
+    idx = sv_op(s, 169, it, [h, i2, i])
+    word = sv_load(s, u, sv_op(s, 65, sv_ptr(s, 2, u), [s.scr, sv_cint(s, 0), idx]))
     v = word
     if sh > 0
         v = sv_op(s, 194, u, [v, sv_cuint(s, sh)])
     v = sv_op(s, 199, u, [v, sv_cuint(s, 255)])
-    return sv_fmul(s, sv_fmul(s, sv_op(s, 112, sv_float(s), [v]), sv_cflt(s, 1.0 / 255.0)), sv_scr_mul(s, word))
+    c8 = sv_fmul(s, sv_fmul(s, sv_op(s, 112, fl, [v]), sv_cflt(s, 1.0 / 255.0)), sv_scr_mul(s, word))
+    part = 0
+    if sh == 8
+        part = 1
+    c16 = sv_op(s, 81, fl, [sv_ext(s, sv_vec(s, 2), 62, [word]), part])
+    return sv_op(s, 169, fl, [h, c16, c8])
 
 // HDR: множитель яркости точки из альфы (A = 255 / m; 255 и меньше 24 — 1)
 func sv_scr_mul(s: Spv, word: int)
@@ -1629,11 +1646,15 @@ func sv_hdr_out(s: Spv, outs: list int, r: int, g: int, b: int, a: int, top: dec
     mx = sv_ext(s, fl, 40, [c[0], sv_ext(s, fl, 40, [c[1], c[2]])])
     m = sv_ext(s, fl, 43, [mx, one, sv_cflt(s, top)])
     inv = sv_op(s, 136, fl, [one, m])
+    // кадр RGBA16F: настоящая яркость (до 60000), без деления на m
+    h = sv_hdr16(s)
     e = list int
     count k from 0 to 2
-        e.add(sv_fmul(s, sv_ext(s, fl, 37, [sv_fmul(s, c[k], inv), one]), a))
+        e8 = sv_fmul(s, sv_ext(s, fl, 37, [sv_fmul(s, c[k], inv), one]), a)
+        e16 = sv_fmul(s, sv_ext(s, fl, 37, [c[k], sv_cflt(s, 60000.0)]), a)
+        e.add(sv_op(s, 169, fl, [h, e16, e8]))
     v4 = sv_vec(s, 4)
-    sv_store(s, outs[0], sv_op(s, 80, v4, [e[0], e[1], e[2], sv_fmul(s, inv, a)]))
+    sv_store(s, outs[0], sv_op(s, 80, v4, [e[0], e[1], e[2], sv_op(s, 169, fl, [h, a, sv_fmul(s, inv, a)])]))
     sv_store(s, outs[1], sv_op(s, 80, v4, [zero, zero, zero, a]))
 
 // цвет между точками: смесь четырёх соседей

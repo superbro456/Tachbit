@@ -6759,6 +6759,10 @@ TB_API void tb_gpu_scr_add(int ps);
 // (обычные фигуры так и пишут). Свои шейдеры (точки и экрана) пишут код, шейдеры экрана читают уже настоящую яркость,
 // а в конце кадра, если в нём были свои шейдеры, точки переводятся обратно (ярче 1 — обрезается).
 TB_API int tb_hdr_frame = 0;
+// Кадр RGBA16F (Vulkan): в программах со своими шейдерами кадр на видеокарте — 16 бит на канал, дробные.
+// Яркость выше 1 хранится как есть (без кода в альфе), нет полос в тёмных переходах, история TAA точнее.
+// Число 214 записи = 1 — шейдеры читают и пишут кадр так. Выключено: TB_HDR16=0, TB_GPU_CHECK, Metal, процессор
+TB_API int tb_hdr16 = 0;
 TB_INL float tb_hdr_m(uint32_t c) { uint32_t A = c >> 24; return A >= 24 && A < 255 ? 255.0f / (float)A : 1.0f; }
 TB_API void tb_hdr_present(void);
 // сверить кадр видеокарты с кадром процессора (видны только младшие 24 бита цвета)
@@ -11100,11 +11104,11 @@ TB_API int tb_gpu_scr_ready(void) {
             tbvk_DestroyBuffer(tb_vk.dev, tb_vkscr.zb, 0); tbvk_FreeMemory(tb_vk.dev, tb_vkscr.zm, 0);
         }
         tb_vkscr.n = 0;
-        if (n <= 0 || !tb_vk_dbuf((VkDeviceSize)n * 8, 0x20 | 2, &tb_vkscr.cb, &tb_vkscr.cm)   // кадр + прошлый кадр (TAA)
+        if (n <= 0 || !tb_vk_dbuf((VkDeviceSize)n * (tb_hdr16 ? 16 : 8), 0x20 | 2, &tb_vkscr.cb, &tb_vkscr.cm)   // кадр + прошлый кадр (TAA)
             || !tb_vk_dbuf((VkDeviceSize)n * 4, 0x20 | 2, &tb_vkscr.zb, &tb_vkscr.zm)) { tb_vkscr.ok = 0; return 0; }
         tb_vkscr.n = n;
         VkDescriptorBufferInfo bi[3] = { { tb_vksh.rbuf, 0, sizeof(float) * ((size_t)TB_SHR_N * TB_SHR_CAP + TB_SHB_CAP) * TB_GSLOTS },
-            { tb_vkscr.cb, 0, (VkDeviceSize)n * 8 }, { tb_vkscr.zb, 0, (VkDeviceSize)n * 4 } };
+            { tb_vkscr.cb, 0, (VkDeviceSize)n * (tb_hdr16 ? 16 : 8) }, { tb_vkscr.zb, 0, (VkDeviceSize)n * 4 } };
         VkWriteDescriptorSet w[3];
         for (int k = 0; k < 3; k++) { VkWriteDescriptorSet x = { 35, 0, tb_vkscr.ds, (uint32_t)k, 0, 1, 7, 0, &bi[k], 0 }; w[k] = x; }
         tbvk_UpdateDescriptorSets(tb_vk.dev, 3, w, 0, 0);
@@ -11181,7 +11185,7 @@ static void tb_vk_scrpass(VkCommandBuffer cb, int s, const tb_ginst *g) {
     b = tb_vk_sbar(tb_vk.img, 0x100, 0x800, 2, 6);
     tb_vkmb hb = { 46, 0, 0x20, 0x1000 };
     tbvk_CmdPipelineBarrier(cb, 0x400 | 0x80, 0x1000, 0, 1, &hb, 0, 0, 1, &b);
-    VkBufferImageCopy hc = { (VkDeviceSize)tb_vkscr.n * 4, 0, 0, { 1, 0, 0, 1 }, { 0, 0, 0 }, { (uint32_t)tb_gw, (uint32_t)tb_gh, 1 } };
+    VkBufferImageCopy hc = { (VkDeviceSize)tb_vkscr.n * (tb_hdr16 ? 8 : 4), 0, 0, { 1, 0, 0, 1 }, { 0, 0, 0 }, { (uint32_t)tb_gw, (uint32_t)tb_gh, 1 } };
     tbvk_CmdCopyImageToBuffer(cb, tb_vk.img, 6, tb_vkscr.cb, 1, &hc);
     b = tb_vk_sbar(tb_vk.img, 0x800, 0x80 | 0x100, 6, 2);
     tbvk_CmdPipelineBarrier(cb, 0x1000, 0x400 | 0x80, 0, 1, &mb2, 0, 0, 1, &b);
@@ -11277,14 +11281,14 @@ TB_API void *tb_vk_sym(void *lib, const char *n) {
 }
 // свой кадр на видеокарте (B8G8R8A8: как tb_px в памяти): живёт между кадрами, как tb_px
 TB_API int tb_vk_target(void) {
-    VkImageCreateInfo ii = { 14, 0, 0, 1, 44, { (uint32_t)tb_gw, (uint32_t)tb_gh, 1 }, 1, 1, 1, 0, 16 | 2 | 1, 0, 0, 0, 0 };
+    VkImageCreateInfo ii = { 14, 0, 0, 1, tb_hdr16 ? 97 : 44, { (uint32_t)tb_gw, (uint32_t)tb_gh, 1 }, 1, 1, 1, 0, 16 | 2 | 1, 0, 0, 0, 0 };   // 97 — R16G16B16A16_SFLOAT
     if (tbvk_CreateImage(tb_vk.dev, &ii, 0, &tb_vk.img)) return 0;
     VkMemoryRequirements mr; tbvk_GetImageMemoryRequirements(tb_vk.dev, tb_vk.img, &mr);
     int mt = tb_vk_memtype(mr.memoryTypeBits, 1);
     if (mt < 0) mt = tb_vk_memtype(mr.memoryTypeBits, 0);
     VkMemoryAllocateInfo mai = { 5, 0, mr.size, (uint32_t)mt };
     if (mt < 0 || tbvk_AllocateMemory(tb_vk.dev, &mai, 0, &tb_vk.imem) || tbvk_BindImageMemory(tb_vk.dev, tb_vk.img, tb_vk.imem, 0)) return 0;
-    VkImageViewCreateInfo vci = { 15, 0, 0, tb_vk.img, 1, 44, { 0, 0, 0, 0 }, { 1, 0, 1, 0, 1 } };
+    VkImageViewCreateInfo vci = { 15, 0, 0, tb_vk.img, 1, tb_hdr16 ? 97 : 44, { 0, 0, 0, 0 }, { 1, 0, 1, 0, 1 } };
     if (tbvk_CreateImageView(tb_vk.dev, &vci, 0, &tb_vk.view)) return 0;
     // глубина для 3D: D32_SFLOAT, только на видеокарте
     VkImageCreateInfo zi = { 14, 0, 0, 1, 126, { (uint32_t)tb_gw, (uint32_t)tb_gh, 1 }, 1, 1, 1, 0, 0x20 | 1, 0, 0, 0, 0 };   // DEPTH_STENCIL_ATTACHMENT, TRANSFER_SRC (шейдер экрана)
@@ -11301,12 +11305,30 @@ TB_API int tb_vk_target(void) {
     VkFramebufferCreateInfo fci = { 37, 0, 0, tb_vk.rp, 2, views, (uint32_t)tb_gw, (uint32_t)tb_gh, 1 };
     return tbvk_CreateFramebuffer(tb_vk.dev, &fci, 0, &tb_vk.fb) == 0;
 }
+// кадр RGBA16F, прочитанный обратно (save_frame) — в обычные 8 бит BGRA на том же месте (ярче 1 — 255)
+static float tb_half(uint16_t h) {
+    int e = (h >> 10) & 31, m = h & 1023;
+    float v = e == 0 ? (float)m / 16777216.0f : e == 31 ? 65504.0f : ldexpf((float)(m | 1024), e - 25);
+    return (h & 0x8000) ? -v : v;
+}
+static void tb_h16_to8(uint32_t *p, long long n) {
+    const uint16_t *h = (const uint16_t *)p;
+    for (long long i = 0; i < n; i++) {
+        uint32_t o = 0xFF000000u;
+        for (int c = 0; c < 3; c++) {
+            float v = tb_half(h[4 * i + c]);
+            int q = v <= 0 ? 0 : v >= 1 ? 255 : (int)(v * 255 + 0.5f);
+            o |= (uint32_t)q << (16 - 8 * c);
+        }
+        p[i] = o;
+    }
+}
 // TB_GPU_CHECK: буфер, куда кадр читается обратно для сверки
 TB_API VkDeviceMemory tb_vk_rmem = 0;
 TB_API int tb_vk_readback(void) {
     if (!tb_gpu_check && !tb_shot_rb) return 1;
     if (tb_vk.rbuf) { tbvk_DestroyBuffer(tb_vk.dev, tb_vk.rbuf, 0); tbvk_FreeMemory(tb_vk.dev, tb_vk_rmem, 0); tb_vk.rbuf = 0; }
-    if (!tb_vk_buffer_m((VkDeviceSize)tb_gw * tb_gh * 4, 2, &tb_vk.rbuf, &tb_vk.rmap, &tb_vk_rmem)) return 0;   // TRANSFER_DST
+    if (!tb_vk_buffer_m((VkDeviceSize)tb_gw * tb_gh * (tb_hdr16 ? 8 : 4), 2, &tb_vk.rbuf, &tb_vk.rmap, &tb_vk_rmem)) return 0;   // TRANSFER_DST
     tb_gpu_back = (uint32_t *)tb_vk.rmap;
     return 1;
 }
@@ -11368,10 +11390,18 @@ TB_API int tb_vk_init(const char *surf_ext, int (*make_surface)(void)) {
     if ((fp.optimalTilingFeatures & (0x80 | 0x400)) != (0x80 | 0x400)) return 0;   // COLOR_ATTACHMENT, BLIT_SRC
     tbvk_GetPhysicalDeviceFormatProperties(tb_vk.pd, 126, &fp);
     if (!(fp.optimalTilingFeatures & 0x200)) return 0;   // D32_SFLOAT как глубина (DEPTH_STENCIL_ATTACHMENT)
+    {   // кадр RGBA16F: есть свои шейдеры (прелюдия), не сверка, видеокарта умеет рисовать, смешивать, копировать
+        const char *e = getenv("TB_HDR16");
+        tb_hdr16 = 0;
+        if (!tb_gpu_check && !(e && e[0] == '0') && tb_sh_find("tb_taa", 2) >= 0) {
+            tbvk_GetPhysicalDeviceFormatProperties(tb_vk.pd, 97, &fp);
+            tb_hdr16 = (fp.optimalTilingFeatures & (0x80 | 0x100 | 0x400 | 0x4000)) == (0x80 | 0x100 | 0x400 | 0x4000);
+        }
+    }
     if (!tb_vk_swapchain()) return 0;
     // проход рисования: старый кадр сохраняется (LOAD), рисуем поверх — как на процессоре
     // глубина тоже сохраняется между проходами кадра; стирается в начале кадра (tb_gzclr)
-    VkAttachmentDescription ad[2] = { { 0, 44, 1, 0, 0, 2, 1, 2, 2 },     // LOAD, STORE, COLOR_ATTACHMENT_OPTIMAL
+    VkAttachmentDescription ad[2] = { { 0, tb_hdr16 ? 97 : 44, 1, 0, 0, 2, 1, 2, 2 },     // LOAD, STORE, COLOR_ATTACHMENT_OPTIMAL
                                       { 0, 126, 1, 0, 0, 2, 1, 3, 3 } };  // D32_SFLOAT, DEPTH_STENCIL_ATTACHMENT_OPTIMAL
     VkAttachmentReference ar = { 0, 2 }, zr = { 1, 3 };
     VkSubpassDescription sd = { 0, 0, 0, 0, 1, &ar, 0, &zr, 0, 0 };
@@ -11648,6 +11678,7 @@ TB_API void tb_gpu_flush(int present) {
     // TB_GPU_CHECK: дождаться этого кадра, чтобы сверить; иначе видеокарта рисует, а мы идём дальше
     if (present && tb_gpu_back) {
         tbvk_WaitForFences(tb_vk.dev, 1, &tb_vk.fence[s], 1, ~0ULL);
+        if (tb_hdr16) tb_h16_to8(tb_gpu_back, (long long)tb_gw * tb_gh);
         tb_gpu_compare();
     }
     if (shown && tb_vk.sc_w == 0) { tbvk_DeviceWaitIdle(tb_vk.dev); tb_vk_swapchain(); }
@@ -16902,6 +16933,7 @@ static void tb_sh_build(tb_mesh *m) {
 // лампы 64..191 — по 16 чисел: горит, фонарь, место 3, направление 3, конус c0 c1, дальность, цвет 3
 static void tb_sh_world(tb_mesh *m, float *r) {
     for (int k = 48; k < TB_SHR_N; k++) r[k] = 0;
+    r[214] = (float)tb_hdr16;
     for (int sl = 0; sl < 4; sl++) {
         int im = m->shimg[sl] - 1;
         if (im < 0 && sl == 0) im = (int)m->tex;
@@ -17160,6 +17192,7 @@ static void tb_sh_draw(long long id, double x, double y, double z, double R[3][3
 static void tb_scr_record(int ps, float *r) {
     memset(r, 0, sizeof(float) * TB_SHR_N);
     r[0] = (float)tb_gw; r[1] = (float)tb_gh;
+    r[214] = (float)tb_hdr16;
     if (tb_sh_t0 < 0) tb_sh_t0 = (double)tb_time_ms();
     r[2] = (float)(((double)tb_time_ms() - tb_sh_t0) / 1000.0);
     for (int k = 0; k < 8; k++) r[8 + k] = tb_shaders[ps].sv[k];
@@ -17225,7 +17258,7 @@ TB_API void tb_hdr_present(void) {
             tb_px[i] = o;
         }
     }
-    int ps = tb_sh_find("tb_show", 2);
+    int ps = tb_hdr16 ? -1 : tb_sh_find("tb_show", 2);   // кадр RGBA16F: переводить нечего, ярче 1 обрежет вывод на экран
     if (ps >= 0 && tb_gpu_on && tb_gpu_sh_ready() && tb_gpu_scr_ready()) {
         float rec[TB_SHR_N];
         tb_scr_record(ps, rec);
