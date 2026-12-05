@@ -81,11 +81,12 @@ static uint tb_mip_lv(int4 t3, int k, thread long &w, thread long &h) {
     }
     return o;
 }
-static void tb_bilin(const device uint *img, int4 t3, int k, long U, long V, ulong wt, thread ulong *s) {
+static void tb_bilin(const device uint *img, int4 t3, int k, long U, long V, ulong wt, long sc, thread ulong *s) {
     long w = 1L, h = 1L;
     uint o = tb_mip_lv(t3, k, w, h);
     long x = tb_fdiv(U, 1L << k) - 128L, y = tb_fdiv(V, 1L << k) - 128L;
     long x0 = tb_fdiv(x, 256L), y0 = tb_fdiv(y, 256L), fx = x - x0 * 256L, fy = y - y0 * 256L;
+    fx = tb_lmin(tb_lmax(tb_fdiv((fx - 128L) * 256L, sc) + 128L, 0L), 256L); fy = tb_lmin(tb_lmax(tb_fdiv((fy - 128L) * 256L, sc) + 128L, 0L), 256L);
     x0 -= tb_fdiv(x0, w) * w;
     y0 -= tb_fdiv(y0, h) * h;
     long x1 = x0 + 1L == w ? 0L : x0 + 1L, y1 = y0 + 1L == h ? 0L : y0 + 1L;
@@ -130,12 +131,13 @@ static bool tb_tex_px(const device uint *img, const device int4 *tex, int r, uin
     int k = 0;
     while (f >= 512L && (big >> (k + 1)) > 0L) { f >>= 1; k++; }
     long fr = f >= 256L && f < 512L && (big >> (k + 1)) > 0L ? f - 256L : 0L;
+    long sc = k == 0 && L < 256L ? tb_lmax(L, 1L) : 256L;
     ulong s[4] = { 0, 0, 0, 0 };
     for (long i = 0L; i < N; i++) {
         long q = 2L * i + 1L - N;
         long tu = U + tb_fdiv(du * q, 2L * N), tv = V + tb_fdiv(dv * q, 2L * N);
-        tb_bilin(img, t3, k, tu, tv, ulong(256L - fr), s);
-        if (fr != 0L) tb_bilin(img, t3, k + 1, tu, tv, ulong(fr), s);
+        tb_bilin(img, t3, k, tu, tv, ulong(256L - fr), sc, s);
+        if (fr != 0L) tb_bilin(img, t3, k + 1, tu, tv, ulong(fr), 256L, s);
     }
     ulong tot = ulong(N) << 24, A = (s[0] + tot / 2UL) / tot;
     if (A < 128UL) return false;
