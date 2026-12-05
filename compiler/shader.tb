@@ -47,7 +47,7 @@ modpub func sh_screen_read(name: text)
 // (лампы 64.., картинки 48.., тени 192..), tb_texel(слот, x, y, сдвиг) — канал точки картинки слота (по кругу),
 // tb_shadow_at(i) — глубина i карт теней этого кадра (0…65535; 16 бит на точку)
 modpub func sh_world(name: text)
-    return name == "tb_record" or name == "tb_texel" or name == "tb_shadow_at"
+    return name == "tb_record" or name == "tb_texel" or name == "tb_shadow_at" or name == "tb_record_int" or name == "tb_word" or name == "tb_ddx" or name == "tb_ddy"
 
 // точек (по 16 бит) в картах теней одного кадра: солнце 1024 × 1024 и 4 куба ламп по 6 × 256 × 256
 func sh_shm_slot()
@@ -181,18 +181,119 @@ modpub func sh_prelude() gives s: text
     s += "gpu func tex_on(slot: int) gives r: bool\n"
     s += "    return tb_record(49 + 3 * slot) > 0.5\n"
     s += "\n"
-    s += "gpu func tex_chan(slot: int, u: dec, v: dec, sh: int) gives r: dec\n"
-    s += "    x = u * tb_record(49 + 3 * slot) - 0.5\n"
-    s += "    y = v * tb_record(50 + 3 * slot) - 0.5\n"
-    s += "    x0 = floor(x)\n"
-    s += "    y0 = floor(y)\n"
-    s += "    fx = x - x0\n"
-    s += "    fy = y - y0\n"
+    s += "// картинки в своих шейдерах: уменьшенные копии (mip) слота — с числа 60 + слот записи (0 — копий нет),\n"
+    s += "// след точки экрана по tb_ddx / tb_ddy (у процессора и Metal 0 — тогда как раньше, плавно между 4 точками),\n"
+    s += "// до 8 проб вдоль длинной стороны следа, плавно между копиями; вблизи резко (переход в полоске в одну точку экрана)\n"
+    s += "gpu func tb_lv_size(n: int, k: int) gives r: int\n"
+    s += "    q = n\n"
+    s += "    j = 0\n"
+    s += "    repeat while j < k\n"
+    s += "        q = q / 2\n"
+    s += "        j = j + 1\n"
+    s += "    if q < 1\n"
+    s += "        q = 1\n"
+    s += "    return q\n"
+    s += "\n"
+    s += "gpu func tb_lv_off(slot: int, k: int) gives r: int\n"
+    s += "    if k <= 0\n"
+    s += "        return tb_record_int(48 + 3 * slot)\n"
+    s += "    w = to_int(tb_record(49 + 3 * slot))\n"
+    s += "    h = to_int(tb_record(50 + 3 * slot))\n"
+    s += "    q = tb_record_int(60 + slot)\n"
+    s += "    j = 1\n"
+    s += "    repeat while j < k\n"
+    s += "        q = q + tb_lv_size(w, j) * tb_lv_size(h, j)\n"
+    s += "        j = j + 1\n"
+    s += "    return q\n"
+    s += "\n"
+    s += "gpu func tb_bil(o: int, lw: int, lh: int, x: dec, y: dec, sc: dec, sh: int) gives r: dec\n"
+    s += "    x0 = floor(x - 0.5)\n"
+    s += "    y0 = floor(y - 0.5)\n"
+    s += "    fx = clamp((x - 1.0 - x0) / sc + 0.5, 0.0, 1.0)\n"
+    s += "    fy = clamp((y - 1.0 - y0) / sc + 0.5, 0.0, 1.0)\n"
     s += "    ix = to_int(x0)\n"
     s += "    iy = to_int(y0)\n"
-    s += "    a = mix(tb_texel(slot, ix, iy, sh), tb_texel(slot, ix + 1, iy, sh), fx)\n"
-    s += "    b = mix(tb_texel(slot, ix, iy + 1, sh), tb_texel(slot, ix + 1, iy + 1, sh), fx)\n"
+    s += "    ix = ix - (ix / lw) * lw\n"
+    s += "    if ix < 0\n"
+    s += "        ix = ix + lw\n"
+    s += "    iy = iy - (iy / lh) * lh\n"
+    s += "    if iy < 0\n"
+    s += "        iy = iy + lh\n"
+    s += "    jx = ix + 1\n"
+    s += "    if jx >= lw\n"
+    s += "        jx = 0\n"
+    s += "    jy = iy + 1\n"
+    s += "    if jy >= lh\n"
+    s += "        jy = 0\n"
+    s += "    a = mix(tb_word(o + iy * lw + ix, sh), tb_word(o + iy * lw + jx, sh), fx)\n"
+    s += "    b = mix(tb_word(o + jy * lw + ix, sh), tb_word(o + jy * lw + jx, sh), fx)\n"
     s += "    return mix(a, b, fy)\n"
+    s += "\n"
+    s += "gpu func tex_chan(slot: int, u: dec, v: dec, sh: int) gives r: dec\n"
+    s += "    if slot < 0 or slot > 3\n"
+    s += "        return 0.0\n"
+    s += "    w = tb_record(49 + 3 * slot)\n"
+    s += "    h = tb_record(50 + 3 * slot)\n"
+    s += "    if w < 0.5 or h < 0.5\n"
+    s += "        return 0.0\n"
+    s += "    iw = to_int(w)\n"
+    s += "    ih = to_int(h)\n"
+    s += "    x = u * w\n"
+    s += "    y = v * h\n"
+    s += "    ax = tb_ddx(x)\n"
+    s += "    ay = tb_ddx(y)\n"
+    s += "    bx = tb_ddy(x)\n"
+    s += "    by = tb_ddy(y)\n"
+    s += "    la = sqrt(ax * ax + ay * ay)\n"
+    s += "    lb = sqrt(bx * bx + by * by)\n"
+    s += "    du = ax\n"
+    s += "    dv = ay\n"
+    s += "    big = la\n"
+    s += "    small = lb\n"
+    s += "    if lb > la\n"
+    s += "        du = bx\n"
+    s += "        dv = by\n"
+    s += "        big = lb\n"
+    s += "        small = la\n"
+    s += "    if tb_record_int(60 + slot) == 0 or big <= 0.0\n"
+    s += "        return tb_bil(tb_record_int(48 + 3 * slot), iw, ih, x, y, 1.0, sh)\n"
+    s += "    m = max(small, 1.0)\n"
+    s += "    n = 1\n"
+    s += "    if big > m\n"
+    s += "        n = to_int(ceil(big / m))\n"
+    s += "    n = clamp(n, 1, 8)\n"
+    s += "    fl = max(big / to_dec(n), small)\n"
+    s += "    k = 0\n"
+    s += "    p = 1.0\n"
+    s += "    tk = max(iw, ih)\n"
+    s += "    repeat while fl >= 2.0 and tk / 2 > 0\n"
+    s += "        fl = fl / 2.0\n"
+    s += "        p = p * 2.0\n"
+    s += "        k = k + 1\n"
+    s += "        tk = tk / 2\n"
+    s += "    fr = 0.0\n"
+    s += "    if fl >= 1.0 and fl < 2.0 and tk / 2 > 0\n"
+    s += "        fr = fl - 1.0\n"
+    s += "    sc = 1.0\n"
+    s += "    if k == 0 and big < 1.0\n"
+    s += "        sc = big\n"
+    s += "    o0 = tb_lv_off(slot, k)\n"
+    s += "    w0 = tb_lv_size(iw, k)\n"
+    s += "    h0 = tb_lv_size(ih, k)\n"
+    s += "    o1 = tb_lv_off(slot, k + 1)\n"
+    s += "    w1 = tb_lv_size(iw, k + 1)\n"
+    s += "    h1 = tb_lv_size(ih, k + 1)\n"
+    s += "    acc = 0.0\n"
+    s += "    i = 0\n"
+    s += "    repeat while i < n\n"
+    s += "        q = to_dec(2 * i + 1 - n) / to_dec(2 * n)\n"
+    s += "        tx = x + du * q\n"
+    s += "        ty = y + dv * q\n"
+    s += "        acc = acc + (1.0 - fr) * tb_bil(o0, w0, h0, tx / p, ty / p, sc, sh)\n"
+    s += "        if fr > 0.0\n"
+    s += "            acc = acc + fr * tb_bil(o1, w1, h1, tx / (2.0 * p), ty / (2.0 * p), 1.0, sh)\n"
+    s += "        i = i + 1\n"
+    s += "    return acc / to_dec(n)\n"
     s += "\n"
     s += "gpu func tex_r(slot: int, u: dec, v: dec) gives r: dec\n"
     s += "    return tex_chan(slot, u, v, 16)\n"
@@ -456,12 +557,20 @@ func sh_expr(c: Comp, fns: list ShFn, f: ShFn, n: Node) gives t: int
             want = 1
             if n.name == "tb_texel"
                 want = 4
+            else if n.name == "tb_word"
+                want = 2
             if len(args) != want
-                sh_err(c, n, n.name + " ждёт целых чисел: " + want, "")
-            each a in args
-                if a != 1
-                    sh_err(c, n, n.name + " ждёт целые числа", "")
+                sh_err(c, n, n.name + " ждёт чисел: " + want, "")
+            if n.name == "tb_ddx" or n.name == "tb_ddy"
+                if not sh_is_num(args[0])
+                    sh_err(c, n, n.name + " ждёт число", "")
+            else
+                each a in args
+                    if a != 1
+                        sh_err(c, n, n.name + " ждёт целые числа", "")
             t = 2
+            if n.name == "tb_record_int"
+                t = 1
         else if sh_screen_read(n.name)
             if f.stage != "screen"
                 sh_err(c, n, n.name + " читает кадр только в самом шейдере экрана (s: screen), не в помощнике", n.name)
@@ -726,6 +835,12 @@ func sh_ctext(f: ShFn, n: Node) gives r: text
             return "tbs_rec(R, " + sh_ce(f, n.kids[0].kids[0], 1) + ")"
         if n.name == "tb_shadow_at"
             return "tbs_shm(R, S, " + sh_ce(f, n.kids[0].kids[0], 1) + ")"
+        if n.name == "tb_record_int"
+            return "tbs_reci(R, " + sh_ce(f, n.kids[0].kids[0], 1) + ")"
+        if n.name == "tb_word"
+            return "tbs_word(T, " + sh_ce(f, n.kids[0].kids[0], 1) + ", " + sh_ce(f, n.kids[1].kids[0], 1) + ")"
+        if n.name == "tb_ddx" or n.name == "tb_ddy"
+            return "0.0f"
         if n.name == "tb_texel"
             return "tbs_texel(R, T, " + sh_ce(f, n.kids[0].kids[0], 1) + ", " + sh_ce(f, n.kids[1].kids[0], 1) + ", " + sh_ce(f, n.kids[2].kids[0], 1) + ", " + sh_ce(f, n.kids[3].kids[0], 1) + ")"
         if sh_screen_read(n.name)
@@ -930,10 +1045,14 @@ func sh_preamble(msl: bool, out: list text)
     if msl
         out.add(st + "float tbs_rec(device const float *R, int k) { return k >= 0 && k < 224 ? R[k] : 0.0f; }\n")
         out.add(st + "float tbs_shm(device const float *R, device const uint *S, int i) { if (i < 0 || i >= " + sh_shm_slot() + ") return 65535.0f; uint k = as_type<uint>(R[207]) + (uint)i; return (float)((S[k >> 1] >> ((k & 1u) * 16u)) & 65535u); }\n")
+        out.add(st + "int tbs_reci(device const float *R, int k) { return k >= 0 && k < 224 ? as_type<int>(R[k]) : 0; }\n")
+        out.add(st + "float tbs_word(device const uint *T, int i, int sh) { if (i < 0) return 0.0f; return (float)((T[(uint)i] >> sh) & 255u) / 255.0f; }\n")
         out.add(st + "float tbs_texel(device const float *R, device const uint *T, int s, int x, int y, int sh) { if (s < 0 || s > 3) return 0.0f; int w = (int)R[49 + 3 * s], h = (int)R[50 + 3 * s]; if (w <= 0 || h <= 0) return 0.0f; uint off = as_type<uint>(R[48 + 3 * s]); x %= w; if (x < 0) x += w; y %= h; if (y < 0) y += h; return (float)((T[off + (uint)(y * w + x)] >> sh) & 255u) / 255.0f; }\n")
     else
         out.add(st + "float tbs_rec(const float *R, int k) { return k >= 0 && k < 224 ? R[k] : 0.0f; }\n")
         out.add(st + "float tbs_shm(const float *R, const uint32_t *S, int i) { if (!S || i < 0 || i >= " + sh_shm_slot() + ") return 65535.0f; uint32_t k; memcpy(&k, &R[207], 4); k += (uint32_t)i; return (float)((S[k >> 1] >> ((k & 1u) * 16u)) & 65535u); }\n")
+        out.add(st + "int tbs_reci(const float *R, int k) { int v = 0; if (k >= 0 && k < 224) memcpy(&v, &R[k], 4); return v; }\n")
+        out.add(st + "float tbs_word(const uint32_t *T, int i, int sh) { if (!T || i < 0) return 0.0f; return (float)((T[(uint32_t)i] >> sh) & 255u) / 255.0f; }\n")
         out.add(st + "float tbs_texel(const float *R, const uint32_t *T, int s, int x, int y, int sh) { if (s < 0 || s > 3 || !T) return 0.0f; int w = (int)R[49 + 3 * s], h = (int)R[50 + 3 * s]; if (w <= 0 || h <= 0) return 0.0f; uint32_t off; memcpy(&off, &R[48 + 3 * s], 4); x %= w; if (x < 0) x += w; y %= h; if (y < 0) y += h; return (float)((T[off + (uint32_t)(y * w + x)] >> sh) & 255u) / 255.0f; }\n")
     out.add(st + "int tbs_scri(" + ti + ", float x, float y) { int w = (int)io[2], h = (int)io[3]; int ix = (int)tbs_floor(x), iy = (int)tbs_floor(y); ix = tbs_iclamp(ix, 0, w - 1); iy = tbs_iclamp(iy, 0, h - 1); return iy * w + ix; }\n")
     // HDR: в альфе точки — код множителя яркости (A = 255 / m; 255 и меньше 24 — множитель 1)
@@ -1040,6 +1159,7 @@ obj Spv
     scr: int
     scz: int
     hist: bool          // TAA: чтение прошлого кадра (за этим кадром в том же буфере)
+    frag: bool          // шейдер точки или экрана: есть tb_ddx / tb_ddy (у углов — 0)
     // мир: буфер записей (binding 0), номер своей записи (Private), точки картинок (binding 1)
     rec: int
     offv: int
@@ -1328,6 +1448,18 @@ func sv_expr(s: Spv, fns: list ShFn, f: ShFn, n: Node) gives r: int
             return sv_world_rec(s, sv_e(s, fns, f, n.kids[0].kids[0], 1))
         if n.name == "tb_shadow_at"
             return sv_shm(s, sv_e(s, fns, f, n.kids[0].kids[0], 1))
+        if n.name == "tb_record_int"
+            return sv_op(s, 124, sv_int(s), [sv_world_rec(s, sv_e(s, fns, f, n.kids[0].kids[0], 1))])
+        if n.name == "tb_word"
+            return sv_word(s, sv_e(s, fns, f, n.kids[0].kids[0], 1), sv_e(s, fns, f, n.kids[1].kids[0], 1))
+        if n.name == "tb_ddx" or n.name == "tb_ddy"
+            x = sv_e(s, fns, f, n.kids[0].kids[0], 2)
+            if not s.frag
+                return sv_cflt(s, 0.0)
+            op = 207
+            if n.name == "tb_ddy"
+                op = 208
+            return sv_op(s, op, sv_float(s), [x])
         if n.name == "tb_texel"
             a = list int
             count i from 0 to 3
@@ -1411,6 +1543,17 @@ func sv_shm(s: Spv, i: int)
     sh = sv_op(s, 132, u, [sv_op(s, 199, u, [k, sv_cuint(s, 1)]), sv_cuint(s, 16)])
     v = sv_op(s, 112, fl, [sv_op(s, 199, u, [sv_op(s, 194, u, [word, sh]), sv_cuint(s, 65535)])])
     return sv_op(s, 169, fl, [ok, v, sv_cflt(s, 65535.0)])
+
+// канал слова i общего буфера картинок (номер меньше 0 — 0)
+func sv_word(s: Spv, i: int, sh: int)
+    u = sv_uint(s)
+    fl = sv_float(s)
+    ok = sv_op(s, 175, sv_bool(s), [i, sv_cint(s, 0)])
+    idx = sv_op(s, 169, u, [ok, sv_op(s, 124, u, [i]), sv_cuint(s, 0)])
+    word = sv_load(s, u, sv_op(s, 65, sv_ptr(s, 2, u), [s.tex, sv_cint(s, 0), idx]))
+    v = sv_op(s, 199, u, [sv_op(s, 194, u, [word, sv_op(s, 124, u, [sh])]), sv_cuint(s, 255)])
+    c = sv_fmul(s, sv_op(s, 112, fl, [v]), sv_cflt(s, 1.0 / 255.0))
+    return sv_op(s, 169, fl, [ok, c, sv_cflt(s, 0.0)])
 
 // канал точки (x, y) картинки слота sl (по кругу); нет картинки — 0
 func sv_texel(s: Spv, sl: int, x: int, y: int, sh: int)
@@ -1831,6 +1974,7 @@ func sv_get_io(s: Spv, k: int)
 // SPIR-V одного шейдера: вершинный (corner) или точки (pixel), с обёрткой main
 modpub func shader_spirv(fns: list ShFn, f: ShFn) gives words: list int
     s = Spv()
+    s.frag = f.stage == "pixel" or f.stage == "screen"
     s.glsl = sv_id(s)
     main_id = sv_id(s)
     count i from 0 to len(fns) - 1

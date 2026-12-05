@@ -16898,7 +16898,7 @@ static void tb_sh_build(tb_mesh *m) {
     m->shvn = nf;
     m->shok = 1;
 }
-// мир записи: картинки слотов 48..59 (начало в tb_imgpx — биты uint, ширина, высота), 60..63 пусто,
+// мир записи: картинки слотов 48..59 (начало в tb_imgpx — биты uint, ширина, высота), 60..63 — начало их копий (mip),
 // лампы 64..191 — по 16 чисел: горит, фонарь, место 3, направление 3, конус c0 c1, дальность, цвет 3
 static void tb_sh_world(tb_mesh *m, float *r) {
     for (int k = 48; k < TB_SHR_N; k++) r[k] = 0;
@@ -16909,6 +16909,8 @@ static void tb_sh_world(tb_mesh *m, float *r) {
         uint32_t off = tb_imgs[im].off;
         memcpy(&r[48 + 3 * sl], &off, 4);
         r[49 + 3 * sl] = (float)tb_imgs[im].w; r[50 + 3 * sl] = (float)tb_imgs[im].h;
+        uint32_t mo = tb_img_mips(im);   // уменьшенные копии для tex_r (0 — нет)
+        memcpy(&r[60 + sl], &mo, 4);
     }
     for (int i = 0; i < 8; i++) {
         const tb_lamp_t *l = &tb_lamps[i];
