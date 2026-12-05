@@ -248,6 +248,11 @@ func font_one(u: Ui, name: text)
         if u.rounded_bold >= 0
             return u.rounded_bold
         return u.bold
+    // рукописный (Great Vibes) и самый жирный круглый (Nunito ExtraBold): грузятся, только когда нужны
+    if w == "script" or w == "hand" or w == "cursive"
+        return lib_font(u, "GreatVibes-Regular.ttf", u.font)
+    if w == "heavy" or w == "rounded heavy" or w == "extra bold" or w == "extrabold"
+        return lib_font(u, "Nunito-ExtraBold.ttf", u.bold)
     // шрифт Mac (SF): на Mac берётся из системы, на других — Inter
     if w == "system" or w == "-apple-system" or w == "sf" or w == "sf pro"
         if file_exists("/System/Library/Fonts/SFNS.ttf")
@@ -297,6 +302,14 @@ func font_one(u: Ui, name: text)
     if best != ""
         return font_or(best)
     return -1
+
+// шрифт из lib/fonts (или запасной, если файла нет)
+func lib_font(u: Ui, file: text, spare: int)
+    if u.libdir != "" and file_exists(u.libdir + "/fonts/" + file)
+        f = font_or(u.libdir + "/fonts/" + file)
+        if f >= 0
+            return f
+    return spare
 
 // шрифт из файла или −1, если не вышло
 func font_or(path: text)
@@ -419,6 +432,248 @@ modpub func smooth_curve(x0: dec, y0: dec, ax: dec, ay: dec, bx: dec, by: dec, x
         smooth_line(px0, py0, qx, qy, width, c)
         px0 = qx
         py0 = qy
+
+// дуга кольцом со сглаженными краями: центр, радиус середины, откуда (0 — сверху, 0.25 — справа) и какая часть круга (1 — весь),
+// толщина и цвет. Края считаются по точкам, концы скруглённые
+modpub func arc(cx: dec, cy: dec, r: dec, at0: dec, part: dec, width: dec, c: int)
+    if part <= 0.0 or r <= 0.0
+        return
+    a0 = 255 - bit_and(shift_right(c, 24), 255)
+    rgbc = bit_and(c, 16777215)
+    hw = width / 2.0
+    full = part >= 0.999
+    tau = 6.2831853
+    // концы дуги: точки на окружности (для круглых концов)
+    sa = (at0 - 0.25) * tau
+    ea = (at0 + part - 0.25) * tau
+    sx = cx + r * cos(sa)
+    sy = cy + r * sin(sa)
+    ex = cx + r * cos(ea)
+    ey = cy + r * sin(ea)
+    ro = r + hw + 1.0
+    x0 = round(floor(cx - ro))
+    x1 = round(floor(cx + ro))
+    y0 = round(floor(cy - ro))
+    y1 = round(floor(cy + ro))
+    count y from y0 to y1
+        qy = y + 0.5 - cy
+        // в строке точки рядом с одинаковой закрытостью рисуем одним куском
+        run_x = 0
+        run_a = -1
+        count x from x0 to x1 + 1
+            a = 0
+            if x <= x1
+                qx = x + 0.5 - cx
+                d = sqrt(qx * qx + qy * qy)
+                cov = min(1.0, max(0.0, hw - abs(d - r) + 0.5))
+                if cov > 0.0 and not full
+                    // угол точки от «12 часов» по часовой, в долях круга
+                    t = atan2(qy, qx) / tau + 0.25
+                    t = t - floor(t)
+                    rel = t - at0
+                    rel = rel - floor(rel)
+                    if rel > part
+                        // за концом дуги: только круглые концы
+                        dx1 = x + 0.5 - sx
+                        dy1 = y + 0.5 - sy
+                        dx2 = x + 0.5 - ex
+                        dy2 = y + 0.5 - ey
+                        dd = min(sqrt(dx1 * dx1 + dy1 * dy1), sqrt(dx2 * dx2 + dy2 * dy2))
+                        cov = min(1.0, max(0.0, hw - dd + 0.5))
+                a = round(a0 * cov)
+            if a != run_a
+                if run_a > 0
+                    draw_rect(run_x, y, x - run_x, 1, rgba(bit_and(shift_right(rgbc, 16), 255), bit_and(shift_right(rgbc, 8), 255), bit_and(rgbc, 255), run_a))
+                run_x = x
+                run_a = a
+
+// мягкое пятно света внутри прямоугольника (как radial-gradient): не выходит за края. at — "top right", "top left", "bottom right" ...
+modpub func light_spot(x: int, y: int, w: int, h: int, at: text, c: int)
+    r = min(w, h) / 2
+    if r < 4
+        return
+    cx = x + w - r
+    cy = y + r
+    if find(at, "left") >= 0
+        cx = x + r
+    if find(at, "bottom") >= 0
+        cy = y + h - r
+    if find(at, "center") >= 0 and find(at, "left") < 0 and find(at, "right") < 0
+        cx = x + w / 2
+    a0 = 255 - bit_and(shift_right(c, 24), 255)
+    n = 24
+    count i from 0 to n - 1
+        q = r - i * r / n
+        draw_round(cx - q, cy - q, 2 * q, 2 * q, q, "all", rgba(bit_and(shift_right(c, 16), 255), bit_and(shift_right(c, 8), 255), bit_and(c, 255), max(1, a0 * 3 / 2 / n)))
+
+// значок линиями в квадрате size×size: сглаженный при любом размере и на Retina.
+// Есть: arrow, back, up, down, play, pause, edit, check, close, plus, minus, star, fire, camera, exit, user, bell,
+// book, clock, calendar, heart, search, home, chat, lock, gear, mic, video, menu, dot
+modpub func icon(name: text, x: dec, y: dec, size: dec, c: int)
+    s = size / 24.0
+    t = max(1.2, 2.0 * s)
+    n = lower(trim(name))
+    if n == "arrow" or n == "right" or n == "next"
+        icon_l(x, y, s, 5, 12, 19, 12, t, c)
+        icon_l(x, y, s, 13, 6, 19, 12, t, c)
+        icon_l(x, y, s, 13, 18, 19, 12, t, c)
+    else if n == "back" or n == "left"
+        icon_l(x, y, s, 19, 12, 5, 12, t, c)
+        icon_l(x, y, s, 11, 6, 5, 12, t, c)
+        icon_l(x, y, s, 11, 18, 5, 12, t, c)
+    else if n == "up"
+        icon_l(x, y, s, 12, 19, 12, 5, t, c)
+        icon_l(x, y, s, 6, 11, 12, 5, t, c)
+        icon_l(x, y, s, 18, 11, 12, 5, t, c)
+    else if n == "down"
+        icon_l(x, y, s, 12, 5, 12, 19, t, c)
+        icon_l(x, y, s, 6, 13, 12, 19, t, c)
+        icon_l(x, y, s, 18, 13, 12, 19, t, c)
+    else if n == "play"
+        // закрашенный треугольник: столбики сверху вниз
+        count i from 0 to round(12.0 * s)
+            f = i / max(1.0, 12.0 * s)
+            smooth_line(x + (7.0 + 12.0 * f) * s, y + (5.0 + 7.0 * f) * s, x + (7.0 + 12.0 * f) * s, y + (19.0 - 7.0 * f) * s, 1.2, c)
+    else if n == "pause"
+        icon_l(x, y, s, 8, 5, 8, 19, t * 1.6, c)
+        icon_l(x, y, s, 16, 5, 16, 19, t * 1.6, c)
+    else if n == "edit" or n == "pencil"
+        icon_l(x, y, s, 5, 19, 16, 8, t, c)
+        icon_l(x, y, s, 16, 8, 18, 6, t * 1.8, c)
+        icon_l(x, y, s, 5, 19, 9, 18, t, c)
+    else if n == "check" or n == "ok"
+        icon_l(x, y, s, 5, 12, 10, 17, t * 1.1, c)
+        icon_l(x, y, s, 10, 17, 19, 7, t * 1.1, c)
+    else if n == "close" or n == "x"
+        icon_l(x, y, s, 6, 6, 18, 18, t, c)
+        icon_l(x, y, s, 18, 6, 6, 18, t, c)
+    else if n == "plus" or n == "add"
+        icon_l(x, y, s, 12, 5, 12, 19, t, c)
+        icon_l(x, y, s, 5, 12, 19, 12, t, c)
+    else if n == "minus"
+        icon_l(x, y, s, 5, 12, 19, 12, t, c)
+    else if n == "star"
+        // закрашенная звезда: 5 треугольников-лучей и середина
+        count k from 0 to 4
+            a = (k * 0.2 - 0.25) * 6.2831853
+            b1 = a - 0.6283185
+            b2 = a + 0.6283185
+            count j from 0 to 6
+                f = j / 6.0
+                ix = 12.0 + 4.2 * ((1.0 - f) * cos(b1) + f * cos(b2))
+                iy = 12.5 + 4.2 * ((1.0 - f) * sin(b1) + f * sin(b2))
+                smooth_line(x + ix * s, y + iy * s, x + (12.0 + 9.5 * cos(a)) * s, y + (12.5 + 9.5 * sin(a)) * s, 1.6 * s + 0.4, c)
+        draw_round(round(x + 7.5 * s), round(y + 8.0 * s), round(9.0 * s), round(9.0 * s), round(4.5 * s), "all", c)
+    else if n == "fire" or n == "flame"
+        icon_dot(x, y, s, 12, 15, 6.0, c)
+        count i from 0 to round(8.0 * s)
+            f = i / max(1.0, 8.0 * s)
+            smooth_line(x + (6.5 + 11.0 * f) * s, y + 13.0 * s, x + 11.0 * s + f * 2.0 * s, y + 3.0 * s, 1.3, c)
+        icon_dot(x, y, s, 12, 16.5, 2.8, ui_tint(c))
+    else if n == "camera"
+        icon_frame(x, y, s, 3, 7, 18, 13, 3, t, c)
+        icon_l(x, y, s, 8, 7, 10, 4, t, c)
+        icon_l(x, y, s, 10, 4, 14, 4, t, c)
+        icon_l(x, y, s, 14, 4, 16, 7, t, c)
+        arc(x + 12.0 * s, y + 13.5 * s, 3.6 * s, 0.0, 1.0, t, c)
+    else if n == "exit" or n == "logout"
+        icon_l(x, y, s, 10, 4, 5, 4, t, c)
+        icon_l(x, y, s, 5, 4, 5, 20, t, c)
+        icon_l(x, y, s, 5, 20, 10, 20, t, c)
+        icon_l(x, y, s, 10, 12, 20, 12, t, c)
+        icon_l(x, y, s, 16, 8, 20, 12, t, c)
+        icon_l(x, y, s, 16, 16, 20, 12, t, c)
+    else if n == "user" or n == "person"
+        arc(x + 12.0 * s, y + 8.0 * s, 3.8 * s, 0.0, 1.0, t, c)
+        arc(x + 12.0 * s, y + 21.0 * s, 7.5 * s, 0.75, 0.5, t, c)
+    else if n == "bell"
+        arc(x + 12.0 * s, y + 11.0 * s, 6.0 * s, 0.75, 0.5, t, c)
+        icon_l(x, y, s, 6, 11, 6, 16, t, c)
+        icon_l(x, y, s, 18, 11, 18, 16, t, c)
+        icon_l(x, y, s, 4, 17, 20, 17, t, c)
+        icon_dot(x, y, s, 12, 20, 1.8, c)
+    else if n == "book"
+        icon_l(x, y, s, 12, 6, 12, 19, t, c)
+        icon_l(x, y, s, 12, 6, 4, 5, t, c)
+        icon_l(x, y, s, 4, 5, 4, 18, t, c)
+        icon_l(x, y, s, 4, 18, 12, 19, t, c)
+        icon_l(x, y, s, 12, 6, 20, 5, t, c)
+        icon_l(x, y, s, 20, 5, 20, 18, t, c)
+        icon_l(x, y, s, 20, 18, 12, 19, t, c)
+    else if n == "clock" or n == "time"
+        arc(x + 12.0 * s, y + 12.0 * s, 8.0 * s, 0.0, 1.0, t, c)
+        icon_l(x, y, s, 12, 7, 12, 12, t, c)
+        icon_l(x, y, s, 12, 12, 15, 14, t, c)
+    else if n == "calendar" or n == "date"
+        icon_frame(x, y, s, 4, 6, 16, 14, 2, t, c)
+        icon_l(x, y, s, 4, 10, 20, 10, t, c)
+        icon_l(x, y, s, 8, 4, 8, 7, t, c)
+        icon_l(x, y, s, 16, 4, 16, 7, t, c)
+    else if n == "heart" or n == "like"
+        icon_dot(x, y, s, 8.5, 9.5, 4.2, c)
+        icon_dot(x, y, s, 15.5, 9.5, 4.2, c)
+        count i from 0 to round(12.0 * s)
+            f = i / max(1.0, 12.0 * s)
+            smooth_line(x + (4.6 + 14.8 * f) * s, y + 11.0 * s, x + 12.0 * s, y + 19.5 * s, 1.4, c)
+    else if n == "search"
+        arc(x + 10.5 * s, y + 10.5 * s, 6.0 * s, 0.0, 1.0, t, c)
+        icon_l(x, y, s, 15, 15, 20, 20, t * 1.2, c)
+    else if n == "home"
+        icon_l(x, y, s, 3, 11, 12, 4, t, c)
+        icon_l(x, y, s, 12, 4, 21, 11, t, c)
+        icon_l(x, y, s, 6, 9, 6, 20, t, c)
+        icon_l(x, y, s, 18, 9, 18, 20, t, c)
+        icon_l(x, y, s, 6, 20, 18, 20, t, c)
+    else if n == "chat" or n == "message"
+        icon_frame(x, y, s, 3, 5, 18, 12, 4, t, c)
+        icon_l(x, y, s, 8, 17, 7, 21, t, c)
+        icon_l(x, y, s, 7, 21, 12, 17, t, c)
+    else if n == "lock"
+        icon_frame(x, y, s, 5, 11, 14, 10, 2, t, c)
+        arc(x + 12.0 * s, y + 11.0 * s, 4.0 * s, 0.75, 0.5, t, c)
+    else if n == "gear" or n == "settings"
+        arc(x + 12.0 * s, y + 12.0 * s, 3.0 * s, 0.0, 1.0, t, c)
+        arc(x + 12.0 * s, y + 12.0 * s, 7.0 * s, 0.0, 1.0, t, c)
+        count k from 0 to 7
+            a = k * 0.7853982
+            smooth_line(x + (12.0 + 7.0 * cos(a)) * s, y + (12.0 + 7.0 * sin(a)) * s, x + (12.0 + 9.8 * cos(a)) * s, y + (12.0 + 9.8 * sin(a)) * s, t * 1.4, c)
+    else if n == "mic"
+        icon_frame(x, y, s, 9, 3, 6, 12, 3, t, c)
+        arc(x + 12.0 * s, y + 11.0 * s, 6.0 * s, 0.25, 0.5, t, c)
+        icon_l(x, y, s, 12, 17, 12, 21, t, c)
+    else if n == "video"
+        icon_frame(x, y, s, 3, 7, 13, 10, 2, t, c)
+        icon_l(x, y, s, 16, 10, 21, 7, t, c)
+        icon_l(x, y, s, 21, 7, 21, 17, t, c)
+        icon_l(x, y, s, 21, 17, 16, 14, t, c)
+    else if n == "menu"
+        icon_l(x, y, s, 4, 7, 20, 7, t, c)
+        icon_l(x, y, s, 4, 12, 20, 12, t, c)
+        icon_l(x, y, s, 4, 17, 20, 17, t, c)
+    else
+        icon_dot(x, y, s, 12, 12, 4.0, c)
+
+// куски значков: линия и кружок в клетках 24×24
+func icon_l(x: dec, y: dec, s: dec, ax: dec, ay: dec, bx: dec, by: dec, t: dec, c: int)
+    smooth_line(x + ax * s, y + ay * s, x + bx * s, y + by * s, t, c)
+
+func icon_dot(x: dec, y: dec, s: dec, cx: dec, cy: dec, r: dec, c: int)
+    d = max(2, round(2.0 * r * s))
+    draw_round(round(x + cx * s - d / 2.0), round(y + cy * s - d / 2.0), d, d, d / 2, "all", c)
+
+func icon_frame(x: dec, y: dec, s: dec, fx: dec, fy: dec, fw: dec, fh: dec, fr: dec, t: dec, c: int)
+    icon_l(x, y, s, fx + fr, fy, fx + fw - fr, fy, t, c)
+    icon_l(x, y, s, fx + fr, fy + fh, fx + fw - fr, fy + fh, t, c)
+    icon_l(x, y, s, fx, fy + fr, fx, fy + fh - fr, t, c)
+    icon_l(x, y, s, fx + fw, fy + fr, fx + fw, fy + fh - fr, t, c)
+    arc(x + (fx + fr) * s, y + (fy + fr) * s, fr * s, 0.75, 0.25, t, c)
+    arc(x + (fx + fw - fr) * s, y + (fy + fr) * s, fr * s, 0.0, 0.25, t, c)
+    arc(x + (fx + fw - fr) * s, y + (fy + fh - fr) * s, fr * s, 0.25, 0.25, t, c)
+    arc(x + (fx + fr) * s, y + (fy + fh - fr) * s, fr * s, 0.5, 0.25, t, c)
+
+// светлая середина огня
+func ui_tint(c: int)
+    return rgb(255, 236, 150)
 
 // круглый шрифт для всего (Nunito): мягкий и современный
 modpub func round_font(u: Ui)

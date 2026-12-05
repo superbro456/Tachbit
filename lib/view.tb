@@ -348,7 +348,7 @@ func item(v: TbsView, s: TbsScreen, body: text, ind: int, n: int)
             parent = kind
             kind = base
     if not known(kind)
-        oops(v, n, "такой вещи нет: " + kind + " (есть title, heading, subtitle, text, note, caps, code, chip, btn, link, icon, field, area, switch, check, slider, pick, tabs, card, line, image — или свой: style имя from btn)")
+        oops(v, n, "такой вещи нет: " + kind + " (есть title, heading, subtitle, text, note, caps, code, chip, btn, link, icon, field, area, switch, check, slider, pick, tabs, card, line, image, progress, avatar — или свой: style имя from btn)")
         return -1
     it = TbsItem(kind: kind, ind: ind, line: n + 1, mode: "cell")
     if parent != ""
@@ -387,7 +387,7 @@ func item(v: TbsView, s: TbsScreen, body: text, ind: int, n: int)
     return len(s.items) - 1
 
 func known(k: text)
-    each w in ["title", "heading", "subtitle", "text", "note", "caps", "code", "chip", "btn", "link", "icon", "field", "area", "switch", "check", "slider", "pick", "tabs", "card", "line", "image"]
+    each w in ["title", "heading", "subtitle", "text", "note", "caps", "code", "chip", "btn", "link", "icon", "field", "area", "switch", "check", "slider", "pick", "tabs", "card", "line", "image", "progress", "avatar"]
         if w == k
             return true
     return false
@@ -402,7 +402,7 @@ func known_prop(k0: text)
     k = k0
     if starts_with(k, "hover.")
         k = cut(k, 6, len(k) - 1)
-    each w in ["text", "color", "backcolor", "corner.radius", "corner.color", "corner.width", "size", "font", "align", "look", "hint", "value", "on", "min", "max", "items", "style", "accent", "width", "height", "scale", "padding", "margin", "opacity", "shadow", "visible", "cursor", "tip", "disabled", "spacing", "transform", "decoration", "wrap", "line.height", "min.width", "max.width", "min.height", "max.height", "layer", "src", "fit", "narrow", "order", "span", "backimage", "backfit", "backdim", "blur", "glow", "text.shadow", "transition", "from"]
+    each w in ["text", "color", "backcolor", "corner.radius", "corner.color", "corner.width", "size", "font", "align", "look", "hint", "value", "on", "min", "max", "items", "style", "accent", "width", "height", "scale", "padding", "margin", "opacity", "shadow", "visible", "cursor", "tip", "disabled", "spacing", "transform", "decoration", "wrap", "line.height", "min.width", "max.width", "min.height", "max.height", "layer", "src", "fit", "narrow", "order", "span", "backimage", "backfit", "backdim", "blur", "glow", "text.shadow", "transition", "from", "icon", "icon.color", "icon.side", "arrow", "shape", "spot", "spot.at", "ring", "status", "badge", "thick", "track"]
         if w == k
             return true
     return false
@@ -545,6 +545,8 @@ func natural_w(u: Ui, v: TbsView, it: TbsItem)
         return ui.text_w(u, s) + ui.px(u, 56)
     if k == "icon"
         return ui.px(u, 36)
+    if k == "progress" or k == "avatar"
+        return ui.px(u, 96)
     if k == "title" or k == "heading" or k == "subtitle" or k == "text" or k == "note" or k == "caps" or k == "link" or k == "chip"
         return ui.text_w(u, s) * 2 + ui.px(u, 24)
     return ui.px(u, 240)
@@ -554,6 +556,8 @@ func natural_h(u: Ui, it: TbsItem)
         return ui.px(u, 120)
     if it.kind == "title"
         return ui.px(u, 44)
+    if it.kind == "progress" or it.kind == "avatar"
+        return ui.px(u, 96)
     return ui.px(u, 36)
 
 // A1, C12, A1:D3
@@ -837,6 +841,12 @@ func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int
             pic(u, v, prop(v, it, "backimage"), x, y, w, h, fit)
         if prop(v, it, "backdim") != ""
             ui.rbox(u, x, y, w, h, r, rgba(0, 0, 0, pct(prop(v, it, "backdim"), 0) * 255 / 100))
+        // spot: мягкое пятно света внутри карточки (как radial-gradient), spot.at: top right / bottom left ...
+        if prop(v, it, "spot") != ""
+            at = prop(v, it, "spot.at")
+            if at == ""
+                at = "top right"
+            ui.light_spot(x, y, w, h, at, color(u, prop(v, it, "spot"), u.accent))
     else
         if prop(v, it, "backimage") != ""
             pic(u, v, prop(v, it, "backimage"), x, y, w, h, prop(v, it, "backfit"))
@@ -909,10 +919,19 @@ func gradient(u: Ui, x: int, y: int, w: int, h: int, r: int, spec: text, op: int
     inner = cut(t, find(t, "(") + 1, len(t) - 2)
     parts = split_top(inner)
     across = false
+    diag = 0
     cols = list int
     each p in parts
         q = lower(trim(p))
-        if q == "to right" or q == "to left" or q == "90deg" or q == "270deg" or q == "horizontal"
+        if q == "to bottom right" or q == "to right bottom" or q == "135deg"
+            diag = 1
+        else if q == "to bottom left" or q == "to left bottom" or q == "225deg"
+            diag = 2
+        else if q == "to top right" or q == "to right top" or q == "45deg"
+            diag = 3
+        else if q == "to top left" or q == "to left top" or q == "315deg"
+            diag = 4
+        else if q == "to right" or q == "to left" or q == "90deg" or q == "270deg" or q == "horizontal"
             across = true
         else if q == "to bottom" or q == "to top" or q == "180deg" or q == "0deg" or q == "vertical"
             across = false
@@ -935,6 +954,30 @@ func gradient(u: Ui, x: int, y: int, w: int, h: int, r: int, spec: text, op: int
         count i from 0 to len(cols) - 1
             cols2.add(cols[len(cols) - 1 - i])
         cols = cols2
+    if diag > 0
+        // по диагонали: каждая строка — кусками по 24 точки, цвет по месту куска
+        seg = max(8, w / 48)
+        count i from 0 to h - 1
+            ins = 0
+            dd = min(i, h - 1 - i)
+            if dd < r
+                e = r - dd - 0.5
+                ins = r - round(sqrt(max(0.0, r * r - e * e)))
+            sx = x + ins
+            repeat while sx < x + w - ins
+                ww = min(seg, x + w - ins - sx)
+                fx = (sx + ww / 2 - x) * 1000 / max(1, w)
+                fy = i * 1000 / max(1, h)
+                if diag == 2 or diag == 4
+                    fx = 1000 - fx
+                if diag == 3 or diag == 4
+                    fy = 1000 - fy
+                f = (fx + fy) / 2 * (len(cols) - 1)
+                k = min(len(cols) - 2, f / 1000)
+                c = alpha_mul(ui.mix(cols[k], cols[k + 1], (f - k * 1000) / 10), op)
+                draw_rect(sx, y + i, ww, 1, c)
+                sx += ww
+        return
     n = h
     if across
         n = w
@@ -944,16 +987,32 @@ func gradient(u: Ui, x: int, y: int, w: int, h: int, r: int, spec: text, op: int
         k = min(len(cols) - 2, f / 1000)
         c = ui.mix(cols[k], cols[k + 1], (f - k * 1000) / 10)
         c = alpha_mul(c, op)
-        // скруглённые углы: у краёв полоска короче
+        // скруглённые углы: у краёв полоска короче, а крайняя точка полупрозрачная (сглажено)
         d = min(i, n - 1 - i)
         ins = 0
+        edge = 0
         if d < r
             e = r - d - 0.5
-            ins = r - round(sqrt(max(0.0, r * r - e * e)))
+            fi = r - sqrt(max(0.0, r * r - e * e))
+            ins = round(floor(fi))
+            edge = round((1.0 - (fi - ins)) * alpha_of_c(c))
+            ins += 1
+        m = w
         if across
-            draw_rect(x + i, y + ins, 1, h - 2 * ins, c)
-        else
-            draw_rect(x + ins, y + i, w - 2 * ins, 1, c)
+            m = h
+        if m - 2 * ins > 0
+            if across
+                draw_rect(x + i, y + ins, 1, h - 2 * ins, c)
+            else
+                draw_rect(x + ins, y + i, w - 2 * ins, 1, c)
+        if edge > 0 and ins > 0
+            ec = rgba(bit_and(shift_right(c, 16), 255), bit_and(shift_right(c, 8), 255), bit_and(c, 255), edge)
+            if across
+                draw_rect(x + i, y + ins - 1, 1, 1, ec)
+                draw_rect(x + i, y + h - ins, 1, 1, ec)
+            else
+                draw_rect(x + ins - 1, y + i, 1, 1, ec)
+                draw_rect(x + w - ins, y + i, 1, 1, ec)
 
 func q_flip(parts: list text)
     each p in parts
@@ -991,19 +1050,25 @@ func ring(x: int, y: int, w: int, h: int, r: int, bw: int, c: int)
     draw_rect(x + r, y + h - bw, w - 2 * r, bw, c)
     draw_rect(x, y + r, bw, h - 2 * r, c)
     draw_rect(x + w - bw, y + r, bw, h - 2 * r, c)
-    // дуги углов: по точке на каждый шаг
+    // углы: каждая точка закрыта кольцом настолько, насколько попадает между внешней и внутренней дугой (сглажено)
+    a0 = alpha_of_c(c)
+    cr = bit_and(shift_right(c, 16), 255)
+    cg = bit_and(shift_right(c, 8), 255)
+    cb = bit_and(c, 255)
+    ri = r - bw * 1.0
     count i from 0 to r - 1
-        e = r - i - 0.5
-        o = r - round(sqrt(max(0.0, r * r - e * e)))
-        // по вертикали (крутая часть дуги) и по горизонтали (пологая)
-        draw_rect(x + o, y + i, bw, 1, c)
-        draw_rect(x + w - o - bw, y + i, bw, 1, c)
-        draw_rect(x + o, y + h - 1 - i, bw, 1, c)
-        draw_rect(x + w - o - bw, y + h - 1 - i, bw, 1, c)
-        draw_rect(x + i, y + o, 1, bw, c)
-        draw_rect(x + i, y + h - o - bw, 1, bw, c)
-        draw_rect(x + w - 1 - i, y + o, 1, bw, c)
-        draw_rect(x + w - 1 - i, y + h - o - bw, 1, bw, c)
+        count j from 0 to r - 1
+            ex = r - i - 0.5
+            ey = r - j - 0.5
+            d = sqrt(ex * ex + ey * ey)
+            cov = min(1.0, max(0.0, r - d + 0.5)) - min(1.0, max(0.0, ri - d + 0.5))
+            a = round(a0 * cov)
+            if a > 0
+                cc = rgba(cr, cg, cb, a)
+                draw_rect(x + i, y + j, 1, 1, cc)
+                draw_rect(x + w - 1 - i, y + j, 1, 1, cc)
+                draw_rect(x + i, y + h - 1 - j, 1, 1, cc)
+                draw_rect(x + w - 1 - i, y + h - 1 - j, 1, 1, cc)
 
 // фон экрана: цвет или градиент, картинка (backfit: cover — заполнить, обрезая края; contain; fill), размытие, затемнение
 func screen_back(u: Ui, v: TbsView, s: TbsScreen, x: int, y: int, w: int, h: int)
@@ -1563,14 +1628,34 @@ func draw_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
         draw_text_item(u, v, it, x, y, w, h)
         restore(u, kept)
         return
+    // высота кнопки и поля: 36 точек, а с height — сколько дали, с крупным size — выше
     ch = min(h, ui.px(u, 36))
+    if prop(v, it, "height") != "" or it.ph != ""
+        ch = h
+    else if prop(v, it, "size") != ""
+        ch = min(h, max(ch, u.fs * 5 / 2))
     cy = y + (h - ch) / 2
     label = prop(v, it, "text")
+    // shape: pill — круглые концы, circle — круг (квадрат с половинным скруглением), square — без скругления
+    shp = prop(v, it, "shape")
+    if shp == "pill" or shp == "round"
+        u.radius = ch / 2
+    else if shp == "circle"
+        u.radius = ch / 2
+        x = x + (w - ch) / 2
+        w = ch
+    else if shp == "square"
+        u.radius = 0
+    fancy = is_gradient(prop(v, it, "backcolor")) or prop(v, it, "icon") != "" or yes(prop(v, it, "arrow")) or shp != "" or prop(v, it, "height") != ""
     if k == "image"
         draw_image_item(u, v, it, x, y, w, h)
+    else if k == "progress"
+        draw_progress(u, v, it, x, y, w, h)
+    else if k == "avatar"
+        draw_avatar(u, v, it, x, y, w, h)
     else if k == "btn" and yes(prop(v, it, "disabled"))
         ui.button_off(u, x, cy, w, ch, label)
-    else if k == "btn" and is_gradient(prop(v, it, "backcolor"))
+    else if k == "btn" and fancy
         tap(v, id, grad_btn(u, v, it, x, cy, w, ch, label, look))
     else if k == "btn"
         hit = false
@@ -1585,6 +1670,9 @@ func draw_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
         else
             hit = ui.button(u, x, cy, w, ch, label)
         tap(v, id, hit)
+    else if k == "icon" and prop(v, it, "icon") != ""
+        // круглая кнопка с нарисованным значком: icon: play
+        tap(v, id, grad_btn(u, v, it, x + (w - ch) / 2, cy, ch, ch, "", look))
     else if k == "icon"
         tap(v, id, ui.button_icon(u, x + (w - ch) / 2, cy, ch, label))
     else if k == "link"
@@ -1699,7 +1787,8 @@ func pic_id(u: Ui, v: TbsView, img: int, path: text, x: int, y: int, w: int, h: 
         v.imgs[key] = sc
     draw_image_alpha(v.imgs[key], x + (w - tw) / 2, y + (h - th) / 2)
 
-// кнопка с градиентом: backcolor: gradient(...). Наведение — светлее, нажатие — чуть ниже
+// своя кнопка: градиент, значок (icon: play), стрелка в кружке справа (arrow: yes), форма (shape: pill),
+// любая высота. Наведение — светлее, нажатие — чуть ниже
 func grad_btn(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int, s: text, look: text) gives hit: bool
     over = ui.free(u) and ui.inside(u, x, y, w, h)
     if over
@@ -1709,17 +1798,184 @@ func grad_btn(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int, s:
     dy = 0
     if over and u.down
         dy = max(1, round(u.k))
-    r = u.radius
-    gradient(u, x, y + dy, w, h, r, prop(v, it, "backcolor"), pct(prop(v, it, "opacity"), 100))
-    if t > 0
-        ui.rbox(u, x, y + dy, w, h, r, rgba(255, 255, 255, 40 * t / 100))
-    tc = rgb(255, 255, 255)
+    r = min(u.radius, h / 2)
+    op = pct(prop(v, it, "opacity"), 100)
+    spec = prop(v, it, "backcolor")
+    fill = u.raised
+    tc = u.ink
     if look == "main"
+        fill = u.accent
         tc = u.on_accent
+    else if look == "soft"
+        fill = ui.alpha_of(u.accent, 46)
+        tc = u.accent
+    else if look == "ghost"
+        fill = rgba(0, 0, 0, 0)
+        tc = u.dim
+    else if look == "danger"
+        fill = ui.alpha_of(u.red, 46)
+        tc = u.red
+    if it.kind == "icon" and look == "second" and spec == ""
+        fill = u.raised
+    if is_gradient(spec)
+        gradient(u, x, y + dy, w, h, r, spec, op)
+        tc = rgb(255, 255, 255)
+        if look == "main"
+            tc = u.on_accent
+    else if alpha_of_c(fill) > 0
+        ui.rbox(u, x, y + dy, w, h, r, alpha_mul(fill, op))
+    if prop(v, it, "corner.color") != ""
+        ring(x, y + dy, w, h, r, ui.px(u, num(v, it, "corner.width", 1)), color(u, prop(v, it, "corner.color"), u.line))
+    if t > 0
+        ui.rbox(u, x, y + dy, w, h, r, rgba(255, 255, 255, 34 * t / 100))
     if prop(v, it, "color") != ""
         tc = color(u, prop(v, it, "color"), tc)
-    tw = ui.style_w(u, s, "strong")
-    ui.styled_in(u, x + (w - tw) / 2, y + dy, h, s, "strong", tc)
+    // что внутри: значок, надпись, стрелка в кружке справа
+    f = u.bold
+    fs = u.fs
+    if prop(v, it, "font") != "" and prop(v, it, "font") != "bold"
+        f = ui.font_named(u, prop(v, it, "font"))
+    ic = prop(v, it, "icon")
+    isz = fs * 5 / 4
+    if s == ""
+        isz = h * 9 / 20
+    gap = fs / 2
+    arrow = yes(prop(v, it, "arrow"))
+    pad = max(3, h / 7)
+    ad = h - 2 * pad
+    room = w
+    if arrow
+        room = w - ad - pad
+    tw = 0
+    if s != "" and f >= 0
+        tw = text_width(f, s, fs)
+    cw = tw
+    if ic != ""
+        cw = tw + isz
+        if s != ""
+            cw += gap
+    tx = x + (room - cw) / 2
+    if prop(v, it, "align") == "left"
+        tx = x + h * 2 / 5
+    if arrow and s != ""
+        tx = max(x + h / 2, tx)
+    if ic != ""
+        icc = color(u, prop(v, it, "icon.color"), tc)
+        ui.icon(ic, tx * 1.0, (y + dy + (h - isz) / 2) * 1.0, isz * 1.0, icc)
+        tx += isz + gap
+    if s != ""
+        if f >= 0
+            draw_font(f, tx, y + dy + (h - fs * 5 / 4) / 2, s, fs, tc)
+        else
+            ui.txt(u, tx, y + dy + (h - u.line_h) / 2, s, tc)
+    if arrow
+        axx = x + w - pad - ad
+        draw_round(axx, y + dy + pad, ad, ad, ad / 2, "all", rgba(0, 0, 0, 70))
+        asz = ad * 11 / 20
+        ui.icon("arrow", (axx + (ad - asz) / 2) * 1.0, (y + dy + pad + (ad - asz) / 2) * 1.0, asz * 1.0, rgb(255, 255, 255))
+
+// кольцо или полоска прогресса: value 0..100, look: ring (по умолчанию) или bar, thick — толщина, track — цвет дорожки
+func draw_progress(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
+    val = num(v, it, "value", 0)
+    if it.id != "" and v.nums.has(it.id)
+        val = v.nums[it.id]
+    val = max(0, min(100, val))
+    lk = prop(v, it, "look")
+    ac = color(u, prop(v, it, "accent"), u.accent)
+    tr = color(u, prop(v, it, "track"), ui.alpha_of(u.ink, 36))
+    if lk == "bar" or lk == "line"
+        th = ui.px(u, num(v, it, "thick", 8))
+        by = y + (h - th) / 2
+        ui.rbox(u, x, by, w, th, th / 2, tr)
+        if val > 0
+            ui.rbox(u, x, by, max(th, w * val / 100), th, th / 2, ac)
+        return
+    d = min(w, h)
+    th = ui.px(u, num(v, it, "thick", max(4, d / ui.px(u, 9))))
+    if prop(v, it, "thick") == ""
+        th = max(ui.px(u, 4), d / 9)
+    cx = x + w / 2.0
+    al = prop(v, it, "align")
+    if al == "left"
+        cx = x + d / 2.0
+    else if al == "right"
+        cx = x + w - d / 2.0
+    cy = y + h / 2.0
+    rr = (d - th) / 2.0
+    ui.arc(cx, cy, rr, 0.0, 1.0, th * 1.0, tr)
+    if val > 0
+        ui.arc(cx, cy, rr, 0.0, val / 100.0, th * 1.0, ac)
+    s = prop(v, it, "text")
+    if s == ""
+        s = "" + val + "%"
+    if s == "none"
+        return
+    f = ui.font_named(u, "heavy")
+    if prop(v, it, "font") != ""
+        f = ui.font_named(u, prop(v, it, "font"))
+    fs = d * 2 / 9
+    if prop(v, it, "size") != ""
+        fs = u.fs
+    tc = color(u, prop(v, it, "color"), u.ink)
+    if f >= 0
+        draw_font(f, round(cx) - text_width(f, s, fs) / 2, round(cy) - fs * 5 / 8, s, fs, tc)
+
+// круглый аватар: буквы из text (или картинка src), ring — кольцо вокруг, status: online / away / busy / offline — точка,
+// badge: значок в белом кружке (camera, edit ...)
+func draw_avatar(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
+    d = min(w, h)
+    ax = x + (w - d) / 2
+    al = prop(v, it, "align")
+    if al == "left"
+        ax = x
+    else if al == "right"
+        ax = x + w - d
+    ay = y + (h - d) / 2
+    inner = d
+    ri = prop(v, it, "ring")
+    if ri != "" and ri != "no" and ri != "none"
+        rw = max(ui.px(u, 2), d / 26)
+        ui.arc(ax + d / 2.0, ay + d / 2.0, (d - rw) / 2.0, 0.0, 1.0, rw * 1.0, color(u, ri, u.accent))
+        inner = d - 2 * rw - 2 * max(ui.px(u, 3), d / 22)
+    ix = ax + (d - inner) / 2
+    iy = ay + (d - inner) / 2
+    fill = color(u, prop(v, it, "backcolor"), ui.alpha_of(u.accent, 70))
+    draw_round(ix, iy, inner, inner, inner / 2, "all", fill)
+    if prop(v, it, "src") != ""
+        pic(u, v, prop(v, it, "src"), ix, iy, inner, inner, "fill")
+    else
+        // буквы: «Айгерим Нурланова» → «АН»
+        letters = ""
+        each word in split_words(prop(v, it, "text"))
+            if len(letters) < 2 and len(word) > 0
+                letters += upper(cut(word, 0, 0))
+        f = ui.font_named(u, "heavy")
+        fs = inner * 2 / 5
+        tc = color(u, prop(v, it, "color"), u.accent)
+        if letters != "" and f >= 0
+            draw_font(f, ix + (inner - text_width(f, letters, fs)) / 2, iy + inner / 2 - fs * 5 / 8, letters, fs, tc)
+    st = prop(v, it, "status")
+    if st != ""
+        sd = max(ui.px(u, 10), d / 6)
+        sc = rgb(34, 197, 94)
+        if st == "away"
+            sc = rgb(245, 158, 11)
+        else if st == "busy"
+            sc = rgb(239, 68, 68)
+        else if st == "offline"
+            sc = rgb(148, 163, 184)
+        sx = ax + d - sd - d / 14
+        sy = ay + d - sd - d / 14
+        draw_round(sx - ui.px(u, 2), sy - ui.px(u, 2), sd + ui.px(u, 4), sd + ui.px(u, 4), sd / 2 + ui.px(u, 2), "all", u.bg)
+        draw_round(sx, sy, sd, sd, sd / 2, "all", sc)
+    bd = prop(v, it, "badge")
+    if bd != ""
+        bs = max(ui.px(u, 18), d / 4)
+        bx = ax + d - bs
+        by = ay + d - bs
+        draw_round(bx, by, bs, bs, bs / 2, "all", rgb(255, 255, 255))
+        isz = bs * 3 / 5
+        ui.icon(bd, (bx + (bs - isz) / 2) * 1.0, (by + (bs - isz) / 2) * 1.0, isz * 1.0, rgb(30, 41, 59))
 
 func tap(v: TbsView, id: text, on: bool)
     if on
@@ -1730,12 +1986,54 @@ func draw_text_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: i
     k = it.kind
     s = prop(v, it, "text")
     if k == "chip"
-        bh = ui.px(u, 20)
-        bw = ui.style_w(u, s, "caption") + ui.px(u, 16)
-        by = y + (h - bh) / 2
         cc = color(u, prop(v, it, "color"), u.accent)
-        ui.rbox(u, x, by, bw, bh, bh / 2, color(u, prop(v, it, "backcolor"), ui.alpha_of(cc, 45)))
-        ui.styled_in(u, x + ui.px(u, 8), by, bh, s, "caption", cc)
+        ic = prop(v, it, "icon")
+        if prop(v, it, "size") == "" and prop(v, it, "height") == "" and ic == "" and prop(v, it, "font") == ""
+            bh = ui.px(u, 20)
+            bw = ui.style_w(u, s, "caption") + ui.px(u, 16)
+            by = y + (h - bh) / 2
+            ui.rbox(u, x, by, bw, bh, bh / 2, color(u, prop(v, it, "backcolor"), ui.alpha_of(cc, 45)))
+            ui.styled_in(u, x + ui.px(u, 8), by, bh, s, "caption", cc)
+            return
+        // крупная метка: size, height, icon, font
+        fs = ui.px(u, 12)
+        if prop(v, it, "size") != ""
+            fs = ui.px(u, num(v, it, "size", 12))
+        f = u.bold
+        if prop(v, it, "font") != "" and prop(v, it, "font") != "bold"
+            f = ui.font_named(u, prop(v, it, "font"))
+        bh = fs * 2
+        if prop(v, it, "height") != ""
+            bh = h
+        isz = fs * 5 / 4
+        gap = fs / 2
+        bw = text_width(f, s, fs) + bh
+        if ic != ""
+            bw += isz + gap
+        if prop(v, it, "width") != ""
+            bw = w
+        bw = min(w, bw)
+        by = y + (h - bh) / 2
+        al = prop(v, it, "align")
+        bx = x
+        if al == "center"
+            bx = x + (w - bw) / 2
+        else if al == "right"
+            bx = x + w - bw
+        r = bh / 2
+        if prop(v, it, "corner.radius") != ""
+            r = ui.px(u, num(v, it, "corner.radius", 10))
+        ui.rbox(u, bx, by, bw, bh, r, color(u, prop(v, it, "backcolor"), ui.alpha_of(cc, 45)))
+        tx = bx + bh / 2
+        if prop(v, it, "width") != ""
+            cw = text_width(f, s, fs)
+            if ic != ""
+                cw += isz + gap
+            tx = bx + (bw - cw) / 2
+        if ic != ""
+            ui.icon(ic, tx * 1.0, (by + (bh - isz) / 2) * 1.0, isz * 1.0, color(u, prop(v, it, "icon.color"), cc))
+            tx += isz + gap
+        draw_font(f, tx, by + (bh - fs * 5 / 4) / 2, s, fs, cc)
         return
     st = "body"
     f = u.font
@@ -1771,6 +2069,8 @@ func draw_text_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: i
     pad = 0
     if bg != "" or prop(v, it, "corner.color") != ""
         r = ui.px(u, num(v, it, "corner.radius", 8))
+        if prop(v, it, "shape") == "pill" or prop(v, it, "shape") == "circle"
+            r = min(w, h) / 2
         fill = color(u, bg, u.fieldbg)
         if bg == ""
             fill = u.bg
@@ -1847,14 +2147,26 @@ func draw_text_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: i
     tsc = rgba(0, 0, 0, 150)
     if tsh != "" and tsh != "yes"
         tsc = color(u, split_words(tsh)[len(split_words(tsh)) - 1], tsc)
+    ic = prop(v, it, "icon")
+    isz = size * 9 / 10
+    icw = 0
+    if ic != ""
+        icw = isz + size / 3
+    first = true
     each ln in lines
         tw = wide(f, ln, size, sp)
+        if first
+            tw += icw
         tx = x + pad
         if al == "center"
             tx = x + (w - tw) / 2
         else if al == "right"
             tx = x + w - tw - pad
         gy = ty + (lh - size * 5 / 4) / 2
+        if first and ic != ""
+            ui.icon(ic, tx * 1.0, (gy + (size * 5 / 4 - isz) / 2) * 1.0, isz * 1.0, color(u, prop(v, it, "icon.color"), c))
+            tx += icw
+        first = false
         if tsh != ""
             // тень у текста: text.shadow: yes (тёмная) или цвет
             so = max(1, size / 16)

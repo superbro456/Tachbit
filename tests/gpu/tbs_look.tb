@@ -1,0 +1,20 @@
+// красота разметки .tbs: значки, кольцо и полоска прогресса, аватар, кнопки-таблетки со стрелкой,
+// свет в карточке, рукописный и жирный шрифт, сглаженные края, диагональный градиент
+use ui
+use view
+
+func main()
+    try window_open(1280, 900, "tbs: кабинет")
+    u = ui.start()
+    v = view.file("examples/apps/lms_look/cabinet.tbs")
+    frames = 0
+    repeat while window_alive() and frames < 4
+        ui.frame(u)
+        clear_window(u.bg)
+        view.screen(u, v, "cabinet")
+        ui.end_frame(u)
+        frames += 1
+    if len(v.errors) > 0
+        print("ошибки разметки: " + len(v.errors))
+    else
+        print("кабинет нарисован")

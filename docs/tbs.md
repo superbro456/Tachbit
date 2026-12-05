@@ -86,7 +86,9 @@ screen main 4x7          // экран main: 4 столбца, 7 строк
 | `slider имя` | ползунок | `min`, `max`, `value` |
 | `pick имя` | выбор из списка | `items: Один \| Два \| Три`, `value: 1` (выбран второй) |
 | `tabs имя` | вкладки | `items`, `value` |
-| `card` | карточка-фон: вещи в её клетках отходят от краёв | `padding` |
+| `card` | карточка-фон: вещи в её клетках отходят от краёв | `padding`, `spot` |
+| `progress` | кольцо или полоска прогресса | `value: 64`, `look: ring` (так по умолчанию) или `bar`, `thick: 10` (толщина), `track` (цвет дорожки), `accent` (цвет заполнения), `text` (в середине кольца; `none` — без надписи) |
+| `avatar` | круглый аватар | `text` (буквы берутся из слов: «Айгерим Нурланова» → «АН»), `src` (картинка), `ring: accent` (кольцо вокруг), `status: online / away / busy / offline` (точка), `badge: camera` (значок в белом кружке) |
 | `line` | черта | |
 | `image` | картинка | `src`, `fit` |
 
@@ -110,7 +112,7 @@ screen main 4x7          // экран main: 4 столбца, 7 строк
 | `margin` | `margin` | отступ снаружи: `8` или `8 16` (сверху-снизу, слева-справа) |
 | `padding` | `padding` | отступ внутри (текст от краёв; у `card` — вещи от краёв карточки) |
 | `size` | `font-size` | размер букв |
-| `font` | `font-weight`, `font-family` | `regular`, `bold`, `rounded` (круглый, Nunito), `system` (шрифт Mac — SF), `serif` (с засечками), `mono` (код), `display` (заголовки), шрифт системы по имени (`Georgia`, `Arial`), файл `fonts/My.ttf`, список `Georgia, serif` — берётся первый, что нашёлся |
+| `font` | `font-weight`, `font-family` | `regular`, `bold`, `rounded` (круглый, Nunito), `heavy` (самый жирный круглый, Nunito ExtraBold), `script` (рукописный, Great Vibes), `system` (шрифт Mac — SF), `serif` (с засечками), `mono` (код), `display` (заголовки), шрифт системы по имени (`Georgia`, `Arial`), файл `fonts/My.ttf`, список `Georgia, serif` — берётся первый, что нашёлся |
 | `align` | `text-align` | `left`, `center`, `right` |
 | `spacing` | `letter-spacing` | разрядка между буквами |
 | `line.height` | `line-height` | высота строки: `1.5` или `150%` |
@@ -128,6 +130,11 @@ screen main 4x7          // экран main: 4 столбца, 7 строк
 | `look` | — | вид кнопки: `main`, `second`, `soft`, `ghost`, `danger` |
 | `accent` | `accent-color` | цветное у поля, ползунка, переключателя |
 | `style` | `class` | взять свойства из стиля |
+| `icon` | — | нарисованный значок перед надписью (у `btn`, `chip`, `text`, заголовков; у `icon` — вместо надписи): `arrow back up down play pause edit check close plus minus star fire camera exit user bell book clock calendar heart search home chat lock gear mic video menu dot` |
+| `icon.color` | — | свой цвет значка |
+| `arrow` | — | `yes` — у кнопки справа стрелка в тёмном кружке (как «Продолжить →») |
+| `shape` | `border-radius: 50%` | `pill` — круглые концы, `circle` — круг, `square` — острые углы |
+| `spot` | `radial-gradient` | у `card`: мягкое пятно света внутри карточки, цвет `rgba(...)`; `spot.at: top right` (ещё `top left`, `bottom right`, `bottom left`, `center`) |
 
 Цвета: имена темы — `accent ink dim red panel bg raised field line faint white black` (они сами меняются в светлой теме),
 имена из CSS — `green blue yellow orange purple pink gray transparent`, и `#ff8800`, `#f80`, `rgb(255, 136, 0)`.
@@ -179,7 +186,7 @@ style btn
 | `backdim: 30%` | — | экран, `card` | затемнить фон (текст поверх читается лучше) |
 | `blur: 18` | `backdrop-filter: blur(18px)` | любая вещь | размыть то, что под вещью: матовое стекло |
 | `backcolor: rgba(255, 255, 255, 0.12)` | так же | любая вещь | полупрозрачный цвет; ещё `#ffffff20` и `transparent` |
-| `backcolor: gradient(#3ad6c1, #6b5bff)` | `linear-gradient(...)` | экран, `card`, `btn` | градиент сверху вниз; `gradient(to right, a, b, c)` — слева направо, цветов сколько угодно |
+| `backcolor: gradient(#3ad6c1, #6b5bff)` | `linear-gradient(...)` | экран, `card`, `btn` | градиент сверху вниз; `gradient(to right, a, b, c)` — слева направо, `to bottom right` (`135deg`) и другие углы — по диагонали, цветов сколько угодно |
 | `glow: accent` | `box-shadow: 0 0 18px цвет` | любая вещь | цветное свечение вокруг |
 | `text.shadow: yes` | `text-shadow` | текст | тень у букв (`yes` — тёмная, или свой цвет) |
 | `transition: 200` | `transition` | любая вещь | `hover.*` цвета меняются плавно, а не сразу |
@@ -202,6 +209,15 @@ screen glass 3x4
 ```
 
 Весь пример — экран `glass` в `examples/apps/tbs_demo/app.tbs` (`TBS_PAGE=glass tb run examples/apps/tbs_demo/main.tb`).
+
+## Кнопки любой высоты
+
+Кнопка и поле по умолчанию высотой 36 точек. Если у вещи есть `height`, размер в скобках `(x, y, ш, в)` или крупный `size`,
+кнопка берёт всю высоту: `height: 58` — высокая строка списка, `shape: pill` — таблетка, `shape: circle` — круглая.
+
+Пример целого экрана в таком виде — кабинет ученика `examples/apps/lms_look/cabinet.tbs`
+(`tb run examples/apps/lms_look/main.tb`): аватар с кольцом, кнопки-таблетки со стрелкой, кольца прогресса,
+плитки разной формы, свет в тёмной карточке, рукописные заголовки.
 
 ## Стили
 

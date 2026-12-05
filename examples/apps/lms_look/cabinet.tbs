@@ -1,0 +1,277 @@
+// Кабинет ученика (как в LMS American Dream), только разметкой .tbs.
+// Логика — в main.tb. Места — в точках: (x, y, ширина, высота).
+
+style dark_btn from btn
+    backcolor: #1e293b
+    color: white
+    shape: pill
+    height: 42
+    size: 15
+    font: heavy
+
+style tab from btn
+    backcolor: rgba(255, 255, 255, 0.55)
+    color: #1e293b
+    shape: pill
+    height: 42
+    size: 14
+    font: heavy
+    corner.color: rgba(255, 255, 255, 0.7)
+
+screen cabinet 1x1
+    theme: solid
+    backcolor: gradient(to bottom right, #4b5563, #8b97a3, #b6d7de)
+
+    // ---- профиль ----
+    card profile (120, 80, 632, 226)
+        backcolor: #0f172a
+        corner.radius: 28
+        corner.width: 0
+        shadow: medium
+        spot: rgba(14, 116, 180, 0.55)
+        spot.at: top right
+    avatar me (146, 104, 108, 108)
+        text: Айгерим Нурланова
+        backcolor: #134e4a
+        color: #5eead4
+        ring: #0d9488
+        badge: camera
+    title (272, 118, 300, 40)
+        text: Айгерим
+        font: heavy
+        size: 28
+        color: white
+    text (272, 160, 240, 22)
+        text: Ученик · B1
+        icon: dot
+        icon.color: #22c55e
+        font: bold
+        size: 14
+        color: #94a3b8
+    chip streak (556, 106, 170, 32)
+        text: 12 дней подряд
+        icon: fire
+        icon.color: #fb923c
+        size: 13
+        color: #5eead4
+        backcolor: rgba(94, 234, 212, 0.14)
+        align: right
+    btn study (148, 238, 214, 50)
+        text: Продолжить учёбу
+        look: main
+        backcolor: #0d9488
+        color: white
+        shape: pill
+        arrow: yes
+        size: 14
+        font: heavy
+        glow: #0d9488
+    dark_btn profile_btn (372, 242, 126, 42)
+        text: Профиль
+        icon: edit
+    dark_btn quit (508, 242, 112, 42)
+        text: Выйти
+        icon: exit
+
+    // ---- мои цифры: плитки разной формы ----
+    card numbers (770, 80, 390, 226)
+        backcolor: #f6f7f5
+        corner.radius: 28
+        corner.width: 0
+        shadow: medium
+    caps (792, 98, 200, 24)
+        text: Мои цифры
+        color: #64748b
+    text (792, 128, 108, 154)
+        backcolor: #e0f2f1
+        corner.radius: 22
+    text (808, 140, 80, 56)
+        text: 7
+        font: heavy
+        size: 44
+        color: #0d9488
+    text (808, 200, 84, 70)
+        text: уроков за неделю
+        wrap: yes
+        font: bold
+        size: 14
+        color: #0f766e
+    progress score (912, 132, 108, 108)
+        value: 92
+        text: 92
+        accent: #7c3aed
+        track: #ede9fe
+        color: #4c1d95
+        thick: 10
+    text (912, 246, 108, 30)
+        text: балл за тесты
+        align: center
+        size: 13
+        font: bold
+        color: #475569
+    chip coins (1032, 130, 108, 64)
+        text: 340
+        icon: star
+        icon.color: #f59e0b
+        size: 20
+        font: heavy
+        height: 64
+        width: 108
+        align: center
+        color: #b45309
+        backcolor: #fef3c7
+    chip diploma (1032, 206, 108, 76)
+        text: A2
+        icon: check
+        size: 20
+        font: heavy
+        height: 76
+        width: 108
+        align: center
+        corner.radius: 22
+        color: #5eead4
+        backcolor: #1e293b
+
+    // ---- вкладки ----
+    btn tab_home (120, 324, 112, 42)
+        text: Кабинет
+        look: main
+        backcolor: #0d9488
+        color: white
+        shape: pill
+        height: 42
+        size: 14
+        font: heavy
+        glow: #0d9488
+    tab tab_courses (242, 324, 130, 42)
+        text: Мои курсы
+        icon: book
+    tab tab_teachers (382, 324, 120, 42)
+        text: Учителя
+        icon: user
+    tab tab_quiz (512, 324, 124, 42)
+        text: Квиз дня
+        icon: star
+
+    // ---- сегодня ----
+    text (120, 382, 240, 44)
+        text: Сегодня
+        font: script
+        size: 34
+        color: #0d9488
+        icon: fire
+        icon.color: #f97316
+    title (120, 426, 400, 44)
+        text: 2 урока · 1 ДЗ
+        font: heavy
+        size: 30
+        color: #1e293b
+
+    card plan (120, 486, 632, 300)
+        backcolor: #e2e8ec
+        corner.radius: 28
+        corner.width: 0
+        shadow: medium
+    heading (146, 504, 300, 36)
+        text: План на день
+        font: heavy
+        color: #1e293b
+    btn lesson (146, 552, 580, 58)
+        text: Урок 14 · Present Perfect
+        icon: play
+        icon.color: #0d9488
+        backcolor: white
+        color: #1e293b
+        corner.radius: 18
+        height: 58
+        align: left
+        font: heavy
+    chip (640, 566, 76, 30)
+        text: 10:00
+        size: 13
+        color: #475569
+        backcolor: #f1f5f9
+        align: right
+    btn homework (146, 620, 580, 58)
+        text: Домашнее задание: эссе
+        icon: edit
+        icon.color: #7c3aed
+        backcolor: white
+        color: #1e293b
+        corner.radius: 18
+        height: 58
+        align: left
+        font: heavy
+    chip (616, 634, 100, 30)
+        text: до 18:00
+        size: 13
+        color: #7c3aed
+        backcolor: #ede9fe
+        align: right
+    btn club (146, 688, 580, 58)
+        text: Разговорный клуб
+        icon: chat
+        icon.color: #ea580c
+        backcolor: white
+        color: #1e293b
+        corner.radius: 18
+        height: 58
+        align: left
+        font: heavy
+    chip (640, 702, 76, 30)
+        text: 19:00
+        size: 13
+        color: #ea580c
+        backcolor: #ffedd5
+        align: right
+
+    // ---- мой прогресс ----
+    card progress_card (770, 486, 390, 300)
+        backcolor: #0c1116
+        corner.radius: 28
+        corner.width: 0
+        shadow: medium
+        spot: rgba(13, 148, 136, 0.35)
+        spot.at: bottom left
+    text (792, 498, 300, 50)
+        text: Мой прогресс
+        font: script
+        size: 34
+        color: #5eead4
+    progress course (792, 566, 100, 100)
+        value: 64
+        accent: #5eead4
+        track: #262c35
+        color: white
+        thick: 10
+    text (912, 584, 230, 24)
+        text: Английский B1
+        font: heavy
+        size: 16
+        color: white
+    note (912, 610, 230, 20)
+        text: модуль 4 из 6
+        color: #94a3b8
+    progress course_bar (912, 640, 220, 16)
+        look: bar
+        value: 64
+        accent: #5eead4
+        track: #262c35
+    btn go (792, 708, 346, 52)
+        text: Продолжить курс
+        look: main
+        backcolor: gradient(to right, #0d9488, #14b8a6)
+        color: white
+        shape: pill
+        arrow: yes
+        size: 15
+        font: heavy
+        glow: #0d9488
+
+    icon help (1100, 820, 52, 52)
+        icon: chat
+        backcolor: white
+        color: #0d9488
+        shape: circle
+        height: 52
+        shadow: medium

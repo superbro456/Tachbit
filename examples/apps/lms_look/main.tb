@@ -1,0 +1,26 @@
+// Кабинет ученика из cabinet.tbs: тут только логика.
+// tb run examples/apps/lms_look/main.tb   (shot — сохранить кадр lms_look.png и выйти)
+use ui
+use view
+
+func main()
+    window_sharp()
+    try window_open(1280, 900, "Кабинет на .tbs")
+    u = ui.start()
+    v = view.file("examples/apps/lms_look/cabinet.tbs")
+    shot = len(args()) > 0 and args()[0] == "shot"
+    frames = 0
+    repeat while window_alive()
+        frames += 1
+        ui.frame(u)
+        clear_window(u.bg)
+        view.screen(u, v, "cabinet")
+        if view.pressed(v, "study") or view.pressed(v, "go")
+            print("продолжаем курс")
+        if view.pressed(v, "quit")
+            stop
+        ui.end_frame(u)
+        if shot and frames == 4
+            save_frame("lms_look.png")
+        if shot and frames > 4
+            stop
