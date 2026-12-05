@@ -28,6 +28,15 @@ uint64_t isq64(uint64_t n) {
     while ((r + 1ul) * (r + 1ul) <= n) r++;
     return r;
 }
+// цвет → линейная яркость i · (i + 2) и обратно — как tb_lin_of / tb_srgb_enc в runtime.h
+uint lin_of(uint i) { return i * (i + 2u); }
+uint srgb_enc(uint64_t v) {
+    uint64_t r = isq64(v + 1ul);
+    uint64_t lo = r > 0ul ? r - 1ul : 0ul;
+    if (lo > 255ul) lo = 255ul;
+    if (lo < 255ul && (lo + 1ul) * (lo + 3ul) - v < v - lo * (lo + 2ul)) lo++;
+    return uint(lo);
+}
 uint mip_lv(ivec4 t3, int k, inout int64_t w, inout int64_t h) {
     uint o = uint(t3.x);
     w = int64_t(uint(t3.y)); h = int64_t(uint(t3.z));
@@ -52,7 +61,7 @@ void bilin(ivec4 t3, int k, int64_t U, int64_t V, uint64_t wt, int64_t sc, inout
         uint64_t g = uint64_t((j & 1) != 0 ? fx : 256l - fx) * uint64_t((j >> 1) != 0 ? fy : 256l - fy) * wt;
         uint t = img.px[o + uint(yy) * uint(w) + uint(xx)];
         uint64_t a = uint64_t(t >> 24) * g;
-        s.x += a; s.y += uint64_t((t >> 16) & 255u) * a; s.z += uint64_t((t >> 8) & 255u) * a; s.w += uint64_t(t & 255u) * a;
+        s.x += a; s.y += uint64_t(lin_of((t >> 16) & 255u)) * a; s.z += uint64_t(lin_of((t >> 8) & 255u)) * a; s.w += uint64_t(lin_of(t & 255u)) * a;
     }
 }
 int64_t tex_at(int64_t a, int64_t b, int64_t c, int d, int64_t X, int64_t Y) {
@@ -98,7 +107,7 @@ bool tex_px(int r, uvec4 P, int d, ivec2 p, out uint tp) {
     }
     uint64_t tot = uint64_t(N) << 24, A = (s.x + tot / 2ul) / tot;
     if (A < 128ul) return false;
-    tp = uint(A << 24 | ((s.y + s.x / 2ul) / s.x) << 16 | ((s.z + s.x / 2ul) / s.x) << 8 | ((s.w + s.x / 2ul) / s.x));
+    tp = uint(A << 24) | srgb_enc((s.y + s.x / 2ul) / s.x) << 16 | srgb_enc((s.z + s.x / 2ul) / s.x) << 8 | srgb_enc((s.w + s.x / 2ul) / s.x);
     return true;
 }
 void main() {

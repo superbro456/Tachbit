@@ -71,6 +71,15 @@ static ulong tb_isq64(ulong n) {
     while ((r + 1UL) * (r + 1UL) <= n) r++;
     return r;
 }
+// цвет → линейная яркость i · (i + 2) и обратно — как tb_lin_of / tb_srgb_enc в runtime.h
+static uint tb_lin_of(uint i) { return i * (i + 2u); }
+static uint tb_srgb_enc(ulong v) {
+    ulong r = tb_isq64(v + 1UL);
+    ulong lo = r > 0UL ? r - 1UL : 0UL;
+    if (lo > 255UL) lo = 255UL;
+    if (lo < 255UL && (lo + 1UL) * (lo + 3UL) - v < v - lo * (lo + 2UL)) lo++;
+    return uint(lo);
+}
 static uint tb_mip_lv(int4 t3, int k, thread long &w, thread long &h) {
     uint o = uint(t3.x);
     w = long(uint(t3.y)); h = long(uint(t3.z));
@@ -95,7 +104,7 @@ static void tb_bilin(const device uint *img, int4 t3, int k, long U, long V, ulo
         ulong g = ulong((j & 1) != 0 ? fx : 256L - fx) * ulong((j >> 1) != 0 ? fy : 256L - fy) * wt;
         uint t = img[o + uint(yy) * uint(w) + uint(xx)];
         ulong a = ulong(t >> 24) * g;
-        s[0] += a; s[1] += ulong((t >> 16) & 255u) * a; s[2] += ulong((t >> 8) & 255u) * a; s[3] += ulong(t & 255u) * a;
+        s[0] += a; s[1] += ulong(tb_lin_of((t >> 16) & 255u)) * a; s[2] += ulong(tb_lin_of((t >> 8) & 255u)) * a; s[3] += ulong(tb_lin_of(t & 255u)) * a;
     }
 }
 static long tb_tex_at(long a, long b, long c, int d, long X, long Y) {
@@ -141,7 +150,7 @@ static bool tb_tex_px(const device uint *img, const device int4 *tex, int r, uin
     }
     ulong tot = ulong(N) << 24, A = (s[0] + tot / 2UL) / tot;
     if (A < 128UL) return false;
-    tp = uint(A << 24 | ((s[1] + s[0] / 2UL) / s[0]) << 16 | ((s[2] + s[0] / 2UL) / s[0]) << 8 | ((s[3] + s[0] / 2UL) / s[0]));
+    tp = uint(A << 24) | tb_srgb_enc((s[1] + s[0] / 2UL) / s[0]) << 16 | tb_srgb_enc((s[2] + s[0] / 2UL) / s[0]) << 8 | tb_srgb_enc((s[3] + s[0] / 2UL) / s[0]);
     return true;
 }
 fragment TbOut tb_fragt(TbV v [[stage_in]], const device uint *img [[buffer(1)]], const device uint4 *pl [[buffer(2)]],
