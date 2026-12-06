@@ -1,6 +1,6 @@
 // Tachbit Studio в разметке .tbs — тот же дизайн, что в main.tb: вкладки, три стеклянные карточки, слои.
 // Места — в точках, как у автора (окно 1120×700). Фон с параллаксом, матовое стекло под карточками,
-// блик сверху, живую волну и кольца нагрузки рисует studio.tb — разметка рисует вещи и текст.
+// живую волну и кольца нагрузки рисует studio.tb — разметка рисует вещи и текст.
 
 // стекло: белая заливка 0.07 (18 из 255) + цветной отлив 0.094 (24 из 255), сведённые в один градиент;
 // при наведении белая 0.125 и отлив 0.2, тень плотнее — как в draw_glass_card
@@ -21,13 +21,16 @@ style tab from btn
     color: #d2dceb
     corner.radius: 20
     align: left
+    size: 14
     font: regular
     animate: fade-in
     animate.time: 0.55s
 
+// текст: размер, шрифт, разрядка — всё здесь
 style label from text
-    size: 13
+    size: 12
     font: bold
+    spacing: 1.2
     animate: fade-in
     animate.time: 0.55s
 
@@ -39,6 +42,30 @@ style plate from card
     shadow: none
     padding: 0
 
+// пара шрифтов: крупное — округлый Nunito Bold, приборы и теги — моноширинный с разрядкой,
+// подписи — 13 и приглушённые; белый только у главного смысла
+style big from text
+    size: 34
+    font: rounded bold
+    color: white
+    animate: fade-in
+    animate.time: 0.55s
+
+style stat from text
+    size: 17
+    font: mono
+    spacing: 1
+    color: white
+    animate: fade-in
+    animate.time: 0.55s
+
+style muted from text
+    size: 13
+    font: regular
+    color: rgba(200, 215, 240, 0.59)
+    animate: fade-in
+    animate.time: 0.55s
+
 style layer from chip
     backcolor: rgba(255, 255, 255, 0)
     color: #f0f5ff
@@ -46,7 +73,8 @@ style layer from chip
     icon.color: #2fd1bf
     height: 16
     size: 14
-    font: regular
+    font: mono
+    spacing: 0.5
 
 screen studio 1x1
     theme: solid
@@ -71,10 +99,21 @@ screen studio 1x1
     label (96, 144)
         text: TACHBIT RENDER PIPELINE
         color: #6eebdc
-    label (96, 170)
+    big (96, 172, 560, 44)
         text: 16-Bit HDR + Fibonacci TAA
-        color: white
-        size: 28
+    // живые метрики между заголовком и волной
+    stat (96, 236, 120, 24)
+        text: 34-pt
+    muted (96, 262, 120, 16)
+        text: решётка Fibonacci
+    stat (236, 236, 120, 24)
+        text: RGBA16F
+    muted (236, 262, 120, 16)
+        text: буфер HDR
+    stat (376, 236, 120, 24)
+        text: 0 diff
+    muted (376, 262, 120, 16)
+        text: GPU = CPU
 
     // ---- правая карточка: кольца нагрузки (их рисует studio.tb) ----
     glass gpu (708, 116, 348, 340)
@@ -83,15 +122,21 @@ screen studio 1x1
     label (736, 144)
         text: GPU LOAD & BUDGET
         color: #c3a5ff
-    label (854, 291)
-        text: 0.57 ms
-        color: white
+    big (808, 272, 148, 44)
+        text: 0.57
+        size: 40
+        font: heavy
+        align: center
+    muted (808, 316, 148, 16)
+        text: ms / кадр
+        font: mono
+        align: center
 
     // ---- нижняя панель: слои композиции ----
     glass layers (64, 480, 992, 164)
         backcolor: gradient(135deg, rgba(136, 189, 255, 0.16), rgba(255, 255, 255, 0.07))
         hover.backcolor: gradient(135deg, rgba(122, 182, 255, 0.3), rgba(255, 255, 255, 0.125))
-    label (96, 508)
+    label (96, 504)
         text: АКТИВНЫЕ СЛОИ КОМПОЗИЦИИ
         color: #8cbeff
     plate (96, 548, 172, 64)

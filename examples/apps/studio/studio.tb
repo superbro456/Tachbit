@@ -1,6 +1,6 @@
 // Tachbit Studio: вещи и текст — в studio.tbs, здесь то, что разметка не умеет (как в main.tb):
 // фон с пятнами света и сеткой (с параллаксом за мышью), матовое стекло под карточками,
-// блик сверху карточек, живая волна и кольца нагрузки.
+// живая волна и кольца нагрузки.
 //   tb run examples/apps/studio/studio.tb
 use ui
 use view
@@ -22,7 +22,7 @@ func build_backdrop(w: int, h: int) gives tex: int
     draw_gradient(0, 0, w, h, 0, rgb(10, 14, 26), rgb(22, 16, 42), 145)
     count i from 0 to 17
         r = 260 - i * 12
-        a = 4 + i
+        a = 6 + i * 2                        // пятна света ярче, чтобы стекло было видно
         draw_circle(w * 22 / 100, h * 28 / 100, r, rgba(45, 195, 185, a))
         draw_circle(w * 78 / 100, h * 72 / 100, r * 115 / 100, rgba(125, 85, 245, a))
     gx = 48
@@ -53,6 +53,39 @@ func place(v: TbsView, id: text) gives x: int, y: int, w: int, h: int
                 w = it.ew
                 h = it.eh
 
+// высота волны в точке wx (как у автора: две синусоиды)
+func wave_at(wx: int, t: dec, k: dec) gives y: dec
+    y = (sin(wx / k * 0.018 + t * 2.6) * 28 + cos(wx / k * 0.04 - t * 1.4) * 14) * k
+
+// гладкая волна: заливка столбиками в 1 точку, каждый — градиент сверху вниз
+// (у линии ярче, к низу гаснет, как градиент под SVG-графиком), сверху сглаженная линия
+func draw_wave(x: int, base: int, w: int, bottom: int, t: dec, k: dec)
+    count wx from 0 to w - 1
+        top = base + round(wave_at(wx, t, k))
+        draw_gradient(x + wx, top, 1, bottom - top, 0, rgba(47, 209, 191, 95), rgba(47, 209, 191, 6), 180)
+    step = round(4 * k)
+    wx = 0
+    py = base + wave_at(0, t, k)
+    repeat while wx < w
+        nx = min(w, wx + step)
+        ny = base + wave_at(nx, t, k)
+        ui.smooth_line(x + wx * 1.0, py, x + nx * 1.0, ny, 2.0 * k, rgb(85, 245, 225))
+        wx = nx
+        py = ny
+
+// край стекла: сверху светлая тонкая кайма (свет падает сверху), к низу она гаснет, снизу тёмная
+func glass_edge(x: int, y: int, w: int, h: int, r: int)
+    lit = rgba(255, 255, 255, 60)
+    draw_rect(x + r, y, w - 2 * r, 1, lit)
+    draw_arc(x + r, y + r, r, 1, 270, 90, lit)
+    draw_arc(x + w - r, y + r, r, 1, 0, 90, lit)
+    draw_gradient(x, y + r, 1, h - 2 * r, 0, rgba(255, 255, 255, 40), rgba(255, 255, 255, 4), 180)
+    draw_gradient(x + w - 1, y + r, 1, h - 2 * r, 0, rgba(255, 255, 255, 40), rgba(255, 255, 255, 4), 180)
+    dark = rgba(0, 0, 0, 50)
+    draw_rect(x + r, y + h - 1, w - 2 * r, 1, dark)
+    draw_arc(x + r, y + h - r, r, 1, 180, 90, dark)
+    draw_arc(x + w - r, y + h - r, r, 1, 90, 90, dark)
+
 func over(mx: int, my: int, x: int, y: int, w: int, h: int)
     return mx >= x and mx <= x + w and my >= y and my <= y + h
 
@@ -68,7 +101,6 @@ func main()
     bg = -1
     frost = -1
     ids = ["navback", "wave", "gpu", "layers"]
-    hover = [0.2, 0.0, 0.0, 0.0]
     active_tab = -1
     pick = 0
     t = 0.0
@@ -122,37 +154,20 @@ func main()
         view.screen(u, v, "studio")
         if intro < 1.0
             group_begin(round(intro * 255))
-        // блик сверху карточек: 2 точки белого, ярче при наведении
-        count ci from 0 to 3
-            x, y, cw, ch = place(v, ids[ci])
-            if cw > 0
-                if ci > 0
-                    target = 0.0
-                    if over(mx, my, x, y, cw, ch)
-                        target = 1.0
-                    hover[ci] = lerp(hover[ci], target, ease)
-                r = 28 * s
-                if ci == 0
-                    r = 27 * s
-                clip_round(x, y, cw, ch, r)
-                draw_rect(x, y, cw, 2 * s, rgba(255, 255, 255, round(55 + hover[ci] * 45)))
-                clip_end()
         // живая волна внизу левой карточки
         c1_x, c1_y, c1_w, c1_h = place(v, "wave")
         if c1_w > 0
             clip_round(c1_x, c1_y, c1_w, c1_h, 28 * s)
-            prev_y = 0
-            wx = 0
-            repeat while wx < c1_w
-                sx = c1_x + wx
-                wave = sin(wx / k * 0.018 + t * 2.6) * 28 + cos(wx / k * 0.04 - t * 1.4) * 14
-                sy = c1_y + 235 * s + round(wave * k)
-                draw_line(sx, sy, sx, c1_y + c1_h, rgba(47, 209, 191, 26))
-                if wx > 0
-                    draw_line(sx - 2 * s, prev_y, sx, sy, rgb(85, 245, 225))
-                prev_y = sy
-                wx += 2 * s
+            draw_wave(c1_x, c1_y + 235 * s, c1_w, c1_y + c1_h, t, k)
             clip_end()
+        // светлый верхний край и тёмный нижний у каждой карточки
+        count ci from 0 to 3
+            x, y, cw, ch = place(v, ids[ci])
+            if cw > 0
+                r = 28 * s
+                if ci == 0
+                    r = 27 * s
+                glass_edge(x, y, cw, ch, r)
         // кольца нагрузки в правой карточке (0 — сверху, по часовой)
         c2_x, c2_y, c2_w, c2_h = place(v, "gpu")
         if c2_w > 0

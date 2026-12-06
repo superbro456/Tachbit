@@ -2,6 +2,8 @@
 // живая волна, кольца нагрузки, вкладки с наведением. Дизайн автора, исправлены только ошибки.
 //   tb run examples/apps/studio/main.tb
 
+use ui
+
 func clamp(v: dec, lo: dec, hi: dec) gives r: dec
     r = v
     if v < lo
@@ -11,6 +13,26 @@ func clamp(v: dec, lo: dec, hi: dec) gives r: dec
 
 func lerp(a: dec, b: dec, t: dec) gives r: dec
     r = a + (b - a) * t
+
+// высота волны в точке wx (как у автора: две синусоиды)
+func wave_at(wx: int, t: dec, k: dec) gives y: dec
+    y = (sin(wx / k * 0.018 + t * 2.6) * 28 + cos(wx / k * 0.04 - t * 1.4) * 14) * k
+
+// гладкая волна: заливка столбиками в 1 точку, каждый — градиент сверху вниз
+// (у линии ярче, к низу гаснет, как градиент под SVG-графиком), сверху сглаженная линия
+func draw_wave(x: int, base: int, w: int, bottom: int, t: dec, k: dec)
+    count wx from 0 to w - 1
+        top = base + round(wave_at(wx, t, k))
+        draw_gradient(x + wx, top, 1, bottom - top, 0, rgba(47, 209, 191, 95), rgba(47, 209, 191, 6), 180)
+    step = round(4 * k)
+    wx = 0
+    py = base + wave_at(0, t, k)
+    repeat while wx < w
+        nx = min(w, wx + step)
+        ny = base + wave_at(nx, t, k)
+        ui.smooth_line(x + wx * 1.0, py, x + nx * 1.0, ny, 2.0 * k, rgb(85, 245, 225))
+        wx = nx
+        py = ny
 
 // мышь над прямоугольником
 func over(mx: int, my: int, x: int, y: int, w: int, h: int)
@@ -44,14 +66,13 @@ func build_frost(bg: int, w: int, h: int) gives tex: int
     blur_rect(0, 0, w, h, 24)
     draw_into(-1)
 
-// карточка из стекла: тень, размытый фон под ней, светлая заливка, цветной отлив, блик сверху
+// карточка из стекла: тень, размытый фон под ней, светлая заливка, цветной отлив
 func draw_glass_card(frost: int, fx: int, fy: int, x: int, y: int, w: int, h: int, r: int, accent: list int, hover_t: dec)
     draw_shadow(x, y + 6, w, h, r, 28, rgba(5, 8, 18, round(75 + hover_t * 35)))
     clip_round(x, y, w, h, r)
     draw_image_turn(frost, fx, fy, 0, 1.06)
     draw_round(x, y, w, h, r, "all", rgba(255, 255, 255, round(18 + hover_t * 14)))
     draw_gradient(x, y, w, h, r, rgba(accent[0], accent[1], accent[2], round(24 + hover_t * 28)), rgba(15, 20, 35, 0), 135)
-    draw_rect(x, y, w, 2, rgba(255, 255, 255, round(55 + hover_t * 45)))
     clip_end()
 
 func main()
@@ -123,17 +144,7 @@ func main()
         clip_round(c1_x, c1_y, c1_w, c1_h, 28 * s)
         draw_text(c1_x + 32 * s, c1_y + 28 * s, "TACHBIT RENDER PIPELINE", 1 * s, rgb(110, 235, 220))
         draw_text(c1_x + 32 * s, c1_y + 54 * s, "16-Bit HDR + Fibonacci TAA", 2 * s, rgb(255, 255, 255))
-        prev_y = 0
-        wx = 0
-        repeat while wx < c1_w
-            sx = c1_x + wx
-            wave = sin(wx / k * 0.018 + t * 2.6) * 28 + cos(wx / k * 0.04 - t * 1.4) * 14
-            sy = c1_y + 235 * s + round(wave * k)
-            draw_line(sx, sy, sx, c1_y + c1_h, rgba(47, 209, 191, 26))
-            if wx > 0
-                draw_line(sx - 2 * s, prev_y, sx, sy, rgb(85, 245, 225))
-            prev_y = sy
-            wx += 2 * s
+        draw_wave(c1_x, c1_y + 235 * s, c1_w, c1_y + c1_h, t, k)   // гладкая заливка и линия
         clip_end()
 
         // ---- правая карточка: кольца нагрузки ----
