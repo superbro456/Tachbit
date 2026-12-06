@@ -11,9 +11,11 @@ layout(location = 3) flat in uvec4 vp;
 layout(set = 0, binding = 0) uniform Font { uvec4 f[161]; } font;
 layout(std430, set = 0, binding = 1) readonly buffer Img { uint px[]; } img;   // все картинки подряд
 layout(std430, set = 0, binding = 2) readonly buffer Pl { uvec4 pl[]; } planes;  // плоскости глубины 3D
+layout(std430, set = 0, binding = 8) readonly buffer Fr { uint fr[]; } frame;   // кадр RGBA16F (по две половинки в числе) — для шума в конце кадра
 layout(location = 0) out vec4 col;
 // скругление обрезки (clip_round): углы прямоугольника k срезаны по кругу радиуса kr; kr = 0 — нет (tb_kcov в runtime.h)
-layout(push_constant) uniform P { vec2 size; layout(offset = 16) ivec4 k; int kr; } pc;
+// hdr = 1 — кадр RGBA16F: градиент и тень считаются дробно (без ступенек 1/255), в конце кадра — шум (вид 0, m = 4)
+layout(push_constant) uniform P { vec2 size; layout(offset = 16) ivec4 k; int kr; int hdr; } pc;
 // сторона a→b треугольника: то же правило, что tb_tri_edge в runtime.h
 bool edge(ivec2 a, ivec2 b, ivec2 p) {
     int64_t ex = int64_t(b.x - a.x), ey = int64_t(b.y - a.y), e = ex * int64_t(32 * p.y + 16 - 2 * a.y) - ey * int64_t(32 * p.x + 16 - 2 * a.x);   // углы × 16 (доля точки), центр точки 16p + 8
@@ -61,6 +63,7 @@ uint cap_cov(ivec2 p, int cx16, int cy16, int W) {
     int v = clamp(W * 32 + 32 - int(isq(uint(dx * dx + dy * dy) * 16u)), 0, 64);
     return uint((v * 255 + 32) / 64);
 }
+vec3 fcol; float fa = -1.0;   // кадр RGBA16F: точный цвет (0…255) и прозрачность (0…255) градиента или тени; fa < 0 — нет
 uint fancy(ivec2 p, uint at, ivec2 o, inout uint c) {
     uvec4 P0 = planes.pl[at], P1 = planes.pl[at + 1u], P2 = planes.pl[at + 2u];
     if (o.x == 0) {
@@ -68,6 +71,15 @@ uint fancy(ivec2 p, uint at, ivec2 o, inout uint c) {
         uint t = uint(clamp(e >> 16, int64_t(0), int64_t(4096)));
         uint o2 = 0u;
         for (uint sh = 0u; sh <= 24u; sh += 8u) o2 |= ((((c >> sh) & 255u) * (4096u - t) + ((P2.y >> sh) & 255u) * t + 2048u) >> 12) << sh;
+        if (pc.hdr != 0) {
+            float tf = float(clamp(e, int64_t(0), int64_t(4096) << 16)) / 268435456.0;
+            vec4 c0 = vec4(uvec4((c >> 16) & 255u, (c >> 8) & 255u, c & 255u, c >> 24));
+            vec4 c1 = vec4(uvec4((P2.y >> 16) & 255u, (P2.y >> 8) & 255u, P2.y & 255u, P2.y >> 24));
+            vec4 m = mix(c0, c1, tf);
+            fcol = m.rgb;
+            fa = 255.0 - m.a;
+            if (P2.x != 0u) fa = fa * float(rrcov(p, ivec4(P1), int(P2.x))) / 255.0;
+        }
         c = o2;
         uint a = 255u - (o2 >> 24);
         if (P2.x != 0u) a = (a * rrcov(p, ivec4(P1), int(P2.x)) + 127u) / 255u;
@@ -89,6 +101,16 @@ uint fancy(ivec2 p, uint at, ivec2 o, inout uint c) {
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     uint m = vcm.y, k = m >> 30;
+    if (m == 4u) {   // конец кадра RGBA16F: в 8 бит экрана с шумом — ступенек на плавных переходах не видно
+        uint i = uint(p.y) * uint(pc.size.x) + uint(p.x);
+        vec2 rg = unpackHalf2x16(frame.fr[2u * i]), ba = unpackHalf2x16(frame.fr[2u * i + 1u]);
+        // шум 0.07…0.93 по месту (interleaved gradient noise): уже ровные k/255 остаются собой (половинка точна до ±0.07)
+        float n = 0.07 + 0.86 * fract(52.9829189 * fract(0.06711056 * float(p.x) + 0.00583715 * float(p.y)));
+        vec3 v = (floor(clamp(vec3(rg, ba.x), 0.0, 1.0) * 255.0 + n) + 0.25) / 255.0;
+        gl_FragDepth = 0.0;
+        col = vec4(v, 1.0);
+        return;
+    }
     float depth = 0.0;
     uint a = 255u;   // прямоугольник и круг: старший байт цвета — прозрачность (rgba)
     uint c = vcm.x;
@@ -110,7 +132,16 @@ void main() {
             int dx = 2 * i + 1, dy = 2 * j + 1;
             uint q = uint(dx * dx + dy * dy);
             if ((m & (1u << 29)) != 0u) a = (round_cov(q, int(m & 2047u)) * a + 127u) / 255u;
-            else a = shadow_a(q, int(m & 2047u), int((m >> 11) & 2047u), a);
+            else {
+                int r = int(m & 2047u), size = int((m >> 11) & 2047u);
+                if (pc.hdr != 0 && q > uint(4 * r * r) && q < uint(4 * (r + size) * (r + size))) {   // тень дробно: g — в 1/16 точки
+                    float g = clamp(float((r + size) * 128 - int(isq(q * 4096u))) / 8.0, 0.0, float(size * 16)), S = float(size * 16);
+                    fa = float(a) * g * g / (S * S);
+                    fcol = vec3(uvec3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u));
+                }
+                a = shadow_a(q, r, size, a);
+                if (fa > 0.0 && a == 0u) a = 1u;   // дробная тень ещё видна
+            }
         }
     } else if (k == 2u) {
         int s = int(m & 0x3FFFFFu), cx = (p.x - vo.x) / s, ry = (p.y - vo.y) / s;
@@ -133,6 +164,13 @@ void main() {
     gl_FragDepth = depth;
     // смешивание ONE, ONE_MINUS_SRC_ALPHA: свою часть цвета (c * a / 255) считаем здесь целыми числами,
     // тогда на любой видеокарте точка = своя часть + округлённая часть фона, как в tb_draw_image_a
+    if (pc.hdr != 0 && !(k == 0u && (m & 2u) != 0u)) {   // кадр RGBA16F: своя часть цвета без округления
+        float af = fa >= 0.0 ? fa : float(a);
+        if (fa >= 0.0 && pc.kr > 0) af = af * float(kcov(p)) / 255.0;
+        vec3 cf = fa >= 0.0 ? fcol : vec3(uvec3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u));
+        col = vec4(cf * (af / 65025.0), af / 255.0);
+        return;
+    }
     uvec3 kk = (uvec3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u) * a + 127u) / 255u;
     col = vec4(vec3(kk), float(a)) / 255.0;
 }
