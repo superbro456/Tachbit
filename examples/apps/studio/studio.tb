@@ -16,22 +16,26 @@ func clamp(v: dec, lo: dec, hi: dec) gives r: dec
 func lerp(a: dec, b: dec, t: dec) gives r: dec
     r = a + (b - a) * t
 
+// пятно света: мягкий круг в картинке 300×300 (тень draw_shadow без ограничений по размеру),
+// на экране растягивается — так пятно любого размера остаётся круглым и на Retina
+func make_glow(c: int) gives img: int
+    img = try image_new(300, 300)
+    draw_into(img)
+    draw_shadow(100, 100, 100, 100, 50, 100, c)
+    draw_into(-1)
+
 // фон рисуется живьём на видеокарте (16 бит), поэтому переходы плавные, без колец и ступенек:
-// градиент, два светящихся пятна (размытый круг draw_shadow), сетка. ox, oy — сдвиг параллакса.
+// градиент, два светящихся пятна (картинки из make_glow, растянутые), сетка. ox, oy — сдвиг параллакса.
 // t — время: пятна медленно плывут. grid = false — без сетки: так рисуется «матовое стекло» под карточками
-func draw_backdrop(w: int, h: int, ox: int, oy: int, grid: bool, t: dec)
+func draw_backdrop(g1: int, g2: int, w: int, h: int, ox: int, oy: int, grid: bool, t: dec)
     draw_gradient(0, 0, w, h, 0, rgb(10, 14, 26), rgb(22, 16, 42), 145)
     q = w / 1120.0
-    r1 = round(150 * q)
-    b1 = round(280 * q)
     x1 = w * 22 / 100 + ox + round(sin(t * 0.31) * 60 * q)     // пятна медленно плывут
     y1 = h * 28 / 100 + oy + round(cos(t * 0.23) * 40 * q)
-    draw_shadow(x1 - r1, y1 - r1, 2 * r1, 2 * r1, r1, b1, rgba(45, 195, 185, 100))
-    r2 = round(170 * q)
-    b2 = round(320 * q)
+    draw_image_turn(g1, x1, y1, 0, 2.3 * q)
     x2 = w * 78 / 100 + ox + round(cos(t * 0.27) * 70 * q)
     y2 = h * 72 / 100 + oy + round(sin(t * 0.19) * 45 * q)
-    draw_shadow(x2 - r2, y2 - r2, 2 * r2, 2 * r2, r2, b2, rgba(125, 85, 245, 110))
+    draw_image_turn(g2, x2, y2, 0, 2.5 * q)
     if grid
         step = round(48 * q)
         gx = step + ox % step
@@ -135,6 +139,8 @@ func tab_texts() gives heads: list text, stats: list text
 func main()
     window_sharp()
     try window_open(1120, 700, "Tachbit Studio — Visual Canvas")
+    g1 = try make_glow(rgba(45, 195, 185, 150))     // бирюзовое пятно
+    g2 = try make_glow(rgba(125, 85, 245, 160))     // фиолетовое
     u = ui.start()
     v = view.file("studio.tbs")
     k = window_scale()
@@ -174,7 +180,7 @@ func main()
         ox = round((mx - w / 2) * -0.025)
         oy = round((my - h / 2) * -0.025)
         clear_window(rgb(10, 14, 26))
-        draw_backdrop(w, h, ox, oy, false, t)       // true — с сеткой
+        draw_backdrop(g1, g2, w, h, ox, oy, false, t)       // true — с сеткой
         // наведение на карточки: плавно 0…1
         count ci from 0 to 3
             x, y, cw, ch = place(v, ids[ci])
@@ -190,7 +196,7 @@ func main()
                 if ci == 0
                     r = 27 * s
                 clip_round(x, y, cw, ch, r)
-                draw_backdrop(w, h, ox, oy, false, t)
+                draw_backdrop(g1, g2, w, h, ox, oy, false, t)
                 clip_end()
         // вкладки: нажатая становится выбранной, пилюля едет к ней, текст карточки меняется
         count ti from 0 to 3
