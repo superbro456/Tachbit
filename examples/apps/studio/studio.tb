@@ -98,25 +98,27 @@ func ic_wave(x: dec, y: dec, z: dec, c: int)
     count i from 1 to 12
         nx = x + z * i / 12.0
         ny = y + z / 2 - sin(i / 12.0 * 6.283) * z * 0.3
-        ui.smooth_line(px, py, nx, ny, z * 0.12, c)
+        ui.smooth_line(px, py, nx, ny, max(1.2, z / 10.0), c)
         px = nx
         py = ny
 
-// микросхема — видеокарта
+// микросхема — видеокарта: рамка и по две ножки с каждой стороны (на 16 точках больше не видно)
 func ic_chip(x: dec, y: dec, z: dec, c: int)
-    q = round(z * 0.22)
-    r = round(z * 0.56)
+    t = max(1.0, z / 11.0)
+    r = round(z * 0.6)
     bx = round(x + (z - r) / 2)
     by = round(y + (z - r) / 2)
-    draw_round(bx, by, r, r, round(z * 0.12), "all", c)
-    draw_round(bx + r / 4, by + r / 4, r / 2, r / 2, 2, "all", rgba(10, 14, 26, 200))
-    count i from 0 to 2
-        o = bx + r / 6 + i * r / 3
-        ui.smooth_line(o * 1.0, y + z * 0.06, o * 1.0, by * 1.0, z * 0.08, c)
-        ui.smooth_line(o * 1.0, (by + r) * 1.0, o * 1.0, y + z * 0.94, z * 0.08, c)
-        p2 = by + r / 6 + i * r / 3
-        ui.smooth_line(x + z * 0.06, p2 * 1.0, bx * 1.0, p2 * 1.0, z * 0.08, c)
-        ui.smooth_line((bx + r) * 1.0, p2 * 1.0, x + z * 0.94, p2 * 1.0, z * 0.08, c)
+    ui.smooth_line(bx * 1.0, by * 1.0, (bx + r) * 1.0, by * 1.0, t, c)
+    ui.smooth_line((bx + r) * 1.0, by * 1.0, (bx + r) * 1.0, (by + r) * 1.0, t, c)
+    ui.smooth_line((bx + r) * 1.0, (by + r) * 1.0, bx * 1.0, (by + r) * 1.0, t, c)
+    ui.smooth_line(bx * 1.0, (by + r) * 1.0, bx * 1.0, by * 1.0, t, c)
+    draw_rect(bx + r / 3, by + r / 3, r - 2 * (r / 3) + 1, r - 2 * (r / 3) + 1, c)
+    count i from 1 to 2
+        o = (bx + i * r / 3) * 1.0
+        ui.smooth_line(o, round(y) * 1.0, o, by * 1.0, t, c)
+        ui.smooth_line(o, (by + r) * 1.0, o, round(y + z) * 1.0, t, c)
+        ui.smooth_line(round(x) * 1.0, (by + i * r / 3) * 1.0, bx * 1.0, (by + i * r / 3) * 1.0, t, c)
+        ui.smooth_line((bx + r) * 1.0, (by + i * r / 3) * 1.0, round(x + z) * 1.0, (by + i * r / 3) * 1.0, t, c)
 
 // стопка слоёв — композиция
 func ic_stack(x: dec, y: dec, z: dec, c: int)
@@ -124,10 +126,10 @@ func ic_stack(x: dec, y: dec, z: dec, c: int)
         cy = y + z * (0.28 + i * 0.22)
         a = 255 - i * 70
         cc = rgba(bit_and(shift_right(c, 16), 255), bit_and(shift_right(c, 8), 255), bit_and(c, 255), a)
-        ui.smooth_line(x + z * 0.08, cy, x + z / 2, cy - z * 0.18, z * 0.1, cc)
-        ui.smooth_line(x + z / 2, cy - z * 0.18, x + z * 0.92, cy, z * 0.1, cc)
-        ui.smooth_line(x + z * 0.92, cy, x + z / 2, cy + z * 0.18, z * 0.1, cc)
-        ui.smooth_line(x + z / 2, cy + z * 0.18, x + z * 0.08, cy, z * 0.1, cc)
+        ui.smooth_line(x + z * 0.08, cy, x + z / 2, cy - z * 0.18, max(1.0, z / 12.0), cc)
+        ui.smooth_line(x + z / 2, cy - z * 0.18, x + z * 0.92, cy, max(1.0, z / 12.0), cc)
+        ui.smooth_line(x + z * 0.92, cy, x + z / 2, cy + z * 0.18, max(1.0, z / 12.0), cc)
+        ui.smooth_line(x + z / 2, cy + z * 0.18, x + z * 0.08, cy, max(1.0, z / 12.0), cc)
 
 // значок слоя по номеру: 0 RGBA16F, 1 Blur Pass, 2 Clip Mask, 3 SDF Shadows, 4 Aniso 16x
 func ic_layer(n: int, x: dec, y: dec, z: dec, on: bool)
@@ -164,9 +166,9 @@ func ic_layer(n: int, x: dec, y: dec, z: dec, on: bool)
         count i from 0 to 3
             fy = y + z * (0.15 + i * 0.25)
             half = z * (0.18 + i * 0.1)
-            ui.smooth_line(cx - half, fy, cx + half, fy, z * 0.08, c)
-        ui.smooth_line(cx - z * 0.18, y + z * 0.15, cx - z * 0.48, y + z * 0.9, z * 0.08, c)
-        ui.smooth_line(cx + z * 0.18, y + z * 0.15, cx + z * 0.48, y + z * 0.9, z * 0.08, c)
+            ui.smooth_line(cx - half, fy, cx + half, fy, max(1.0, z / 12.0), c)
+        ui.smooth_line(cx - z * 0.18, y + z * 0.15, cx - z * 0.48, y + z * 0.9, max(1.0, z / 12.0), c)
+        ui.smooth_line(cx + z * 0.18, y + z * 0.15, cx + z * 0.48, y + z * 0.9, max(1.0, z / 12.0), c)
 
 // число с двумя знаками после точки: 0.57
 func two(x: dec) gives res: text
@@ -201,7 +203,7 @@ func main()
     hover = [0.0, 0.0, 0.0, 0.0]
     heads, stats = tab_texts()
     tabs = ["Обзор движка", "Шейдеры GPU", "Сцена 3D", "Анимация"]
-    tab_icons = ["gear", "fire", "camera", "play"]       // те же, что у вкладок в studio.tbs
+    tab_icons = ["gear", "star", "camera", "play"]       // те же, что у вкладок в studio.tbs
     layers_on = [true, true, true, true, true]
     pick = 0
     active_tab = -1
@@ -303,7 +305,7 @@ func main()
             gap = fs / 2
             tw2 = text_width(u.bold, tabs[pick], fs) + isz + gap
             lx = round(pill_x) + (tw - tw2) / 2
-            ui.icon(tab_icons[pick], lx * 1.0, (ty + (th - isz) / 2) * 1.0, isz * 1.0, rgb(10, 15, 25))
+            ui.icon(tab_icons[pick], lx * 1.0, round(ty + (th - isz) / 2) * 1.0, isz * 1.0, rgb(10, 15, 25))
             draw_font(u.bold, lx + isz + gap, ty + (th - fs * 5 / 4) / 2, tabs[pick], fs, rgb(10, 15, 25))
         intro = clamp(t * 1.8, 0.0, 1.0)
         if intro < 1.0
@@ -346,8 +348,8 @@ func main()
             x, y, cw, ch = place(v, "lab" + li)
             if cw > 0
                 z = 16.0 * k
-                ix = x - 24.0 * k
-                iy = y + (ch - z) / 2
+                ix = round(x - 24.0 * k) * 1.0                     // на целую точку: линии не размываются
+                iy = round(y + (ch - z) / 2) * 1.0
                 if li == 0
                     ic_wave(ix, iy, z, lab_cols[0])
                 else if li == 1
@@ -358,7 +360,7 @@ func main()
             x, y, cw, ch = place(v, "l" + li)
             if cw > 0
                 z = 17.0 * k
-                ic_layer(li, x + 8.0 * k, y + (ch - z) / 2, z, layers_on[li])
+                ic_layer(li, round(x + 8.0 * k) * 1.0, round(y + (ch - z) / 2) * 1.0, z, layers_on[li])
         if intro < 1.0
             group_end()
         ui.end_frame(u)

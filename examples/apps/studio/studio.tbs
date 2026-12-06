@@ -93,7 +93,7 @@ screen studio 1x1
         icon: gear
     tab tab1 (430, 35, 127, 40)
         text: Шейдеры GPU
-        icon: fire
+        icon: star
     tab tab2 (563, 35, 127, 40)
         text: Сцена 3D
         icon: camera
