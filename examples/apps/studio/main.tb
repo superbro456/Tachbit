@@ -43,7 +43,7 @@ func over(mx: int, my: int, x: int, y: int, w: int, h: int)
 func make_glow(c: int) gives img: int
     img = try image_new(300, 300)
     draw_into(img)
-    draw_shadow(100, 100, 100, 100, 50, 100, c)
+    draw_shadow(140, 140, 20, 20, 10, 140, c)       // маленькое ядро и долгий спад — без заметного края
     draw_into(-1)
 
 // фон рисуется живьём на видеокарте (16 бит), поэтому переходы плавные, без колец и ступенек:
@@ -81,8 +81,8 @@ func draw_glass_card(g1: int, g2: int, sw: int, sh: int, fx: int, fy: int, x: in
 func main()
     window_sharp()
     try window_open(1120, 700, "Tachbit Studio — Visual Canvas")
-    g1 = try make_glow(rgba(45, 195, 185, 150))     // бирюзовое пятно
-    g2 = try make_glow(rgba(125, 85, 245, 160))     // фиолетовое
+    g1 = try make_glow(rgba(45, 195, 185, 190))     // бирюзовое пятно
+    g2 = try make_glow(rgba(125, 85, 245, 200))     // фиолетовое
     k = window_scale()                       // на Retina всё вдвое больше точек
     w = window_w()
     h = window_h()

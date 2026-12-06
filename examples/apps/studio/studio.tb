@@ -21,7 +21,7 @@ func lerp(a: dec, b: dec, t: dec) gives r: dec
 func make_glow(c: int) gives img: int
     img = try image_new(300, 300)
     draw_into(img)
-    draw_shadow(100, 100, 100, 100, 50, 100, c)
+    draw_shadow(140, 140, 20, 20, 10, 140, c)       // маленькое ядро и долгий спад — без заметного края
     draw_into(-1)
 
 // фон рисуется живьём на видеокарте (16 бит), поэтому переходы плавные, без колец и ступенек:
@@ -78,17 +78,19 @@ func draw_wave(x: int, base: int, w: int, bottom: int, t: dec, k: dec, amp: dec)
         py = ny
 
 // край стекла: сверху светлая тонкая кайма (свет падает сверху), к низу она гаснет, снизу тёмная
-func glass_edge(x: int, y: int, w: int, h: int, r: int)
+func glass_edge(x: int, y: int, w: int, h: int, r: int, t: int)
+    // t — толщина каймы в точках экрана (window_scale: на Retina 2), дуги углов идут по её середине
+    m = r - t / 2
     lit = rgba(255, 255, 255, 60)
-    draw_rect(x + r, y, w - 2 * r, 1, lit)
-    draw_arc(x + r, y + r, r, 1, 270, 90, lit)
-    draw_arc(x + w - r, y + r, r, 1, 0, 90, lit)
-    draw_gradient(x, y + r, 1, h - 2 * r, 0, rgba(255, 255, 255, 40), rgba(255, 255, 255, 4), 180)
-    draw_gradient(x + w - 1, y + r, 1, h - 2 * r, 0, rgba(255, 255, 255, 40), rgba(255, 255, 255, 4), 180)
+    draw_rect(x + r, y, w - 2 * r, t, lit)
+    draw_arc(x + r, y + r, m, t, 270, 90, lit)
+    draw_arc(x + w - r, y + r, m, t, 0, 90, lit)
+    draw_gradient(x, y + r, t, h - 2 * r, 0, rgba(255, 255, 255, 40), rgba(255, 255, 255, 4), 180)
+    draw_gradient(x + w - t, y + r, t, h - 2 * r, 0, rgba(255, 255, 255, 40), rgba(255, 255, 255, 4), 180)
     dark = rgba(0, 0, 0, 50)
-    draw_rect(x + r, y + h - 1, w - 2 * r, 1, dark)
-    draw_arc(x + r, y + h - r, r, 1, 180, 90, dark)
-    draw_arc(x + w - r, y + h - r, r, 1, 90, 90, dark)
+    draw_rect(x + r, y + h - t, w - 2 * r, t, dark)
+    draw_arc(x + r, y + h - r, m, t, 180, 90, dark)
+    draw_arc(x + w - r, y + h - r, m, t, 90, 90, dark)
 
 func over(mx: int, my: int, x: int, y: int, w: int, h: int)
     return mx >= x and mx <= x + w and my >= y and my <= y + h
@@ -105,7 +107,8 @@ func hex_rgb(c: int) gives res: text
 
 // значок name цвета c (op — прозрачность 0…1) в квадрате size×size; готовые запоминаются
 func icon_svg(cache: dict text Svg, name: text, x: int, y: int, size: int, c: int, op: dec)
-    key = name + "|" + c + "|" + round(op * 100)
+    op = round(op * 10) / 10.0              // шаг 0.1: при плавной анимации в памяти не больше 11 копий
+    key = name + "|" + c + "|" + round(op * 10)
     if not cache.has(key)
         src = read_file("icons/" + name + ".svg") else err
             return
@@ -139,8 +142,8 @@ func tab_texts() gives heads: list text, stats: list text
 func main()
     window_sharp()
     try window_open(1120, 700, "Tachbit Studio — Visual Canvas")
-    g1 = try make_glow(rgba(45, 195, 185, 150))     // бирюзовое пятно
-    g2 = try make_glow(rgba(125, 85, 245, 160))     // фиолетовое
+    g1 = try make_glow(rgba(45, 195, 185, 190))     // бирюзовое пятно
+    g2 = try make_glow(rgba(125, 85, 245, 200))     // фиолетовое
     u = ui.start()
     v = view.file("studio.tbs")
     k = window_scale()
@@ -188,6 +191,10 @@ func main()
             if cw > 0 and over(mx, my, x, y, cw, ch)
                 target = 1.0
             hover[ci] = lerp(hover[ci], target, ease)
+        // появление: первые полсекунды весь экран поверх фона проступает вместе (стекло, пилюля, .tbs, волна, кольца)
+        intro = clamp(t * 1.8, 0.0, 1.0)
+        if intro < 1.0
+            group_begin(round(intro * 255))
         // матовое стекло под каждой карточкой (места — из прошлого кадра)
         count ci from 0 to 3
             x, y, cw, ch = place(v, ids[ci])
@@ -254,9 +261,6 @@ func main()
             lx = round(pill_x) + (tw - tw2) / 2
             icon_svg(icons, tab_icons[pick], lx, ty + (th - isz) / 2, isz, rgb(10, 15, 25), 1.0)
             draw_font(u.bold, lx + isz + gap, ty + (th - fs * 5 / 4) / 2, tabs[pick], fs, rgb(10, 15, 25))
-        intro = clamp(t * 1.8, 0.0, 1.0)
-        if intro < 1.0
-            group_begin(round(intro * 255))
         // живая волна: под мышью выше и быстрее
         c1_x, c1_y, c1_w, c1_h = place(v, "wave")
         if c1_w > 0
@@ -278,7 +282,7 @@ func main()
                 r = 28 * s
                 if ci == 0
                     r = 27 * s
-                glass_edge(x, y, cw, ch, r)
+                glass_edge(x, y, cw, ch, r, s)
         // кольца нагрузки: внешнее — время кадра, внутреннее дышит; под мышью кольца толще
         c2_x, c2_y, c2_w, c2_h = place(v, "gpu")
         if c2_w > 0
