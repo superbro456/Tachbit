@@ -84,6 +84,13 @@ func main()
     lamp = mesh_new()
     box(lamp, -0.12, 0.0, -0.12, 0.12, 0.35, 0.12, rgb(255, 190, 110))
     mesh_glow(lamp, 1.0)
+    // фото за студией: грузим один раз, под размер окна масштабируем «как cover» (только когда окно меняется)
+    photo = try load_image("back.jpg")
+    bg = 0
+    bgw = 0
+    bgh = 0
+    bx = 0
+    by = 0
     sc = mood.start("закат")
     shadows(30)
     hist = list dec
@@ -123,14 +130,23 @@ func main()
         // вокруг окна сцены — тёмный фон редактора (3D видно только в окне)
         W = window_w()
         H = window_h()
+        if W != bgw or H != bgh
+            s = max(W * 1.0 / image_w(photo), H * 1.0 / image_h(photo))
+            iw = round(image_w(photo) * s + 0.5)
+            ih = round(image_h(photo) * s + 0.5)
+            bg = try image_scaled(photo, iw, ih)
+            bx = (W - iw) / 2
+            by = (H - ih) / 2
+            bgw = W
+            bgh = H
         if vw > 0
-            backdrop(0, 0, W, vy, W, H)
-            backdrop(0, vy + vh, W, H - vy - vh, W, H)
-            backdrop(0, vy, vx, vh, W, H)
-            backdrop(vx + vw, vy, W - vx - vw, vh, W, H)
-            corners(vx, vy, vw, vh, round(18 * k), W, H)
+            backdrop(bg, bx, by, 0, 0, W, vy)
+            backdrop(bg, bx, by, 0, vy + vh, W, H - vy - vh)
+            backdrop(bg, bx, by, 0, vy, vx, vh)
+            backdrop(bg, bx, by, vx + vw, vy, W - vx - vw, vh)
+            corners(bg, bx, by, vx, vy, vw, vh, round(18 * k))
         else
-            backdrop(0, 0, W, H, W, H)
+            backdrop(bg, bx, by, 0, 0, W, H)
         view.screen(u, v, "studio")
         if vw > 0
             overlay(u, vx, vy, vw, vh, k, mono, hist, ang)
@@ -155,30 +171,23 @@ func main()
     each e in v.errors
         print(e)
 
-// закрыть углы окна сцены фоном: снаружи скругления — фон, внутри — 3D
-func corners(x: int, y: int, w: int, h: int, r: int, W: int, H: int)
-    clip_rect(x, y, w, h)
+// закрыть углы окна сцены фоном: снаружи скругления — фото, внутри — 3D.
+// По строчке: полоска от края до дуги (пиксель берём, если дуга закрывает его больше чем наполовину)
+func corners(img: int, ix: int, iy: int, x: int, y: int, w: int, h: int, r: int)
     count q from 0 to 3
-        cx = x
-        cy = y
-        if q % 2 == 1
-            cx = x + w - r
-        if q >= 2
-            cy = y + h - r
-        c = bg_at(cx + r / 2, cy + r / 2, W, H)
         count j from 0 to r - 1
-            count i from 0 to r - 1
-                ox = i + 0.5
-                oy = j + 0.5
-                if q % 2 == 0
-                    ox = r - ox
-                if q < 2
-                    oy = r - oy
-                d = sqrt(ox * ox + oy * oy) - r
-                if d > -1.0
-                    al = min(1.0, d + 1.0)
-                    draw_rect(cx + i, cy + j, 1, 1, rgba(bit_and(shift_right(c, 16), 255), bit_and(shift_right(c, 8), 255), bit_and(c, 255), round(255 * al)))
-    clip_end()
+            oy = r - j - 0.5
+            // ширина «снаружи дуги» в этой строке
+            n = round(r - sqrt(max(0.0, r * r - oy * oy)) + 0.5)
+            if n <= 0
+                skip
+            ry = y + j
+            if q >= 2
+                ry = y + h - 1 - j
+            rx = x
+            if q % 2 == 1
+                rx = x + w - n
+            backdrop(img, ix, iy, rx, ry, n, 1)
 
 // поверх 3D: цифры кадра слева сверху, оси справа сверху
 func overlay(u: Ui, x: int, y: int, w: int, h: int, k: dec, mono: int, hist: list dec, ang: dec)
@@ -284,20 +293,11 @@ func drop_first_t(xs: list text) gives r: list text
     count i from 1 to len(xs) - 1
         r.add(xs[i])
 
-// фон редактора: тёмный фиолетовый слева сверху → глубокий синий справа снизу (как linear-gradient(135deg) в CSS)
-func backdrop(x: int, y: int, w: int, h: int, W: int, H: int)
+// фон редактора: её фото (закат) под лёгкой фиолетово-синей дымкой, только в полосе (x, y, w, h)
+func backdrop(img: int, ix: int, iy: int, x: int, y: int, w: int, h: int)
     if w <= 0 or h <= 0
         return
     clip_rect(x, y, w, h)
-    draw_gradient(0, 0, W, H, 0, rgb(30, 20, 84), rgb(8, 24, 62), 135.0)
-    draw_shadow(W / 5, H / 3, 10, 10, 120, 130, rgba(120, 90, 255, 70))
-    draw_shadow(W * 4 / 5, H * 2 / 3, 10, 10, 120, 130, rgba(40, 160, 255, 60))
+    draw_image(img, ix, iy)
+    draw_rect(x, y, w, h, rgba(22, 14, 70, 70))
     clip_end()
-
-// цвет того же фона в точке (x, y): для углов окна сцены
-func bg_at(x: int, y: int, W: int, H: int)
-    t = (x + y) * 1.0 / (W + H)
-    r = round(30.0 + (8.0 - 30.0) * t)
-    g = round(20.0 + (24.0 - 20.0) * t)
-    b = round(84.0 + (62.0 - 84.0) * t)
-    return rgb(r, g, b)
