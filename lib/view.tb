@@ -16,6 +16,7 @@
 //
 //   // app.tb
 //   use ui
+use svg
 //   use view
 //   func main()
 //       window_sharp()
@@ -194,6 +195,28 @@ modpub func show_item(v: TbsView, id: text, on: bool)
         put_prop(v, id, "visible", "yes")
     else
         put_prop(v, id, "visible", "no")
+
+// где вещь id нарисована в последнем кадре, в настоящих точках (у карточки — её тело):
+// сюда программа рисует своё — 3D, график, шкалу времени. Не нарисована — w = 0
+modpub func rect_of(v: TbsView, id: text) gives x: int, y: int, w: int, h: int
+    x = 0
+    y = 0
+    w = 0
+    h = 0
+    each s in v.screens
+        each it in s.items
+            if it.id == id and it.shown
+                if it.kind == "card" and it.kw > 0
+                    x = it.kx
+                    y = it.ky
+                    w = it.kw
+                    h = it.kh
+                else
+                    x = it.ex
+                    y = it.ey
+                    w = it.ew
+                    h = it.eh
+                return
 
 modpub func put_number(v: TbsView, id: text, n: int)
     v.nums[id] = n
@@ -406,13 +429,13 @@ func item(v: TbsView, s: TbsScreen, body: text, ind: int, n: int)
     return len(s.items) - 1
 
 func known(k: text)
-    each w in ["title", "heading", "subtitle", "text", "note", "caps", "code", "chip", "btn", "link", "icon", "field", "area", "switch", "check", "slider", "pick", "tabs", "card", "line", "image", "progress", "avatar"]
+    each w in ["title", "heading", "subtitle", "text", "note", "caps", "code", "chip", "btn", "link", "icon", "field", "area", "switch", "check", "slider", "pick", "tabs", "card", "line", "image", "progress", "avatar", "tree"]
         if w == k
             return true
     return false
 
 func needs_id(k: text)
-    each w in ["btn", "link", "icon", "field", "area", "switch", "check", "slider", "pick", "tabs"]
+    each w in ["btn", "link", "icon", "field", "area", "switch", "check", "slider", "pick", "tabs", "tree"]
         if w == k
             return true
     return false
@@ -2143,6 +2166,34 @@ func draw_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
             v.nums[id] = ui.choose(u, "tbs:" + id, x, cy, w, ch, names, v.nums[id])
         else
             v.nums[id] = ui.tabs_at(u, x, cy, w, ch, names, v.nums[id])
+    else if k == "tree"
+        // items: Сцена | > [folder] Объекты | >> [cube] Вышка 1 — каждый > глубже, [вид цвет] — значок
+        names = list text
+        levels = list int
+        kinds = list text
+        cols = list int
+        each p in split(prop(v, it, "items"), "|")
+            q = trim(p)
+            lv = 0
+            repeat while starts_with(q, ">")
+                lv += 1
+                q = trim(cut(q, 1, len(q) - 1))
+            kd = ""
+            kc = -1
+            if starts_with(q, "[") and find(q, "]") > 0
+                tag = split_words(trim(cut(q, 1, find(q, "]") - 1)))
+                if len(tag) > 0
+                    kd = tag[0]
+                if len(tag) > 1
+                    kc = color(u, tag[1], -1)
+                q = trim(cut(q, find(q, "]") + 1, len(q) - 1))
+            names.add(q)
+            levels.add(lv)
+            kinds.add(kd)
+            cols.add(kc)
+        if not v.nums.has(id)
+            v.nums[id] = num(v, it, "value", 0)
+        v.nums[id] = ui.tree(u, "tbs:" + id, x, y, w, h, names, levels, kinds, cols, v.nums[id])
     else if k == "line"
         draw_rect(x, y + h / 2, w, max(1, round(u.k)), u.line)
     restore(u, kept)
@@ -2158,6 +2209,24 @@ func draw_image_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: 
     if sh == "circle" or sh == "round" or sh == "pill"
         r = 100000
     pic(u, v, path, x, y, w, h, prop(v, it, "fit"), r)
+
+// рисунок .svg по пути (от программы или от папки файла .tbs) размером w × h: номер картинки, −1 — нет такого
+func svg_id(v: TbsView, path: text, w: int, h: int)
+    key = "svg|" + path + "|" + w + "x" + h
+    if not v.imgs.has(key)
+        v.imgs[key] = -1
+        full = path
+        if not file_exists(full) and v.path != ""
+            parts = split(v.path, "/")
+            full = ""
+            count i from 0 to len(parts) - 2
+                full += parts[i] + "/"
+            full += path
+        if file_exists(full)
+            sv = svg.load(full) else err
+                return -1
+            v.imgs[key] = svg.image(sv, w, h)
+    return v.imgs[key]
 
 // номер картинки по пути (от программы или от папки файла .tbs); −1 — нет такой
 func image_id(v: TbsView, path: text)
@@ -2182,6 +2251,13 @@ func image_id(v: TbsView, path: text)
 // cover — заполнить всё место, края картинки уходят за место (для фона экрана), center — как есть, по центру
 // r — скругление углов видимой части (0 — без); cover всегда обрезан местом
 func pic(u: Ui, v: TbsView, path: text, x: int, y: int, w: int, h: int, fit: text, r: int)
+    if ends_with(lower(path), ".svg")
+        k = svg_id(v, path, w, h)
+        if k < 0
+            ui.txt(u, x, y, "нет картинки " + path, u.red)
+            return
+        draw_image_alpha(k, x, y)
+        return
     img = image_id(v, path)
     if img < 0
         ui.txt(u, x, y, "нет картинки " + path, u.red)

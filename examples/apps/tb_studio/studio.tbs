@@ -1,0 +1,187 @@
+// Tachbit Studio: редактор сцены. Разметка и вид — здесь, 3D-остров, график кадра и шкала времени рисует main.tb
+// в места, которые отдаёт view.rect_of (viewport, tl, chart). Названия новых вещей (tree, rect_of) временные.
+
+style panel
+    backcolor: rgba(34, 36, 92, 0.55)
+    corner.radius: 16
+    corner.color: rgba(160, 150, 255, 0.22)
+    shine: yes
+    blur: 18
+    shadow: 0 14 34 rgba(4, 2, 30, 0.55)
+    padding: 14
+
+screen studio 5x14
+    theme: solid
+    backcolor: transparent
+    cols: 64 280 * 120 196
+    rows: 56 48 * * * * * * * * * * 34 140
+    pad: 14
+    gap: 12
+    card bar (A1:E1)
+        style: panel
+        corner.radius: 14
+        padding: 10
+    image logo (A1)
+        src: logo.svg
+    text name (B1)
+        text: Tachbit Studio
+        font: display
+        size: 17
+        color: #eef1f8
+    tabs main (C1)
+        items: Сцена | Инструменты | Свет | Шейдеры | Экспорт
+        value: 0
+        corner.style: line
+        accent: #8b7bff
+    icon bell (D1)
+        icon: bell
+        backcolor: transparent
+        color: #aab6ff
+    icon gear (E1)
+        icon: gear
+        backcolor: transparent
+        color: #aab6ff
+    tabs mode (C2)
+        items: Модели | Свет | Шейдеры | TAA | HDR
+        value: 1
+        corner.radius: 12
+        accent: #8b7bff
+        backcolor: rgba(34, 36, 92, 0.55)
+    card rail (A3:A14)
+        style: panel
+        padding: 8
+    icon r0 (A3)
+        icon: home
+        backcolor: transparent
+        icon.color: #44d4ff
+    icon r1 (A4)
+        icon: book
+        backcolor: transparent
+        icon.color: #aab6ff
+    icon r2 (A5)
+        icon: star
+        backcolor: transparent
+        icon.color: #aab6ff
+    icon r3 (A6)
+        icon: camera
+        backcolor: transparent
+        icon.color: #aab6ff
+    icon r4 (A7)
+        icon: user
+        backcolor: transparent
+        icon.color: #aab6ff
+    icon r5 (A8)
+        icon: video
+        backcolor: transparent
+        icon.color: #aab6ff
+    icon r6 (A9)
+        icon: mic
+        backcolor: transparent
+        icon.color: #aab6ff
+    icon r7 (A10)
+        icon: search
+        backcolor: transparent
+        icon.color: #aab6ff
+    icon r8 (A11)
+        icon: settings
+        backcolor: transparent
+        icon.color: #aab6ff
+    card hier (B3:B12)
+        style: panel
+    heading htitle (B3)
+        text: Иерархия
+        size: 15
+    tree scene (B4:B12)
+        items: [scene] Сцена | > [folder #5b8cff] Остров | >> [cube] Дом | >> [cube] Мостик | >> [folder #44d4ff] Деревья | >>> [cube] Дуб 1 | >>> [cube] Дуб 2 | >>> [cube] Сосна | > [folder #ff6b6b] Свет | >> [light] Солнце | >> [light #ff9a4d] Фонарь у двери | > [camera] Камера | > [folder #c08bff] Звуки | >> [file] прибой.wav | >> [file] ветер.wav | > [folder #ffb648] Шейдеры | >> [file] вода.tb | >> [file] закат.tb
+        value: 2
+        accent: #8b7bff
+    card viewport (C3:C12)
+        backcolor: transparent
+        corner.radius: 18
+        corner.color: rgba(255, 255, 255, 0.14)
+        shadow: none
+        padding: 0
+    card insp (D3:E12)
+        style: panel
+    heading ititle (D3:E3)
+        text: Инспектор: Дом
+        size: 15
+    note (D4)
+        text: Имя
+    field iname (E4)
+        value: Дом у маяка
+        corner.radius: 10
+        backcolor: rgba(12, 14, 48, 0.6)
+        corner.color: rgba(160, 150, 255, 0.25)
+    note (D5)
+        text: Солнце
+    slider sun (E5)
+        min: 0
+        max: 100
+        value: 70
+        accent: #ffb648
+    note (D6)
+        text: Тени
+    slider shade (E6)
+        min: 0
+        max: 100
+        value: 82
+        accent: #8b7bff
+    note (D7)
+        text: Туман
+    slider fog (E7)
+        min: 0
+        max: 100
+        value: 35
+        accent: #44d4ff
+    note (D8)
+        text: Углы
+    tabs look (E8)
+        items: Острая | Таблетка
+        value: 1
+        look: pills
+        corner.radius: 14
+        accent: #8b7bff
+    switch taa (D9:E9)
+        text: TAA Фибоначчи 34
+        on: yes
+        accent: #44d4ff
+    switch hdr (D10:E10)
+        text: HDR 16 бит
+        on: yes
+        accent: #8b7bff
+    btn build (D11:E11)
+        text: Собрать сцену
+        look: main
+        backcolor: gradient(to right, #44d4ff, #8b7bff)
+        color: #ffffff
+        glow: rgba(110, 140, 255, 0.6)
+        shine: yes
+        corner.radius: 12
+    btn export (D12:E12)
+        text: Экспорт .tbw
+        backcolor: rgba(60, 64, 140, 0.45)
+        corner.color: rgba(140, 200, 255, 0.45)
+        color: #d8e4ff
+        shine: yes
+        corner.radius: 12
+    card cons (B13:B14)
+        style: panel
+    caps (B13)
+        text: Консоль
+    code log (B14)
+        text: ...
+        backcolor: rgba(10, 12, 40, 0.55)
+        color: #9fe8ff
+    card tlc (C13:C14)
+        style: panel
+    caps (C13)
+        text: Шкала времени анимации
+    note tl (C14)
+        text:  
+    card chc (D13:E14)
+        style: panel
+    caps (D13:E13)
+        text: График кадра
+    note chart (D14:E14)
+        text:  

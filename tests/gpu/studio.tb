@@ -1,0 +1,38 @@
+// Tachbit Studio (examples/apps/tb_studio): дерево (tree), картинка .svg в .tbs, view.rect_of,
+// 3D в своей рамке (scene_rect) и размытие blur_rect на видеокарте — видеокарта = процессор
+use ui
+use view
+
+func main()
+    try window_open(1100, 760, "tbs: студия")
+    u = ui.start()
+    v = view.file("examples/apps/tb_studio/studio.tbs")
+    cube = mesh_new()
+    mesh_add(cube, -1.0, 0.0, -1.0, 1.0, 0.0, -1.0, 0.0, 1.5, 0.0, rgb(120, 200, 255))
+    mesh_add(cube, 1.0, 0.0, -1.0, 1.0, 0.0, 1.0, 0.0, 1.5, 0.0, rgb(150, 120, 255))
+    mesh_add(cube, 1.0, 0.0, 1.0, -1.0, 0.0, 1.0, 0.0, 1.5, 0.0, rgb(90, 140, 255))
+    mesh_add(cube, -1.0, 0.0, 1.0, -1.0, 0.0, -1.0, 0.0, 1.5, 0.0, rgb(200, 160, 255))
+    frames = 0
+    repeat while window_alive() and frames < 4
+        ui.frame(u)
+        clear_window(rgb(20, 16, 60))
+        vx, vy, vw, vh = view.rect_of(v, "viewport")
+        scene_rect(vx, vy, vw, vh)
+        camera(3.0, 2.0, 4.0, 0.0, 0.6, 0.0)
+        draw_mesh(cube, 0.0, 0.0, 0.0, frames * 15.0)
+        // полосы под стеклом: размытие должно сделать их мягкими одинаково на видеокарте и процессоре
+        count i from 0 to 9
+            draw_rect(20 + i * 40, 600, 20, 140, rgb(255 - i * 20, 80 + i * 15, 200))
+        draw_circle(200, 660, 50, rgb(255, 220, 120))
+        blur_rect(40, 620, 320, 110, 6)
+        blur_rect(250, 600, 120, 60, 13)
+        view.screen(u, v, "studio")
+        ui.end_frame(u)
+        frames += 1
+    scene_rect(0, 0, 0, 0)
+    if len(v.errors) > 0
+        print("ошибки разметки: " + len(v.errors))
+        each e in v.errors
+            print(e)
+    else
+        print("студия нарисована")

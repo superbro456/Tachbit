@@ -141,6 +141,7 @@ obj Ui
     mark_c: int          // цвет отметки галочки (mark.color), −1 — on_accent
     track_c: int         // цвет пустой дорожки (track), −1 — как задумано
     flat: bool           // true — заливки ровные, без перелива и блика (в .tbs flat: yes)
+    tree_open: dict text bool // дерево: какие ветки свёрнуты (id/номер → false)
     tab_look: text       // вид вкладок: "" — плашка едет под выбранной, "pills" — отдельные таблетки, "outline" — рамка едет
     marks: dict text int // готовые гладкие значки (ui.mark): имя|размер|толщина|цвет → картинка
     busy_ms: int         // когда что-то происходило последний раз (мышь, клавиши, анимация)
@@ -360,7 +361,7 @@ modpub func dark(u: Ui)
 modpub func gold(u: Ui, n: int)
     return max(1, round(u.fs * pow(1.6180339887, n * 1.0)))
 
-// гладкий значок из линий: check ✓, cross ×, plus +, chevron ▾, left ←, right →, dots ⋯, minus −.
+// гладкий значок из линий: check ✓, cross ×, plus +, chevron ▾, chev_r ▸, left ←, right →, dots ⋯, minus −, cube.
 // Рисуется как SVG (точное покрытие каждой точки, круглые концы и изгибы) один раз на размер и цвет.
 // x, y — левый верхний угол квадрата size; w — толщина линии в настоящих точках
 modpub func mark(u: Ui, name: text, x: int, y: int, size: int, w: dec, c: int)
@@ -400,6 +401,7 @@ func mark_image(name: text, size: int, w: dec, c: int)
     col = "rgb(" + bit_and(shift_right(c, 16), 255) + "," + bit_and(shift_right(c, 8), 255) + "," + bit_and(c, 255) + ")"
     pts = list dec
     pts2 = list dec
+    pts3 = list dec
     dots = false
     if name == "check"
         pts = [0.24, 0.53, 0.43, 0.71, 0.77, 0.32]
@@ -421,6 +423,12 @@ func mark_image(name: text, size: int, w: dec, c: int)
         pts2 = [0.54, 0.28, 0.76, 0.5, 0.54, 0.72]
     else if name == "dots"
         dots = true
+    else if name == "chev_r"
+        pts = [0.4, 0.3, 0.6, 0.5, 0.4, 0.7]
+    else if name == "cube"
+        pts = [0.5, 0.14, 0.83, 0.32, 0.83, 0.68, 0.5, 0.86, 0.17, 0.68, 0.17, 0.32, 0.5, 0.14]
+        pts2 = [0.17, 0.32, 0.5, 0.5, 0.83, 0.32]
+        pts3 = [0.5, 0.5, 0.5, 0.86]
     body = ""
     if dots
         count i from 0 to 2
@@ -429,6 +437,8 @@ func mark_image(name: text, size: int, w: dec, c: int)
         body += mark_line(pts, S, w, col, a)
         if len(pts2) > 0
             body += mark_line(pts2, S, w, col, a)
+        if len(pts3) > 0
+            body += mark_line(pts3, S, w, col, a)
     src = "<svg viewBox='0 0 " + S + " " + S + "' width='" + size + "' height='" + size + "'>" + body + "</svg>"
     sv = svg.from_text(src)
     return svg.image(sv, size, size)
@@ -1565,6 +1575,129 @@ func bright(c: int)
 // галочка ✓ (гладкая, ui.mark) в квадрате b с центром cx, cy
 func tick_mark(u: Ui, cx: int, cy: int, b: int, color: int)
     mark(u, "check", cx - b / 2, cy - b / 2, b, mark_w(u, b), color)
+
+// ---------- дерево ----------
+// дерево (иерархия сцены, папки): names — подписи по порядку, levels — глубина каждой (0, 1, 2 ...),
+// kinds — значок ("folder", "cube", "scene", "light", "camera", "file", "" — без значка или любое имя ui.icon),
+// cols — цвет значка (−1 — свой у вида). Ветку открывает и закрывает стрелка ▸/▾ (или двойной щелчок).
+// Колёсико листает, если не влезает. Отдаёт номер выбранной строки
+modpub func tree(u: Ui, id: text, x: int, y: int, w: int, h: int, names: list text, levels: list int, kinds: list text, cols: list int, sel: int) gives s: int
+    s = sel
+    n = len(names)
+    rh = gold(u, 1) + gold(u, -2)       // строка — ступень 1 + ступень −2
+    ind = gold(u, 0) + gold(u, -2)      // шаг вложенности
+    cs = gold(u, 0)                     // стрелка и значок — ступень 0
+    // какие строки видно: дети свёрнутой ветки прячутся
+    vis = list int
+    hide = -1
+    count i from 0 to n - 1
+        if hide >= 0 and levels[i] > hide
+            skip
+        hide = -1
+        vis.add(i)
+        if tree_kids(levels, i) and not tree_is_open(u, id, i)
+            hide = levels[i]
+    total = len(vis) * rh
+    top = 0
+    if u.scroll.has(id)
+        top = u.scroll[id]
+    over_all = free(u) and inside(u, x, y, w, h)
+    if over_all and u.wheel != 0
+        top -= u.wheel * rh
+    top = max(0, min(top, max(0, total - h)))
+    u.scroll[id] = top
+    clip_rect(x, y, w, h)
+    count j from 0 to len(vis) - 1
+        ry = y + j * rh - top
+        if ry + rh < y or ry > y + h
+            skip
+        i = vis[j]
+        over = over_all and inside(u, x, ry, w, rh)
+        if i == s
+            shade(u, x, ry, w, rh, gold(u, -2), alpha_of(u.accent, 60))
+        else if over
+            rbox(u, x, ry, w, rh, gold(u, -2), alpha_of(u.ink, 18))
+        lx = x + gold(u, -1) + levels[i] * ind
+        kids = tree_kids(levels, i)
+        op = tree_is_open(u, id, i)
+        if kids
+            nm = "chev_r"
+            if op
+                nm = "chevron"
+            mark(u, nm, lx, ry + (rh - cs) / 2, cs, mark_w(u, cs), u.dim)
+        ix = lx + cs + gold(u, -3)
+        kd = ""
+        if i < len(kinds)
+            kd = kinds[i]
+        kc = -1
+        if i < len(cols)
+            kc = cols[i]
+        if kd != ""
+            tree_icon(u, kd, ix, ry + (rh - cs) / 2, cs, kc)
+            ix += cs + gold(u, -1)
+        tc = u.ink
+        if i != s and not over
+            tc = mix(u.dim, u.ink, 60)
+        txt(u, ix, ry + (rh - u.line_h) / 2, fit(u, names[i], x + w - ix - gold(u, -1)), tc)
+        if over and u.press
+            if kids and u.mx < lx + cs + gold(u, -3)
+                u.tree_open[id + "/" + i] = not op
+            else
+                if s == i and u.last_id == id + "/" + i and time_ms() - u.last_click < 400 and kids
+                    u.tree_open[id + "/" + i] = not op
+                s = i
+                u.last_id = id + "/" + i
+                u.last_click = time_ms()
+        if over
+            u.want_cursor = "hand"
+    clip_end()
+    // тонкая полоса прокрутки справа
+    if total > h
+        bh = max(gold(u, 2), h * h / total)
+        by = y + (h - bh) * top / max(1, total - h)
+        rbox(u, x + w - gold(u, -2), by, gold(u, -3), bh, gold(u, -3) / 2 + 1, alpha_of(u.ink, 60))
+
+// есть ли у строки i дети (следующая строка глубже)
+func tree_kids(levels: list int, i: int)
+    return i + 1 < len(levels) and levels[i + 1] > levels[i]
+
+func tree_is_open(u: Ui, id: text, i: int)
+    key = id + "/" + i
+    if u.tree_open.has(key)
+        return u.tree_open[key]
+    return true
+
+// значок строки дерева в квадрате size: папка, кубик, сцена, свет, камера, файл или ui.icon по имени
+func tree_icon(u: Ui, kind: text, x: int, y: int, size: int, c: int)
+    if kind == "folder"
+        if c == -1
+            c = rgb(91, 140, 255)
+        tw = size * 45 / 100
+        th = size / 4
+        rbox(u, x, y + size / 8, tw, th + 2, max(1, size / 8), mix(c, rgb(0, 0, 0), 15))
+        shade(u, x, y + size / 4, size, size * 5 / 8, max(1, size / 7), c)
+    else if kind == "cube" or kind == "object"
+        if c == -1
+            c = rgb(255, 170, 60)
+        mark(u, "cube", x, y, size, mark_w(u, size), c)
+    else if kind == "scene"
+        if c == -1
+            c = rgb(120, 180, 255)
+        mark(u, "cube", x, y, size, mark_w(u, size), c)
+        draw_round(x + size * 4 / 10, y + size * 4 / 10, size / 5 + 1, size / 5 + 1, size / 10 + 1, "", c)
+    else if kind == "light" or kind == "sun"
+        if c == -1
+            c = rgb(255, 214, 90)
+        draw_shadow(x + size / 4, y + size / 4, size / 2, size / 2, size / 4, max(2, size / 4), alpha_of(c, 120))
+        draw_round(x + size / 4, y + size / 4, size / 2, size / 2, size / 4, "", c)
+    else if kind == "file"
+        if c == -1
+            c = u.dim
+        rframe_r(u, x + size / 6, y, size * 2 / 3, size, max(1, size / 8), u.bg, c)
+    else
+        if c == -1
+            c = u.dim
+        icon(kind, x * 1.0, y * 1.0, size * 1.0, c)
 
 // ---------- списки ----------
 
