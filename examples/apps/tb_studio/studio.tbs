@@ -2,12 +2,12 @@
 // в места, которые отдаёт view.rect_of (viewport, tl, chart). Названия новых вещей (tree, rect_of) временные.
 
 style panel
-    backcolor: rgba(34, 36, 92, 0.55)
+    backcolor: rgba(255, 255, 255, 0.08)
     corner.radius: 16
-    corner.color: rgba(160, 150, 255, 0.22)
+    corner.color: rgba(255, 255, 255, 0.28)
     shine: yes
-    blur: 18
-    shadow: 0 14 34 rgba(4, 2, 30, 0.55)
+    blur: 22
+    shadow: 0 14 34 rgba(0, 0, 0, 0.30)
     padding: 14
 
 screen studio 5x14
@@ -47,8 +47,12 @@ screen studio 5x14
         items: Модели | Свет | Шейдеры | TAA | HDR
         value: 1
         corner.radius: 12
-        accent: #8b7bff
-        backcolor: rgba(34, 36, 92, 0.55)
+        look: pills
+        flat: yes
+        accent: rgba(255, 255, 255, 0.22)
+        backcolor: rgba(255, 255, 255, 0.08)
+        corner.color: rgba(255, 255, 255, 0.28)
+        blur: 22
     card rail (A3:A14)
         style: panel
         padding: 8
@@ -117,8 +121,9 @@ screen studio 5x14
     field iname (E4)
         value: Дом у маяка
         corner.radius: 10
-        backcolor: rgba(12, 14, 48, 0.6)
-        corner.color: rgba(160, 150, 255, 0.25)
+        backcolor: rgba(255, 255, 255, 0.10)
+        corner.color: rgba(255, 255, 255, 0.34)
+        flat: yes
     note (D5)
         text: Солнце
         color: #c3c9f5
@@ -152,31 +157,35 @@ screen studio 5x14
         value: 1
         look: pills
         corner.radius: 14
-        accent: #8b7bff
+        accent: rgba(255, 255, 255, 0.22)
+        flat: yes
     switch taa (D9:E9)
+        flat: yes
         color: #d3d8ff
         text: TAA Фибоначчи 34
         on: yes
         accent: #44d4ff
     switch hdr (D10:E10)
+        flat: yes
         color: #d3d8ff
         text: HDR 16 бит
         on: yes
         accent: #8b7bff
     btn build (D11:E11)
         text: Собрать сцену
-        look: main
-        backcolor: gradient(to right, #44d4ff, #8b7bff)
+        backcolor: rgba(150, 175, 255, 0.24)
+        corner.color: rgba(210, 225, 255, 0.55)
         color: #ffffff
-        glow: rgba(110, 140, 255, 0.6)
-        shine: yes
+        flat: yes
+        blur: 16
         corner.radius: 12
     btn export (D12:E12)
         text: Экспорт .tbw
-        backcolor: rgba(60, 64, 140, 0.45)
-        corner.color: rgba(140, 200, 255, 0.45)
-        color: #d8e4ff
-        shine: yes
+        backcolor: rgba(255, 255, 255, 0.10)
+        corner.color: rgba(255, 255, 255, 0.34)
+        color: #eef2ff
+        flat: yes
+        blur: 16
         corner.radius: 12
     card cons (B13:B14)
         style: panel
@@ -184,7 +193,7 @@ screen studio 5x14
         text: Консоль
     code log (B14)
         text: ...
-        backcolor: rgba(10, 12, 40, 0.55)
+        backcolor: rgba(0, 0, 0, 0.22)
         color: #9fe8ff
     card tlc (C13:C14)
         style: panel

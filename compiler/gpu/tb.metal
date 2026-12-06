@@ -114,6 +114,7 @@ fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], c
     if (m == 12u || m == 13u) {   // размытие (blur_rect): шатёр по строкам (12) или столбцам (13); fr — копия кадра 8 бит
         int2 lo = v.q.xy >> 4, hi = (v.q.zw >> 4) - 1;
         if (p.x < lo.x || p.y < lo.y || p.x > hi.x || p.y > hi.y) discard_fragment();
+        if (kc.r > 0 && tb_kcov(p, kc) < 128u) discard_fragment();   // под clip_round: углы снаружи не размываются
         int R = int(v.cm.x), W = kc.w;
         int2 d = m == 12u ? int2(1, 0) : int2(0, 1);
         uint sr = 0u, sg = 0u, sb = 0u;

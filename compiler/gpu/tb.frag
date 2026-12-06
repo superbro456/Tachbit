@@ -114,6 +114,7 @@ void main() {
     if (m == 12u || m == 13u) {   // размытие (blur_rect): шатёр по строкам (12) или столбцам (13), копия места — в frame
         ivec2 lo = vq.xy >> 4, hi = (vq.zw >> 4) - 1;
         if (p.x < lo.x || p.y < lo.y || p.x > hi.x || p.y > hi.y) discard;
+        if (pc.kr > 0 && kcov(p) < 128u) discard;   // под clip_round: углы снаружи скругления не размываются
         int R = int(vcm.x), W = int(pc.size.x);
         ivec2 d = m == 12u ? ivec2(1, 0) : ivec2(0, 1);
         gl_FragDepth = 0.0;
