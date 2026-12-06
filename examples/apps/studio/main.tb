@@ -15,24 +15,34 @@ func lerp(a: dec, b: dec, t: dec) gives r: dec
     r = a + (b - a) * t
 
 // высота волны в точке wx (как у автора: две синусоиды)
-func wave_at(wx: int, t: dec, k: dec) gives y: dec
-    y = (sin(wx / k * 0.018 + t * 2.6) * 28 + cos(wx / k * 0.04 - t * 1.4) * 14) * k
+func wave_at(wx: dec, t: dec, k: dec, amp: dec) gives y: dec
+    y = amp * (sin(wx / k * 0.018 + t * 2.6) * 28 + cos(wx / k * 0.04 - t * 1.4) * 14) * k
 
 // гладкая волна: заливка столбиками в 1 точку, каждый — градиент сверху вниз
 // (у линии ярче, к низу гаснет, как градиент под SVG-графиком), сверху сглаженная линия
 func draw_wave(x: int, base: int, w: int, bottom: int, t: dec, k: dec)
+    amp = 1.0
     count wx from 0 to w - 1
-        top = base + round(wave_at(wx, t, k))
+        top = base + round(wave_at(wx, t, k, amp))
         draw_gradient(x + wx, top, 1, bottom - top, 0, rgba(47, 209, 191, 95), rgba(47, 209, 191, 6), 180)
-    step = round(4 * k)
-    wx = 0
-    py = base + wave_at(0, t, k)
-    repeat while wx < w
-        nx = min(w, wx + step)
-        ny = base + wave_at(nx, t, k)
-        ui.smooth_line(x + wx * 1.0, py, x + nx * 1.0, ny, 2.0 * k, rgb(85, 245, 225))
-        wx = nx
-        py = ny
+    // линия: по столбцам, в каждом одна полоска нужной толщины (с учётом наклона),
+    // края — по доле закрытой площади. Каждая точка рисуется один раз: нет наложений и «бусин» на стыках
+    hw = k                                   // половина толщины: линия 2 точки (на Retina 4)
+    count wx from 0 to w - 1
+        yc = base + wave_at(wx + 0.5, t, k, amp)
+        sl = wave_at(wx + 1.0, t, k, amp) - wave_at(wx * 1.0, t, k, amp)
+        hh = hw * sqrt(1.0 + sl * sl)
+        y0 = yc - hh
+        y1 = yc + hh
+        j0 = round(floor(y0))
+        j1 = round(floor(y1))
+        if j0 == j1
+            draw_rect(x + wx, j0, 1, 1, rgba(85, 245, 225, round((y1 - y0) * 255)))
+        else
+            draw_rect(x + wx, j0, 1, 1, rgba(85, 245, 225, round((j0 + 1 - y0) * 255)))
+            if j1 - j0 > 1
+                draw_rect(x + wx, j0 + 1, 1, j1 - j0 - 1, rgb(85, 245, 225))
+            draw_rect(x + wx, j1, 1, 1, rgba(85, 245, 225, round((y1 - j1) * 255)))
 
 // мышь над прямоугольником
 func over(mx: int, my: int, x: int, y: int, w: int, h: int)
