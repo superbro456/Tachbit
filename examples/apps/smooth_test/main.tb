@@ -2,8 +2,8 @@
 //   tb run examples/apps/smooth_test/main.tb
 // Сверху едут три полоски с постоянной скоростью (по часам, не по кадрам): если кадр опоздал,
 // полоска дёргается — это видно глазами. Ниже — время каждого кадра за последние 4 секунды
-// (столбики) и линии 60 и 120 Гц. «Опоздал» — кадр дольше обычного в 1,5 раза и больше.
-// Пробел — сбросить счёт. SHOT=кадр.png — снять кадр и выйти.
+// (столбики) и линии 60 и 120 Гц. «Опоздал» — кадр дольше обычного в 1,5 раза и больше;
+// счёт — по тем же 4 секундам, что на графике. Пробел — начать график заново. SHOT=кадр.png — снять кадр и выйти.
 use ui
 
 func main()
@@ -19,8 +19,6 @@ func main()
         hist.add(16.7)
     at = 0                                  // куда писать следующий
     have = 0                                // сколько уже записано (до N)
-    late = 0
-    worst = 0.0
     frames = 0
     t0 = time_ms()
     shot = env("SHOT")
@@ -35,26 +33,33 @@ func main()
                 have += 1
         // обычный кадр: среднее без самых длинных (ниже 1,5 от простого среднего)
         sum = 0.0
-        count j from 0 to N - 1
-            sum += hist[j]
-        avg = sum / N
+        cnt = have
+        if cnt == 0
+            cnt = 1
+        count j from 0 to cnt - 1
+            sum += hist[(at - cnt + j + N) % N]
+        avg = sum / cnt
         s2 = 0.0
         n2 = 0
-        count j from 0 to N - 1
-            m = hist[j]
+        count j from 0 to cnt - 1
+            m = hist[(at - cnt + j + N) % N]
             if m < avg * 1.5
                 s2 += m
                 n2 += 1
         norm = avg
         if n2 > 0
             norm = s2 / n2
-        if frames > 30 and dt > norm * 1.5
-            late += 1
-        if frames > 30 and dt > worst
-            worst = dt
+        // опоздавшие и самый долгий — только за последние N кадров (что на графике), запуск окна не в счёт
+        late = 0
+        worst = 0.0
+        count j from 0 to have - 1
+            m = hist[(at - have + j + N) % N]
+            if m > norm * 1.5
+                late += 1
+            if m > worst
+                worst = m
         if key_down("space")
-            late = 0
-            worst = 0.0
+            have = 0
         w = window_w()
         h = window_h()
         clear_window(rgb(12, 15, 26))
@@ -65,9 +70,10 @@ func main()
         cols = [rgb(47, 209, 191), rgb(125, 85, 245), rgb(255, 170, 60)]
         count i from 0 to 2
             y = pad + round(i * 46 * k)
-            span = w - 2 * pad - round(40 * k)
+            tw = w - 2 * pad - round(150 * k)     // дорожка; справа — подпись скорости
+            span = tw - round(40 * k)
             x = pad + round(now * speeds[i] * k) % span
-            draw_round(pad, y, w - 2 * pad, round(30 * k), round(8 * k), "", rgb(24, 29, 46))
+            draw_round(pad, y, tw, round(30 * k), round(8 * k), "", rgb(24, 29, 46))
             draw_round(x, y, round(40 * k), round(30 * k), round(8 * k), "", cols[i])
             draw_font(mono, w - pad - round(130 * k), y + round(6 * k), "" + round(speeds[i]) + " т/с", round(13 * k), rgb(150, 160, 185))
         // цифры
@@ -76,11 +82,11 @@ func main()
         if norm > 0
             hz = round(1000 / norm)
         draw_font(big, pad, ty, "" + hz + " кадров в секунду", round(30 * k), rgb(240, 244, 250))
-        info = "обычный кадр " + round(norm * 100) / 100.0 + " мс   опоздали: " + late + "   самый долгий: " + round(worst * 10) / 10.0 + " мс"
+        info = "обычный кадр " + round(norm * 100) / 100.0 + " мс   опоздали за 4 с: " + late + "   самый долгий: " + round(worst * 10) / 10.0 + " мс"
         draw_font(mono, pad, ty + round(46 * k), info, round(14 * k), rgb(170, 180, 205))
         verdict = "ровно: кадры приходят вовремя"
         vc = rgb(47, 209, 191)
-        if late > frames / 100 + 2
+        if late > 0
             verdict = "есть рывки: часть кадров опоздала"
             vc = rgb(255, 120, 110)
         draw_font(big, pad, ty + round(76 * k), verdict, round(16 * k), vc)
