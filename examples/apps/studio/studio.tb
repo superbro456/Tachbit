@@ -17,19 +17,19 @@ func lerp(a: dec, b: dec, t: dec) gives r: dec
 
 // фон рисуется живьём на видеокарте (16 бит), поэтому переходы плавные, без колец и ступенек:
 // градиент, два светящихся пятна (размытый круг draw_shadow), сетка. ox, oy — сдвиг параллакса.
-// grid = false — без сетки: так рисуется «матовое стекло» под карточками
-func draw_backdrop(w: int, h: int, ox: int, oy: int, grid: bool)
+// t — время: пятна медленно плывут. grid = false — без сетки: так рисуется «матовое стекло» под карточками
+func draw_backdrop(w: int, h: int, ox: int, oy: int, grid: bool, t: dec)
     draw_gradient(0, 0, w, h, 0, rgb(10, 14, 26), rgb(22, 16, 42), 145)
     q = w / 1120.0
     r1 = round(150 * q)
     b1 = round(280 * q)
-    x1 = w * 22 / 100 + ox
-    y1 = h * 28 / 100 + oy
+    x1 = w * 22 / 100 + ox + round(sin(t * 0.31) * 60 * q)     // пятна медленно плывут
+    y1 = h * 28 / 100 + oy + round(cos(t * 0.23) * 40 * q)
     draw_shadow(x1 - r1, y1 - r1, 2 * r1, 2 * r1, r1, b1, rgba(45, 195, 185, 100))
     r2 = round(170 * q)
     b2 = round(320 * q)
-    x2 = w * 78 / 100 + ox
-    y2 = h * 72 / 100 + oy
+    x2 = w * 78 / 100 + ox + round(cos(t * 0.27) * 70 * q)
+    y2 = h * 72 / 100 + oy + round(sin(t * 0.19) * 45 * q)
     draw_shadow(x2 - r2, y2 - r2, 2 * r2, 2 * r2, r2, b2, rgba(125, 85, 245, 110))
     if grid
         step = round(48 * q)
@@ -52,22 +52,22 @@ func place(v: TbsView, id: text) gives x: int, y: int, w: int, h: int
                 w = it.ew
                 h = it.eh
 
-// высота волны в точке wx (как у автора: две синусоиды)
-func wave_at(wx: int, t: dec, k: dec) gives y: dec
-    y = (sin(wx / k * 0.018 + t * 2.6) * 28 + cos(wx / k * 0.04 - t * 1.4) * 14) * k
+// высота волны в точке wx (как у автора: две синусоиды), amp — размах (под мышью волна выше)
+func wave_at(wx: int, t: dec, k: dec, amp: dec) gives y: dec
+    y = amp * (sin(wx / k * 0.018 + t * 2.6) * 28 + cos(wx / k * 0.04 - t * 1.4) * 14) * k
 
 // гладкая волна: заливка столбиками в 1 точку, каждый — градиент сверху вниз
 // (у линии ярче, к низу гаснет, как градиент под SVG-графиком), сверху сглаженная линия
-func draw_wave(x: int, base: int, w: int, bottom: int, t: dec, k: dec)
+func draw_wave(x: int, base: int, w: int, bottom: int, t: dec, k: dec, amp: dec)
     count wx from 0 to w - 1
-        top = base + round(wave_at(wx, t, k))
+        top = base + round(wave_at(wx, t, k, amp))
         draw_gradient(x + wx, top, 1, bottom - top, 0, rgba(47, 209, 191, 95), rgba(47, 209, 191, 6), 180)
     step = round(4 * k)
     wx = 0
-    py = base + wave_at(0, t, k)
+    py = base + wave_at(0, t, k, amp)
     repeat while wx < w
         nx = min(w, wx + step)
-        ny = base + wave_at(nx, t, k)
+        ny = base + wave_at(nx, t, k, amp)
         ui.smooth_line(x + wx * 1.0, py, x + nx * 1.0, ny, 2.0 * k, rgb(85, 245, 225))
         wx = nx
         py = ny
@@ -88,6 +88,28 @@ func glass_edge(x: int, y: int, w: int, h: int, r: int)
 func over(mx: int, my: int, x: int, y: int, w: int, h: int)
     return mx >= x and mx <= x + w and my >= y and my <= y + h
 
+// число с двумя знаками после точки: 0.57
+func two(x: dec) gives res: text
+    n = round(x * 100)
+    res = "" + n / 100 + "."
+    if n % 100 < 10
+        res += "0"
+    res += "" + n % 100
+
+// что показывает каждая вкладка: заголовок и три метрики (число | подпись)
+func tab_texts() gives heads: list text, stats: list text
+    heads = ["16-Bit HDR + Fibonacci TAA", "Vulkan и Metal, один код", "Мир, свет и материалы", "Плавно, 60 кадров в секунду"]
+    stats = ["34-pt|решётка Fibonacci", "RGBA16F|буфер HDR", "0 diff|GPU = CPU"]
+    stats.add("61|тест на GPU")
+    stats.add("16 taps|анизотропия")
+    stats.add("1/16 px|точность углов")
+    stats.add("3|семейства")
+    stats.add("SDF|мягкие тени")
+    stats.add("TAA|ровные края")
+    stats.add("0.55 s|появление")
+    stats.add("ease|наведение")
+    stats.add("16F|без ступенек")
+
 func main()
     window_sharp()
     try window_open(1120, 700, "Tachbit Studio — Visual Canvas")
@@ -96,10 +118,20 @@ func main()
     k = window_scale()
     s = round(k)
     ids = ["navback", "wave", "gpu", "layers"]
-    active_tab = -1
+    hover = [0.0, 0.0, 0.0, 0.0]
+    heads, stats = tab_texts()
+    tabs = ["Обзор движка", "Шейдеры GPU", "Сцена 3D", "Анимация"]
+    layers_on = [true, true, true, true, true]
     pick = 0
+    active_tab = -1
+    pill_x = -1.0
+    switch_t = -10.0
+    ms = 0.57
+    ms_t = 0.0
+    was_down = false
     t = 0.0
     shot = env("SHOT")                       // SHOT=кадр.png — сохранить кадр и выйти
+    shot_at = to_int(env("SHOT_AT")) or 40   // на каком кадре снимать
     frames = 0
     repeat while window_alive()
         frames += 1
@@ -110,13 +142,22 @@ func main()
         h = window_h()
         mx = mouse_x()
         my = mouse_y()
+        down = mouse_down()
+        click = down and not was_down
+        was_down = down
         ui.frame(u)
         // фон чуть плывёт за мышью (параллакс)
-        fx = round(w / 2 + (mx - w / 2) * -0.025)
-        fy = round(h / 2 + (my - h / 2) * -0.025)
+        ox = round((mx - w / 2) * -0.025)
+        oy = round((my - h / 2) * -0.025)
         clear_window(rgb(10, 14, 26))
-        draw_backdrop(w, h, fx - w / 2, fy - h / 2, false)   // true — с сеткой
-        intro = clamp(t * 1.8, 0.0, 1.0)
+        draw_backdrop(w, h, ox, oy, false, t)       // true — с сеткой
+        // наведение на карточки: плавно 0…1
+        count ci from 0 to 3
+            x, y, cw, ch = place(v, ids[ci])
+            target = 0.0
+            if cw > 0 and over(mx, my, x, y, cw, ch)
+                target = 1.0
+            hover[ci] = lerp(hover[ci], target, ease)
         // матовое стекло под каждой карточкой (места — из прошлого кадра)
         count ci from 0 to 3
             x, y, cw, ch = place(v, ids[ci])
@@ -125,31 +166,77 @@ func main()
                 if ci == 0
                     r = 27 * s
                 clip_round(x, y, cw, ch, r)
-                draw_backdrop(w, h, fx - w / 2, fy - h / 2, false)
+                draw_backdrop(w, h, ox, oy, false, t)
                 clip_end()
-        // вкладки: нажатая становится выбранной (градиент, тёмный текст)
+        // вкладки: нажатая становится выбранной, пилюля едет к ней, текст карточки меняется
         count ti from 0 to 3
             if view.pressed(v, "tab" + ti)
                 pick = ti
         if pick != active_tab
             count ti from 0 to 3
-                bc = ""
                 tc = "#d2dceb"
                 if ti == pick
-                    bc = "gradient(to right, #2fd1bf, #3882f6)"
                     tc = "#0a0f19"
-                view.put_prop(v, "tab" + ti, "backcolor", bc)
                 view.put_prop(v, "tab" + ti, "color", tc)
+            view.put_prop(v, "head", "text", heads[pick])
+            count mi from 0 to 2
+                parts = split(stats[pick * 3 + mi], "|")
+                view.put_prop(v, "m" + mi, "text", parts[0])
+                view.put_prop(v, "n" + mi, "text", parts[1])
+            if active_tab >= 0
+                switch_t = t
             active_tab = pick
+        // новый текст проявляется и чуть поднимается снизу
+        cf = clamp((t - switch_t) * 4, 0.0, 1.0)
+        each id in ["head", "m0", "m1", "m2", "n0", "n1", "n2"]
+            view.put_prop(v, id, "opacity", "" + round(cf * 100) + "%")
+        // время кадра «живое»: новое число 4 раза в секунду
+        ms_t += dt
+        if ms_t > 0.25
+            ms_t = 0.0
+            ms = 0.57 + sin(t * 1.3) * 0.06 + sin(t * 7.1) * 0.015
+            view.put_prop(v, "ms", "text", two(ms))
+        // слои: нажатие на плашку выключает и включает слой
+        count li from 0 to 4
+            x, y, cw, ch = place(v, "p" + li)
+            if click and cw > 0 and over(mx, my, x, y, cw, ch)
+                layers_on[li] = not layers_on[li]
+                if layers_on[li]
+                    view.put_prop(v, "l" + li, "color", "")
+                    view.put_prop(v, "l" + li, "icon.color", "")
+                else
+                    view.put_prop(v, "l" + li, "color", "rgba(240, 245, 255, 0.35)")
+                    view.put_prop(v, "l" + li, "icon.color", "rgba(255, 255, 255, 0.2)")
         view.screen(u, v, "studio")
+        // пилюля выбранной вкладки едет к ней (поверх стекла панели, чтобы цвет был чистым)
+        tx, ty, tw, th = place(v, "tab" + pick)
+        if tw > 0
+            if pill_x < 0
+                pill_x = tx * 1.0
+            pill_x = lerp(pill_x, tx * 1.0, clamp(dt * 14, 0.0, 1.0))
+            draw_shadow(round(pill_x), ty + 3 * s, tw, th, th / 2, 10 * s, rgba(47, 160, 230, 70))
+            draw_gradient(round(pill_x), ty, tw, th, th / 2, rgb(47, 209, 191), rgb(56, 130, 246), 90)
+            // надпись выбранной вкладки поверх пилюли (тем же шрифтом, что у вкладок)
+            fs = round(14 * k)
+            tw2 = text_width(u.bold, tabs[pick], fs)
+            draw_font(u.bold, round(pill_x) + (tw - tw2) / 2, ty + (th - fs * 5 / 4) / 2, tabs[pick], fs, rgb(10, 15, 25))
+        intro = clamp(t * 1.8, 0.0, 1.0)
         if intro < 1.0
             group_begin(round(intro * 255))
-        // живая волна внизу левой карточки
+        // живая волна: под мышью выше и быстрее
         c1_x, c1_y, c1_w, c1_h = place(v, "wave")
         if c1_w > 0
             clip_round(c1_x, c1_y, c1_w, c1_h, 28 * s)
-            draw_wave(c1_x, c1_y + 235 * s, c1_w, c1_y + c1_h, t, k)
+            draw_wave(c1_x, c1_y + 235 * s, c1_w, c1_y + c1_h, t * (1 + hover[1] * 0.6), k, 1 + hover[1] * 0.5)
             clip_end()
+        // свет за мышью внутри карточки, на которую навели
+        count ci from 1 to 3
+            x, y, cw, ch = place(v, ids[ci])
+            if cw > 0 and hover[ci] > 0.02
+                clip_round(x, y, cw, ch, 28 * s)
+                rr = 70 * s
+                draw_shadow(mx - rr, my - rr, 2 * rr, 2 * rr, rr, 90 * s, rgba(255, 255, 255, round(28 * hover[ci])))
+                clip_end()
         // светлый верхний край и тёмный нижний у каждой карточки
         count ci from 0 to 3
             x, y, cw, ch = place(v, ids[ci])
@@ -158,20 +245,21 @@ func main()
                 if ci == 0
                     r = 27 * s
                 glass_edge(x, y, cw, ch, r)
-        // кольца нагрузки в правой карточке (0 — сверху, по часовой)
+        // кольца нагрузки: внешнее — время кадра, внутреннее дышит; под мышью кольца толще
         c2_x, c2_y, c2_w, c2_h = place(v, "gpu")
         if c2_w > 0
             cx = c2_x + c2_w / 2
             cy = c2_y + 185 * s
-            draw_arc(cx, cy, 86 * s, 12 * s, 0, 360, rgba(255, 255, 255, 18))
-            draw_arc(cx, cy, 62 * s, 12 * s, 0, 360, rgba(255, 255, 255, 18))
-            draw_arc(cx, cy, 86 * s, 12 * s, 0, round(240 + sin(t * 1.5) * 35), rgb(165, 115, 255))
-            draw_arc(cx, cy, 62 * s, 12 * s, 0, round(175 + cos(t * 1.2) * 45), rgb(47, 209, 191))
+            th2 = round((12 + hover[2] * 4) * s)
+            draw_arc(cx, cy, 86 * s, th2, 0, 360, rgba(255, 255, 255, 18))
+            draw_arc(cx, cy, 62 * s, th2, 0, 360, rgba(255, 255, 255, 18))
+            draw_arc(cx, cy, 86 * s, th2, 0, round(ms / 0.8 * 360), rgb(165, 115, 255))
+            draw_arc(cx, cy, 62 * s, th2, 0, round(175 + cos(t * 1.2) * 45), rgb(47, 209, 191))
         if intro < 1.0
             group_end()
         ui.end_frame(u)
         if shot != ""
-            if frames == 40
+            if frames == shot_at
                 save_frame(shot)
-            if frames > 42
+            if frames > shot_at + 2
                 stop
