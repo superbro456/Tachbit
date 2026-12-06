@@ -1,6 +1,6 @@
 // Tachbit Studio: вещи и текст — в studio.tbs, здесь то, что разметка не умеет (как в main.tb):
 // фон с пятнами света и сеткой (с параллаксом за мышью), матовое стекло под карточками,
-// живая волна и кольца нагрузки.
+// край стекла, живая волна и кольца нагрузки.
 //   tb run examples/apps/studio/studio.tb
 use ui
 use view
@@ -15,33 +15,32 @@ func clamp(v: dec, lo: dec, hi: dec) gives r: dec
 func lerp(a: dec, b: dec, t: dec) gives r: dec
     r = a + (b - a) * t
 
-// фон один раз в картинку: градиент, два светящихся пятна, сетка (как у автора)
-func build_backdrop(w: int, h: int) gives tex: int
-    tex = try image_new(w, h)
-    draw_into(tex)
+// фон рисуется живьём на видеокарте (16 бит), поэтому переходы плавные, без колец и ступенек:
+// градиент, два светящихся пятна (размытый круг draw_shadow), сетка. ox, oy — сдвиг параллакса.
+// grid = false — без сетки: так рисуется «матовое стекло» под карточками
+func draw_backdrop(w: int, h: int, ox: int, oy: int, grid: bool)
     draw_gradient(0, 0, w, h, 0, rgb(10, 14, 26), rgb(22, 16, 42), 145)
-    count i from 0 to 17
-        r = 260 - i * 12
-        a = 6 + i * 2                        // пятна света ярче, чтобы стекло было видно
-        draw_circle(w * 22 / 100, h * 28 / 100, r, rgba(45, 195, 185, a))
-        draw_circle(w * 78 / 100, h * 72 / 100, r * 115 / 100, rgba(125, 85, 245, a))
-    gx = 48
-    repeat while gx < w
-        draw_line(gx, 0, gx, h, rgba(255, 255, 255, 8))
-        gx += 48
-    gy = 48
-    repeat while gy < h
-        draw_line(0, gy, w, gy, rgba(255, 255, 255, 8))
-        gy += 48
-    draw_into(-1)
-
-// размытая копия фона — матовое стекло (blur_rect внутри draw_into работает везде)
-func build_frost(bg: int, w: int, h: int) gives tex: int
-    tex = try image_new(w, h)
-    draw_into(tex)
-    draw_image(bg, 0, 0)
-    blur_rect(0, 0, w, h, 24)
-    draw_into(-1)
+    q = w / 1120.0
+    r1 = round(150 * q)
+    b1 = round(280 * q)
+    x1 = w * 22 / 100 + ox
+    y1 = h * 28 / 100 + oy
+    draw_shadow(x1 - r1, y1 - r1, 2 * r1, 2 * r1, r1, b1, rgba(45, 195, 185, 100))
+    r2 = round(170 * q)
+    b2 = round(320 * q)
+    x2 = w * 78 / 100 + ox
+    y2 = h * 72 / 100 + oy
+    draw_shadow(x2 - r2, y2 - r2, 2 * r2, 2 * r2, r2, b2, rgba(125, 85, 245, 110))
+    if grid
+        step = round(48 * q)
+        gx = step + ox % step
+        repeat while gx < w
+            draw_line(gx, 0, gx, h, rgba(255, 255, 255, 8))
+            gx += step
+        gy = step + oy % step
+        repeat while gy < h
+            draw_line(0, gy, w, gy, rgba(255, 255, 255, 8))
+            gy += step
 
 // где вещь с этим id нарисована в последнем кадре (настоящие точки)
 func place(v: TbsView, id: text) gives x: int, y: int, w: int, h: int
@@ -96,10 +95,6 @@ func main()
     v = view.file("studio.tbs")
     k = window_scale()
     s = round(k)
-    bw = 0
-    bh = 0
-    bg = -1
-    frost = -1
     ids = ["navback", "wave", "gpu", "layers"]
     active_tab = -1
     pick = 0
@@ -115,17 +110,12 @@ func main()
         h = window_h()
         mx = mouse_x()
         my = mouse_y()
-        if w != bw or h != bh                // окно поменяло размер — фон заново
-            bg = try build_backdrop(w, h)
-            frost = try build_frost(bg, w, h)
-            bw = w
-            bh = h
         ui.frame(u)
         // фон чуть плывёт за мышью (параллакс)
         fx = round(w / 2 + (mx - w / 2) * -0.025)
         fy = round(h / 2 + (my - h / 2) * -0.025)
         clear_window(rgb(10, 14, 26))
-        draw_image_turn(bg, fx, fy, 0, 1.06)
+        draw_backdrop(w, h, fx - w / 2, fy - h / 2, false)   // true — с сеткой
         intro = clamp(t * 1.8, 0.0, 1.0)
         // матовое стекло под каждой карточкой (места — из прошлого кадра)
         count ci from 0 to 3
@@ -135,7 +125,7 @@ func main()
                 if ci == 0
                     r = 27 * s
                 clip_round(x, y, cw, ch, r)
-                draw_image_turn(frost, fx, fy, 0, 1.06)
+                draw_backdrop(w, h, fx - w / 2, fy - h / 2, false)
                 clip_end()
         // вкладки: нажатая становится выбранной (градиент, тёмный текст)
         count ti from 0 to 3

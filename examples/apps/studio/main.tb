@@ -38,39 +38,38 @@ func draw_wave(x: int, base: int, w: int, bottom: int, t: dec, k: dec)
 func over(mx: int, my: int, x: int, y: int, w: int, h: int)
     return mx >= x and mx <= x + w and my >= y and my <= y + h
 
-// фон рисуется один раз в картинку: градиент, два светящихся пятна, сетка
-func build_backdrop(w: int, h: int) gives tex: int
-    tex = try image_new(w, h)
-    draw_into(tex)
+// фон рисуется живьём на видеокарте (16 бит), поэтому переходы плавные, без колец и ступенек:
+// градиент, два светящихся пятна (размытый круг draw_shadow), сетка. ox, oy — сдвиг параллакса.
+// grid = false — без сетки: так рисуется «матовое стекло» под карточками
+func draw_backdrop(w: int, h: int, ox: int, oy: int, grid: bool)
     draw_gradient(0, 0, w, h, 0, rgb(10, 14, 26), rgb(22, 16, 42), 145)
-    count i from 0 to 17
-        r = 260 - i * 12
-        a = 4 + i
-        draw_circle(w * 22 / 100, h * 28 / 100, r, rgba(45, 195, 185, a))
-        draw_circle(w * 78 / 100, h * 72 / 100, r * 115 / 100, rgba(125, 85, 245, a))
-    gx = 48
-    repeat while gx < w
-        draw_line(gx, 0, gx, h, rgba(255, 255, 255, 8))
-        gx += 48
-    gy = 48
-    repeat while gy < h
-        draw_line(0, gy, w, gy, rgba(255, 255, 255, 8))
-        gy += 48
-    draw_into(-1)
-
-// размытая копия фона — для матового стекла (blur_rect внутри draw_into работает везде)
-func build_frost(bg: int, w: int, h: int) gives tex: int
-    tex = try image_new(w, h)
-    draw_into(tex)
-    draw_image(bg, 0, 0)
-    blur_rect(0, 0, w, h, 24)
-    draw_into(-1)
+    q = w / 1120.0
+    r1 = round(150 * q)
+    b1 = round(280 * q)
+    x1 = w * 22 / 100 + ox
+    y1 = h * 28 / 100 + oy
+    draw_shadow(x1 - r1, y1 - r1, 2 * r1, 2 * r1, r1, b1, rgba(45, 195, 185, 100))
+    r2 = round(170 * q)
+    b2 = round(320 * q)
+    x2 = w * 78 / 100 + ox
+    y2 = h * 72 / 100 + oy
+    draw_shadow(x2 - r2, y2 - r2, 2 * r2, 2 * r2, r2, b2, rgba(125, 85, 245, 110))
+    if grid
+        step = round(48 * q)
+        gx = step + ox % step
+        repeat while gx < w
+            draw_line(gx, 0, gx, h, rgba(255, 255, 255, 8))
+            gx += step
+        gy = step + oy % step
+        repeat while gy < h
+            draw_line(0, gy, w, gy, rgba(255, 255, 255, 8))
+            gy += step
 
 // карточка из стекла: тень, размытый фон под ней, светлая заливка, цветной отлив
-func draw_glass_card(frost: int, fx: int, fy: int, x: int, y: int, w: int, h: int, r: int, accent: list int, hover_t: dec)
+func draw_glass_card(sw: int, sh: int, fx: int, fy: int, x: int, y: int, w: int, h: int, r: int, accent: list int, hover_t: dec)
     draw_shadow(x, y + 6, w, h, r, 28, rgba(5, 8, 18, round(75 + hover_t * 35)))
     clip_round(x, y, w, h, r)
-    draw_image_turn(frost, fx, fy, 0, 1.06)
+    draw_backdrop(sw, sh, fx - sw / 2, fy - sh / 2, false)
     draw_round(x, y, w, h, r, "all", rgba(255, 255, 255, round(18 + hover_t * 14)))
     draw_gradient(x, y, w, h, r, rgba(accent[0], accent[1], accent[2], round(24 + hover_t * 28)), rgba(15, 20, 35, 0), 135)
     clip_end()
@@ -81,8 +80,6 @@ func main()
     k = window_scale()                       // на Retina всё вдвое больше точек
     w = window_w()
     h = window_h()
-    bg = try build_backdrop(w, h)
-    frost = try build_frost(bg, w, h)
     hover = [0.0, 0.0, 0.0]
     tabs = ["Обзор движка", "Шейдеры GPU", "Сцена 3D", "Анимация"]
     badges = ["RGBA16F", "Blur Pass", "Clip Mask", "SDF Shadows", "Aniso 16x"]
@@ -102,7 +99,7 @@ func main()
         fx = round(w / 2 + (mx - w / 2) * -0.025)
         fy = round(h / 2 + (my - h / 2) * -0.025)
         clear_window(rgb(10, 14, 26))
-        draw_image_turn(bg, fx, fy, 0, 1.06)
+        draw_backdrop(w, h, fx - w / 2, fy - h / 2, false)   // true — с сеткой
 
         // появление: первые полсекунды всё проступает (слой только пока он нужен)
         intro = clamp(t * 1.8, 0.0, 1.0)
@@ -114,7 +111,7 @@ func main()
         s = round(k)
         nav_w = 540 * s
         nav_x = (w - nav_w) / 2
-        draw_glass_card(frost, fx, fy, nav_x, 28 * s, nav_w, 54 * s, 27 * s, [47, 209, 191], 0.2)
+        draw_glass_card(w, h, fx, fy, nav_x, 28 * s, nav_w, 54 * s, 27 * s, [47, 209, 191], 0.2)
         count ti from 0 to 3
             tx = nav_x + (14 + ti * 130) * s
             ty = 35 * s
@@ -140,7 +137,7 @@ func main()
         if over(mx, my, c1_x, c1_y, c1_w, c1_h)
             target = 1.0
         hover[0] = lerp(hover[0], target, ease)
-        draw_glass_card(frost, fx, fy, c1_x, c1_y, c1_w, c1_h, 28 * s, [47, 209, 191], hover[0])
+        draw_glass_card(w, h, fx, fy, c1_x, c1_y, c1_w, c1_h, 28 * s, [47, 209, 191], hover[0])
         clip_round(c1_x, c1_y, c1_w, c1_h, 28 * s)
         draw_text(c1_x + 32 * s, c1_y + 28 * s, "TACHBIT RENDER PIPELINE", 1 * s, rgb(110, 235, 220))
         draw_text(c1_x + 32 * s, c1_y + 54 * s, "16-Bit HDR + Fibonacci TAA", 2 * s, rgb(255, 255, 255))
@@ -156,7 +153,7 @@ func main()
         if over(mx, my, c2_x, c2_y, c2_w, c2_h)
             target = 1.0
         hover[1] = lerp(hover[1], target, ease)
-        draw_glass_card(frost, fx, fy, c2_x, c2_y, c2_w, c2_h, 28 * s, [145, 95, 255], hover[1])
+        draw_glass_card(w, h, fx, fy, c2_x, c2_y, c2_w, c2_h, 28 * s, [145, 95, 255], hover[1])
         cx = c2_x + c2_w / 2
         cy = c2_y + 185 * s
         draw_arc(cx, cy, 86 * s, 12 * s, 0, 360, rgba(255, 255, 255, 18))
@@ -177,7 +174,7 @@ func main()
         if over(mx, my, c3_x, c3_y, c3_w, c3_h)
             target = 1.0
         hover[2] = lerp(hover[2], target, ease)
-        draw_glass_card(frost, fx, fy, c3_x, c3_y, c3_w, c3_h, 28 * s, [56, 145, 255], hover[2])
+        draw_glass_card(w, h, fx, fy, c3_x, c3_y, c3_w, c3_h, 28 * s, [56, 145, 255], hover[2])
         draw_text(c3_x + 32 * s, c3_y + 28 * s, "АКТИВНЫЕ СЛОИ КОМПОЗИЦИИ", 1 * s, rgb(140, 190, 255))
         count bi from 0 to 4
             bx = c3_x + (32 + bi * 188) * s

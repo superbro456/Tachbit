@@ -14,15 +14,14 @@ style glass from card
     animate: fade-in
     animate.time: 0.55s
 
-// вкладка: 122×40, текст слева; какая выбрана — решает studio.tb (backcolor/color)
+// вкладка: 127×40, отступ от края панели 7 со всех сторон (радиус 27 − 7 = 20), текст по центру, Inter SemiBold 14; какая выбрана — решает studio.tb (backcolor/color)
 style tab from btn
     look: ghost
     height: 40
     color: #d2dceb
     corner.radius: 20
-    align: left
     size: 14
-    font: regular
+    font: bold
     animate: fade-in
     animate.time: 0.55s
 
@@ -83,13 +82,13 @@ screen studio 1x1
     glass navback (290, 28, 540, 54)
         backcolor: gradient(135deg, rgba(131, 227, 217, 0.16), rgba(255, 255, 255, 0.07))
         corner.radius: 27
-    tab tab0 (304, 35, 122, 40)
+    tab tab0 (297, 35, 127, 40)
         text: Обзор движка
-    tab tab1 (434, 35, 122, 40)
+    tab tab1 (430, 35, 127, 40)
         text: Шейдеры GPU
-    tab tab2 (564, 35, 122, 40)
+    tab tab2 (563, 35, 127, 40)
         text: Сцена 3D
-    tab tab3 (694, 35, 122, 40)
+    tab tab3 (696, 35, 127, 40)
         text: Анимация
 
     // ---- левая карточка: живая волна (её рисует studio.tb) ----
