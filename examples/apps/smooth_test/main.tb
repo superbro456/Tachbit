@@ -1,0 +1,121 @@
+// Тест плавности: ровно ли приходят кадры на этом экране (60 Гц, 120 Гц ProMotion — любой).
+//   tb run examples/apps/smooth_test/main.tb
+// Сверху едут три полоски с постоянной скоростью (по часам, не по кадрам): если кадр опоздал,
+// полоска дёргается — это видно глазами. Ниже — время каждого кадра за последние 4 секунды
+// (столбики) и линии 60 и 120 Гц. «Опоздал» — кадр дольше обычного в 1,5 раза и больше.
+// Пробел — сбросить счёт. SHOT=кадр.png — снять кадр и выйти.
+use ui
+
+func main()
+    window_sharp()
+    try window_open(900, 560, "Tachbit — тест плавности")
+    u = ui.start()
+    big = ui.font_named(u, "bold")
+    mono = ui.font_named(u, "mono")
+    k = window_scale()
+    N = 240
+    hist = [16.7]                           // время кадров, мс: по кругу, последние N
+    count i from 1 to N - 1
+        hist.add(16.7)
+    at = 0                                  // куда писать следующий
+    have = 0                                // сколько уже записано (до N)
+    late = 0
+    worst = 0.0
+    frames = 0
+    t0 = time_ms()
+    shot = env("SHOT")
+    shot_at = to_int(env("SHOT_AT")) or 120
+    repeat while window_alive()
+        frames += 1
+        dt = frame_ms()
+        if frames > 5                       // первые кадры — запуск окна, их не считаем
+            hist[at] = dt
+            at = (at + 1) % N
+            if have < N
+                have += 1
+        // обычный кадр: среднее без самых длинных (ниже 1,5 от простого среднего)
+        sum = 0.0
+        count j from 0 to N - 1
+            sum += hist[j]
+        avg = sum / N
+        s2 = 0.0
+        n2 = 0
+        count j from 0 to N - 1
+            m = hist[j]
+            if m < avg * 1.5
+                s2 += m
+                n2 += 1
+        norm = avg
+        if n2 > 0
+            norm = s2 / n2
+        if frames > 30 and dt > norm * 1.5
+            late += 1
+        if frames > 30 and dt > worst
+            worst = dt
+        if key_down("space")
+            late = 0
+            worst = 0.0
+        w = window_w()
+        h = window_h()
+        clear_window(rgb(12, 15, 26))
+        pad = round(32 * k)
+        // три полоски: 240, 480, 960 точек в секунду (в точках окна до Retina)
+        now = (time_ms() - t0) / 1000.0
+        speeds = [240.0, 480.0, 960.0]
+        cols = [rgb(47, 209, 191), rgb(125, 85, 245), rgb(255, 170, 60)]
+        count i from 0 to 2
+            y = pad + round(i * 46 * k)
+            span = w - 2 * pad - round(40 * k)
+            x = pad + round(now * speeds[i] * k) % span
+            draw_round(pad, y, w - 2 * pad, round(30 * k), round(8 * k), "", rgb(24, 29, 46))
+            draw_round(x, y, round(40 * k), round(30 * k), round(8 * k), "", cols[i])
+            draw_font(mono, w - pad - round(130 * k), y + round(6 * k), "" + round(speeds[i]) + " т/с", round(13 * k), rgb(150, 160, 185))
+        // цифры
+        ty = pad + round(150 * k)
+        hz = 0
+        if norm > 0
+            hz = round(1000 / norm)
+        draw_font(big, pad, ty, "" + hz + " кадров в секунду", round(30 * k), rgb(240, 244, 250))
+        info = "обычный кадр " + round(norm * 100) / 100.0 + " мс   опоздали: " + late + "   самый долгий: " + round(worst * 10) / 10.0 + " мс"
+        draw_font(mono, pad, ty + round(46 * k), info, round(14 * k), rgb(170, 180, 205))
+        verdict = "ровно: кадры приходят вовремя"
+        vc = rgb(47, 209, 191)
+        if late > frames / 100 + 2
+            verdict = "есть рывки: часть кадров опоздала"
+            vc = rgb(255, 120, 110)
+        draw_font(big, pad, ty + round(76 * k), verdict, round(16 * k), vc)
+        // график: столбик на кадр, высота — время кадра (40 мс = вся высота)
+        gx = pad
+        gy = ty + round(120 * k)
+        gw = w - 2 * pad
+        gh = h - gy - pad
+        if gh > 20
+            draw_round(gx, gy, gw, gh, round(10 * k), "", rgb(20, 24, 38))
+            bw = gw * 1.0 / N
+            count j from 0 to have - 1
+                m = hist[(at - have + j + N) % N]
+                bh = round(clamp_d(m / 40.0, 0.0, 1.0) * (gh - 8))
+                c = rgb(47, 209, 191)
+                if m > norm * 1.5
+                    c = rgb(255, 120, 110)
+                bx = gx + round(j * bw)
+                draw_rect(bx, gy + gh - 4 - bh, round(bw) + 1 - round(bw / 4), bh, c)
+            each g in [16.67, 8.33]          // линии 60 и 120 Гц
+                ly = gy + gh - 4 - round(g / 40.0 * (gh - 8))
+                draw_rect(gx, ly, gw, 1, rgba(255, 255, 255, 60))
+                lab = "60 Гц"
+                if g < 10
+                    lab = "120 Гц"
+                draw_font(mono, gx + gw - round(70 * k), ly - round(18 * k), lab, round(12 * k), rgb(130, 140, 165))
+        if shot != ""
+            if frames == shot_at
+                save_frame(shot)
+            if frames > shot_at + 2
+                stop
+
+func clamp_d(x: dec, a: dec, b: dec) gives r: dec
+    r = x
+    if r < a
+        r = a
+    if r > b
+        r = b
