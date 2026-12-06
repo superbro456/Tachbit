@@ -1,0 +1,25 @@
+// Показать экран из looks.tbs: tb run main.tb [square|glass|mine] [файл.png]
+use ui
+use view
+
+func main()
+    a = args()
+    name = "square"
+    if len(a) > 0
+        name = a[0]
+    try window_open(900, 520, "три вида: " + name)
+    u = ui.start()
+    v = view.file("looks.tbs")
+    frames = 0
+    repeat while window_alive()
+        ui.frame(u)
+        clear_window(u.bg)
+        view.screen(u, v, name)
+        ui.end_frame(u)
+        frames += 1
+        if len(a) > 1 and frames == 40
+            save_frame(a[1])
+        if len(a) > 1 and frames > 42
+            return
+    each e in v.errors
+        print(e)

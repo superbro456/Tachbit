@@ -1,0 +1,163 @@
+// Маленький 2D мир: карта из клеток, камера за героем, спрайт из кадров,
+// столкновения со стенами, фон в два слоя (параллакс). Только встроенные слова.
+//   tb run examples/apps/world2d/main.tb
+// Стрелки — идти, пробел — прыжок.
+
+shared T = int 32          // клетка карты в точках
+
+// карта: # — стена, = — земля, * — монета, . — пусто
+
+func cell(m: list text, c: int, r: int) gives k: text
+    k = "#"
+    if r < 0 or r >= len(m)
+        k = "."
+        return
+    line = m[r]
+    if c < 0 or c >= len(line)
+        return
+    k = line[c]
+
+func solid(m: list text, c: int, r: int)
+    k = cell(m, c, r)
+    return k == "#" or k == "="
+
+func make_map() gives m: list text
+    m.add("..........................................................")
+    m.add("..........................................................")
+    m.add("..........................................................")
+    m.add("...........*..*.................*.*.*.....................")
+    m.add("..........#####..............########.........*...........")
+    m.add("...............................................####.......")
+    m.add(".....*.*.....................*...........................#")
+    m.add("....######.........####....#####.........###.............#")
+    m.add("...........*.*.*.........................................#")
+    m.add("=====....=========..=====......=========.....=============")
+    m.add("=====....=========..=====......=========.....=============")
+
+// стоит ли прямоугольник героя (x, y — левый верх, w × h) хоть на одной стене
+func hits(m: list text, x: dec, y: dec, w: int, h: int)
+    c0 = round(floor(x / T))
+    c1 = round(floor((x + w - 1) / T))
+    r0 = round(floor(y / T))
+    r1 = round(floor((y + h - 1) / T))
+    count r from r0 to r1
+        count c from c0 to c1
+            if solid(m, c, r)
+                return true
+    return false
+
+// спрайт героя: 4 кадра в одной картинке, рисуются один раз через draw_into
+func make_hero() gives img: int
+    img = try image_new(4 * 24, 32)
+    draw_into(img)
+    count f from 0 to 3
+        x = f * 24
+        draw_round(x + 4, 2, 16, 18, 6, "all", rgb(255, 170, 60))     // голова и тело
+        draw_rect(x + 13, 8, 3, 3, rgb(20, 20, 30))                    // глаз
+        step = (f % 2) * 4 - 2
+        draw_rect(x + 7 + step, 20, 4, 10, rgb(74, 127, 214))         // ноги шагают
+        draw_rect(x + 13 - step, 20, 4, 10, rgb(74, 127, 214))
+    draw_into(-1)
+
+func main()
+    try window_open(800, 450, "2D мир")
+    W = window_w()
+    H = window_h()
+    m = make_map()
+    hero = try make_hero()
+    // кадры спрайта — отдельные картинки (вырезать кусок: нарисовать со сдвигом в маленькую)
+    frames = list int
+    count f from 0 to 3
+        one = try image_new(24, 32)
+        draw_into(one)
+        draw_image_alpha(hero, -f * 24, 0)
+        draw_into(-1)
+        frames.add(one)
+    x = 64.0
+    y = 64.0
+    vx = 0.0
+    vy = 0.0
+    on_ground = false
+    walk = 0.0
+    coins = 0
+    taken = list bool
+    repeat len(m) * len(m[0]) times
+        taken.add(false)
+    camx = 0.0
+    shot = env("SHOT")                  // SHOT=кадр.png — сам идёт вправо и сохраняет кадр
+    fr = 0
+    repeat while window_alive()
+        fr += 1
+        dt = frame_ms() / 1000
+        if dt > 0.05
+            dt = 0.05
+        // ввод
+        vx = 0.0
+        if key_down("left")
+            vx = -180.0
+        if key_down("right")
+            vx = 180.0
+        if shot != ""
+            vx = 180.0
+            if fr == 100
+                save_frame(shot)
+            if fr > 102
+                stop
+        if (key_down("space") or (shot != "" and fr % 40 == 0)) and on_ground
+            vy = -420.0
+        vy += 1100 * dt                       // тяжесть
+        // движение по x, потом по y: так герой скользит вдоль стен
+        nx = x + vx * dt
+        if not hits(m, nx, y, 24, 32)
+            x = nx
+        ny = y + vy * dt
+        on_ground = false
+        if hits(m, x, ny, 24, 32)
+            if vy > 0
+                on_ground = true
+            vy = 0.0
+        else
+            y = ny
+        if y > len(m) * T + 200             // упал — назад на старт
+            x = 64.0
+            y = 64.0
+        // монеты
+        c = round(floor((x + 12) / T))
+        r = round(floor((y + 16) / T))
+        k = r * len(m[0]) + c
+        if cell(m, c, r) == "*" and not taken[k]
+            taken[k] = true
+            coins += 1
+        // камера мягко догоняет героя
+        camx += (x - W / 2 - camx) * min(1.0, dt * 6)
+        camx = max(0.0, min(camx, len(m[0]) * T - W + 0.0))
+        cx = round(camx)
+        // фон: небо, дальние горы медленнее камеры (параллакс)
+        draw_gradient(0, 0, W, H, 0, rgb(120, 170, 230), rgb(250, 220, 190), 180)
+        count i from -1 to 6
+            hx = i * 220 - (cx / 4) % 220
+            draw_triangle(hx, H - 60, hx + 110, H - 230, hx + 220, H - 60, rgb(150, 160, 200))
+        // клетки, которые видно
+        c0 = cx / T
+        c1 = (cx + W) / T
+        count r2 from 0 to len(m) - 1
+            count c2 from c0 to c1
+                kk = cell(m, c2, r2)
+                px = c2 * T - cx
+                py = r2 * T + H - len(m) * T
+                if kk == "#"
+                    draw_rect(px, py, T, T, rgb(120, 90, 70))
+                    draw_rect(px, py, T, 4, rgb(150, 120, 90))
+                else if kk == "="
+                    draw_rect(px, py, T, T, rgb(90, 160, 80))
+                else if kk == "*" and not taken[r2 * len(m[0]) + c2]
+                    draw_circle(px + T / 2, py + T / 2, 8, rgb(250, 200, 60))
+        // герой: кадр меняется, пока он идёт по земле
+        if vx != 0 and on_ground
+            walk += dt * 10
+        f = round(floor(walk)) % 4
+        hx2 = round(x) - cx
+        hy2 = round(y) + H - len(m) * T
+        draw_image_alpha(frames[f], hx2, hy2)
+        draw_round(10, 10, 150, 30, 8, "all", rgba(0, 0, 0, 120))
+        draw_text(20, 17, "Монеты: " + coins, 1, rgb(255, 255, 255))

@@ -1,0 +1,178 @@
+// Один и тот же экран в трёх видах: квадратный, закруглённый со стеклом 50%, свой дизайн.
+// Имена экранов и стилей временные.
+
+// ---------- 1. квадратный: никаких закруглений ----------
+style sq_card from card
+    backcolor: white
+    corner.radius: 0
+    corner.width: 1
+    corner.color: #d4d4d8
+    shadow: none
+    padding: 20
+style sq_field from field
+    corner.radius: 0
+    backcolor: white
+    color: #18181b
+    corner.color: #a1a1aa
+    focus.corner.color: #18181b
+style sq_btn from btn
+    corner.radius: 0
+    backcolor: #18181b
+    color: white
+    font: bold
+    hover.backcolor: #3f3f46
+    shadow: none
+style sq_ghost from btn
+    corner.radius: 0
+    backcolor: white
+    color: #18181b
+    corner.width: 1
+    corner.color: #18181b
+    hover.backcolor: #f4f4f5
+    shadow: none
+
+screen square 3x4
+    theme: solid
+    backcolor: #f4f4f5
+    rows: 60 * * 56
+    pad: 28
+    gap: 20
+    title (A1:C1)
+        text: Мои курсы
+        size: 1.8em
+        font: heavy
+        color: #18181b
+    sq_card login (A2:B4)
+    heading (A2:B2)
+        text: Вход
+        color: #18181b
+    sq_field mail (A3:B3)
+        hint: name@mail.com
+    sq_btn go (A4:B4)
+        text: Войти
+    sq_card promo (C2:C3)
+        backcolor: #18181b
+    text (C2:C3)
+        text: 12 курсов, 340 уроков. Начните с бесплатных.
+        wrap: yes
+        color: white
+        size: 18
+        font: bold
+        padding: 8
+    sq_ghost back (C4)
+        text: Назад
+
+// ---------- 2. закруглённый, стекло 50% ----------
+style gl_card from card
+    backcolor: rgba(255, 255, 255, 0.5)
+    corner.color: rgba(255, 255, 255, 0.7)
+    corner.radius: 24
+    blur: 20
+    shadow: 0 10 30 rgba(15, 23, 42, 0.18)
+    padding: 24
+style gl_field from field
+    corner.radius: 14
+    backcolor: rgba(255, 255, 255, 0.5)
+    color: #0f172a
+    corner.color: rgba(255, 255, 255, 0.8)
+style gl_btn from btn
+    shape: pill
+    backcolor: rgba(255, 255, 255, 0.5)
+    color: #0f172a
+    font: bold
+    hover.backcolor: rgba(255, 255, 255, 0.7)
+    transition: 200
+
+screen glass 3x4
+    backimage: sky.jpg
+    backfit: cover
+    rows: 60 * * 56
+    pad: 28
+    gap: 20
+    title (A1:C1)
+        text: Мои курсы
+        size: 1.8em
+        font: heavy
+        color: white
+        text.shadow: yes
+    gl_card login (A2:B4)
+    heading (A2:B2)
+        text: Вход
+        color: #0f172a
+    gl_field mail (A3:B3)
+        hint: name@mail.com
+    gl_btn go (A4:B4)
+        text: Войти
+        backcolor: rgba(79, 70, 229, 0.5)
+        color: white
+        hover.backcolor: rgba(79, 70, 229, 0.7)
+    gl_card promo (C2:C3)
+    text (C2:C3)
+        text: 12 курсов, 340 уроков. Начните с бесплатных.
+        wrap: yes
+        color: #0f172a
+        size: 18
+        font: bold
+        padding: 8
+    gl_btn back (C4)
+        text: Назад
+
+// ---------- 3. свой дизайн: тёплый «журнальный» — толстые рамки, жёсткая тень без размытия ----------
+style my_card from card
+    backcolor: #fffaf0
+    corner.radius: 6
+    corner.width: 3
+    corner.color: #1c1917
+    shadow: 8 8 0 #1c1917
+    padding: 22
+style my_field from field
+    corner.radius: 6
+    backcolor: white
+    color: #1c1917
+    corner.width: 2
+    corner.color: #1c1917
+    focus.backcolor: #fef3c7
+style my_btn from btn
+    corner.radius: 6
+    corner.width: 3
+    corner.color: #1c1917
+    backcolor: #facc15
+    color: #1c1917
+    font: heavy
+    shadow: 5 5 0 #1c1917
+    hover.backcolor: #fde047
+    active.shadow: none
+style my_ghost from my_btn
+    backcolor: #fb7185
+    hover.backcolor: #fda4af
+
+screen mine 3x4
+    theme: solid
+    backcolor: #fde68a
+    rows: 60 * * 56
+    pad: 28
+    gap: 22
+    title (A1:C1)
+        text: Мои курсы
+        size: 1.9em
+        font: heavy
+        color: #1c1917
+    my_card login (A2:B4)
+    heading (A2:B2)
+        text: Вход
+        color: #1c1917
+    my_field mail (A3:B3)
+        hint: name@mail.com
+    my_btn go (A4:B4)
+        text: Войти
+    my_card promo (C2:C3)
+        backcolor: #a5f3fc
+    text (C2:C3)
+        text: 12 курсов, 340 уроков. Начните с бесплатных.
+        wrap: yes
+        color: #1c1917
+        size: 18
+        font: heavy
+        padding: 8
+    my_ghost back (C4)
+        text: Назад
