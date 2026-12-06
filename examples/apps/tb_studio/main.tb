@@ -223,7 +223,8 @@ func timeline(u: Ui, x: int, y: int, w: int, h: int, k: dec, mono: int, t: dec, 
     count i from 0 to 2
         bx = x + i * (bs + round(6 * k))
         over = ui.free(u) and ui.inside(u, bx, y, bs, bs)
-        ui.shade(u, bx, y, bs, bs, round(8 * k), ui.mix(rgb(34, 39, 56), rgb(70, 78, 110), 40 * bool_int(over)))
+        // прозрачный акрил: светлая плоская заливка и тонкий светлый край, без выпуклого блеска
+        ui.rframe_r(u, bx, y, bs, bs, round(8 * k), rgba(255, 255, 255, 26 + 22 * bool_int(over)), rgba(255, 255, 255, 90))
         ui.icon(names[i], (bx + round(5 * k)) * 1.0, (y + round(5 * k)) * 1.0, (bs - round(10 * k)) * 1.0, rgb(220, 226, 240))
         if over and u.press and i == 1
             p = not playing
@@ -293,11 +294,11 @@ func drop_first_t(xs: list text) gives r: list text
     count i from 1 to len(xs) - 1
         r.add(xs[i])
 
-// фон редактора: её фото (закат) под лёгкой фиолетово-синей дымкой, только в полосе (x, y, w, h)
+// фон редактора: её фото (закат) под лёгким затемнением, только в полосе (x, y, w, h)
 func backdrop(img: int, ix: int, iy: int, x: int, y: int, w: int, h: int)
     if w <= 0 or h <= 0
         return
     clip_rect(x, y, w, h)
     draw_image(img, ix, iy)
-    draw_rect(x, y, w, h, rgba(22, 14, 70, 70))
+    draw_rect(x, y, w, h, rgba(10, 8, 24, 60))
     clip_end()
