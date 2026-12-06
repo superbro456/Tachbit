@@ -29,6 +29,7 @@ screen studio 5x14
         size: 17
         color: #eef1f8
     tabs main (C1)
+        color: #d3d8ff
         items: Сцена | Инструменты | Свет | Шейдеры | Экспорт
         value: 0
         corner.style: line
@@ -42,6 +43,7 @@ screen studio 5x14
         backcolor: transparent
         color: #aab6ff
     tabs mode (C2)
+        color: #d3d8ff
         items: Модели | Свет | Шейдеры | TAA | HDR
         value: 1
         corner.radius: 12
@@ -89,9 +91,11 @@ screen studio 5x14
     card hier (B3:B12)
         style: panel
     heading htitle (B3)
+        color: #eef0ff
         text: Иерархия
         size: 15
     tree scene (B4:B12)
+        color: #d3d8ff
         items: [scene] Сцена | > [folder #5b8cff] Остров | >> [cube] Дом | >> [cube] Мостик | >> [folder #44d4ff] Деревья | >>> [cube] Дуб 1 | >>> [cube] Дуб 2 | >>> [cube] Сосна | > [folder #ff6b6b] Свет | >> [light] Солнце | >> [light #ff9a4d] Фонарь у двери | > [camera] Камера | > [folder #c08bff] Звуки | >> [file] прибой.wav | >> [file] ветер.wav | > [folder #ffb648] Шейдеры | >> [file] вода.tb | >> [file] закат.tb
         value: 2
         accent: #8b7bff
@@ -104,10 +108,12 @@ screen studio 5x14
     card insp (D3:E12)
         style: panel
     heading ititle (D3:E3)
+        color: #eef0ff
         text: Инспектор: Дом
         size: 15
     note (D4)
         text: Имя
+        color: #c3c9f5
     field iname (E4)
         value: Дом у маяка
         corner.radius: 10
@@ -115,6 +121,7 @@ screen studio 5x14
         corner.color: rgba(160, 150, 255, 0.25)
     note (D5)
         text: Солнце
+        color: #c3c9f5
     slider sun (E5)
         min: 0
         max: 100
@@ -122,6 +129,7 @@ screen studio 5x14
         accent: #ffb648
     note (D6)
         text: Тени
+        color: #c3c9f5
     slider shade (E6)
         min: 0
         max: 100
@@ -129,6 +137,7 @@ screen studio 5x14
         accent: #8b7bff
     note (D7)
         text: Туман
+        color: #c3c9f5
     slider fog (E7)
         min: 0
         max: 100
@@ -136,17 +145,21 @@ screen studio 5x14
         accent: #44d4ff
     note (D8)
         text: Углы
+        color: #c3c9f5
     tabs look (E8)
+        color: #d3d8ff
         items: Острая | Таблетка
         value: 1
         look: pills
         corner.radius: 14
         accent: #8b7bff
     switch taa (D9:E9)
+        color: #d3d8ff
         text: TAA Фибоначчи 34
         on: yes
         accent: #44d4ff
     switch hdr (D10:E10)
+        color: #d3d8ff
         text: HDR 16 бит
         on: yes
         accent: #8b7bff
