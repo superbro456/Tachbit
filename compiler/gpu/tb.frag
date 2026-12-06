@@ -111,6 +111,33 @@ void main() {
         col = vec4(v, 1.0);
         return;
     }
+    if (m == 12u || m == 13u) {   // размытие (blur_rect): шатёр по строкам (12) или столбцам (13), копия места — в frame
+        ivec2 lo = vq.xy >> 4, hi = (vq.zw >> 4) - 1;
+        if (p.x < lo.x || p.y < lo.y || p.x > hi.x || p.y > hi.y) discard;
+        int R = int(vcm.x), W = int(pc.size.x);
+        ivec2 d = m == 12u ? ivec2(1, 0) : ivec2(0, 1);
+        gl_FragDepth = 0.0;
+        if (pc.hdr != 0) {   // кадр RGBA16F: дробно, без округления
+            vec3 acc = vec3(0.0);
+            for (int t = -2 * R; t <= 2 * R; t++) {
+                ivec2 q = clamp(p + d * t, lo, hi);
+                uint i = uint(q.y * W + q.x);
+                vec2 rg = unpackHalf2x16(frame.fr[2u * i]), ba = unpackHalf2x16(frame.fr[2u * i + 1u]);
+                acc += float(2 * R + 1 - abs(t)) * vec3(rg, ba.x);
+            }
+            col = vec4(acc / float((2 * R + 1) * (2 * R + 1)), 1.0);
+            return;
+        }
+        uint sr = 0u, sg = 0u, sb = 0u;
+        for (int t = -2 * R; t <= 2 * R; t++) {
+            ivec2 q = clamp(p + d * t, lo, hi);
+            uint v = frame.fr[uint(q.y * W + q.x)], wt = uint(2 * R + 1 - abs(t));
+            sr += (v >> 16 & 255u) * wt; sg += (v >> 8 & 255u) * wt; sb += (v & 255u) * wt;
+        }
+        uint S = uint((2 * R + 1) * (2 * R + 1));
+        col = vec4((vec3(float((sr + S / 2u) / S), float((sg + S / 2u) / S), float((sb + S / 2u) / S)) + 0.25) / 255.0, 1.0);
+        return;
+    }
     float depth = 0.0;
     uint a = 255u;   // прямоугольник и круг: старший байт цвета — прозрачность (rgba)
     uint c = vcm.x;

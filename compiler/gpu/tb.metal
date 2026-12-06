@@ -50,7 +50,7 @@ static uint tb_shadow_a(uint q, int r, int size, uint ca) {
 struct TbOut { float4 c [[color(0)]]; float d [[depth(any)]]; };
 // скругление обрезки (clip_round): углы прямоугольника k срезаны по кругу радиуса r; r = 0 — нет (tb_kcov в runtime.h)
 // hdr = 1 — кадр RGBA16F: градиент и тень считаются дробно (без ступенек 1/255), в конце кадра — шум (tb_frag8)
-struct TbK { int4 k; int r; int hdr; };
+struct TbK { int4 k; int r; int hdr; int w; };   // w — ширина кадра (размытие читает копию по строкам)
 static uint tb_kcov(int2 p, constant TbK &kc) {
     int r = kc.r, ox, oy;
     if (p.x < kc.k.x + r) ox = kc.k.x + r; else if (p.x >= kc.k.z - r) ox = kc.k.z - r; else return 255u;
@@ -108,9 +108,26 @@ static uint tb_fancy(int2 p, uint at, int2 o, thread uint &c, const device uint4
     return ((255u - (c >> 24)) * cov + 127u) / 255u;
 }
 fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], const device uint *img [[buffer(1)]],
-                       const device uint4 *pl [[buffer(2)]], constant TbK &kc [[buffer(14)]]) {
+                       const device uint4 *pl [[buffer(2)]], const device uint *fr [[buffer(3)]], constant TbK &kc [[buffer(14)]]) {
     int2 p = int2(v.pos.xy);
     uint m = v.cm.y, k = m >> 30;
+    if (m == 12u || m == 13u) {   // размытие (blur_rect): шатёр по строкам (12) или столбцам (13); fr — копия кадра 8 бит
+        int2 lo = v.q.xy >> 4, hi = (v.q.zw >> 4) - 1;
+        if (p.x < lo.x || p.y < lo.y || p.x > hi.x || p.y > hi.y) discard_fragment();
+        int R = int(v.cm.x), W = kc.w;
+        int2 d = m == 12u ? int2(1, 0) : int2(0, 1);
+        uint sr = 0u, sg = 0u, sb = 0u;
+        for (int t = -2 * R; t <= 2 * R; t++) {
+            int2 q = clamp(p + d * t, lo, hi);
+            uint c8 = fr[uint(q.y * W + q.x)], wt = uint(2 * R + 1 - abs(t));
+            sr += (c8 >> 16 & 255u) * wt; sg += (c8 >> 8 & 255u) * wt; sb += (c8 & 255u) * wt;
+        }
+        uint S = uint((2 * R + 1) * (2 * R + 1));
+        TbOut o;
+        o.c = float4((float3(float((sr + S / 2u) / S), float((sg + S / 2u) / S), float((sb + S / 2u) / S)) + 0.25) / 255.0, 1.0);
+        o.d = 0.0;
+        return o;
+    }
     float depth = 0.0;
     uint a = 255u;   // прямоугольник и круг: старший байт цвета — прозрачность (rgba)
     uint c = v.cm.x;
