@@ -4,6 +4,7 @@
 //   tb run examples/apps/studio/studio.tb
 use ui
 use view
+use svg
 
 func clamp(v: dec, lo: dec, hi: dec) gives r: dec
     r = v
@@ -88,87 +89,26 @@ func glass_edge(x: int, y: int, w: int, h: int, r: int)
 func over(mx: int, my: int, x: int, y: int, w: int, h: int)
     return mx >= x and mx <= x + w and my >= y and my <= y + h
 
-// ---------- свои значки (нарисованы кодом, чёткие при любом размере) ----------
-// x, y — левый верхний угол квадрата size×size
+// ---------- значки SVG (папка icons): вся фигура заливается один раз с точным сглаживанием ----------
+// в файлах основной цвет #2fd1bf и прозрачность группы opacity="1" — их подменяем на нужные
 
-// волна — конвейер рендера
-func ic_wave(x: dec, y: dec, z: dec, c: int)
-    px = x
-    py = y + z / 2
-    count i from 1 to 12
-        nx = x + z * i / 12.0
-        ny = y + z / 2 - sin(i / 12.0 * 6.283) * z * 0.3
-        ui.smooth_line(px, py, nx, ny, max(1.2, z / 10.0), c)
-        px = nx
-        py = ny
+func hex2(n: int) gives res: text
+    d = "0123456789abcdef"
+    res = cut(d, n / 16, n / 16) + cut(d, n % 16, n % 16)
 
-// микросхема — видеокарта: рамка и по две ножки с каждой стороны (на 16 точках больше не видно)
-func ic_chip(x: dec, y: dec, z: dec, c: int)
-    t = max(1.0, z / 11.0)
-    r = round(z * 0.6)
-    bx = round(x + (z - r) / 2)
-    by = round(y + (z - r) / 2)
-    ui.smooth_line(bx * 1.0, by * 1.0, (bx + r) * 1.0, by * 1.0, t, c)
-    ui.smooth_line((bx + r) * 1.0, by * 1.0, (bx + r) * 1.0, (by + r) * 1.0, t, c)
-    ui.smooth_line((bx + r) * 1.0, (by + r) * 1.0, bx * 1.0, (by + r) * 1.0, t, c)
-    ui.smooth_line(bx * 1.0, (by + r) * 1.0, bx * 1.0, by * 1.0, t, c)
-    draw_rect(bx + r / 3, by + r / 3, r - 2 * (r / 3) + 1, r - 2 * (r / 3) + 1, c)
-    count i from 1 to 2
-        o = (bx + i * r / 3) * 1.0
-        ui.smooth_line(o, round(y) * 1.0, o, by * 1.0, t, c)
-        ui.smooth_line(o, (by + r) * 1.0, o, round(y + z) * 1.0, t, c)
-        ui.smooth_line(round(x) * 1.0, (by + i * r / 3) * 1.0, bx * 1.0, (by + i * r / 3) * 1.0, t, c)
-        ui.smooth_line((bx + r) * 1.0, (by + i * r / 3) * 1.0, round(x + z) * 1.0, (by + i * r / 3) * 1.0, t, c)
+func hex_rgb(c: int) gives res: text
+    res = "#" + hex2(bit_and(shift_right(c, 16), 255)) + hex2(bit_and(shift_right(c, 8), 255)) + hex2(bit_and(c, 255))
 
-// стопка слоёв — композиция
-func ic_stack(x: dec, y: dec, z: dec, c: int)
-    count i from 0 to 2
-        cy = y + z * (0.28 + i * 0.22)
-        a = 255 - i * 70
-        cc = rgba(bit_and(shift_right(c, 16), 255), bit_and(shift_right(c, 8), 255), bit_and(c, 255), a)
-        ui.smooth_line(x + z * 0.08, cy, x + z / 2, cy - z * 0.18, max(1.0, z / 12.0), cc)
-        ui.smooth_line(x + z / 2, cy - z * 0.18, x + z * 0.92, cy, max(1.0, z / 12.0), cc)
-        ui.smooth_line(x + z * 0.92, cy, x + z / 2, cy + z * 0.18, max(1.0, z / 12.0), cc)
-        ui.smooth_line(x + z / 2, cy + z * 0.18, x + z * 0.08, cy, max(1.0, z / 12.0), cc)
-
-// значок слоя по номеру: 0 RGBA16F, 1 Blur Pass, 2 Clip Mask, 3 SDF Shadows, 4 Aniso 16x
-func ic_layer(n: int, x: dec, y: dec, z: dec, on: bool)
-    c = rgb(47, 209, 191)
-    a = 255
-    if not on
-        c = rgba(255, 255, 255, 60)
-        a = 60
-    cx = round(x + z / 2)
-    cy = round(y + z / 2)
-    r = round(z / 2)
-    if n == 0
-        // четыре канала: красный, зелёный, синий, прозрачность
-        d = round(z * 0.2)
-        draw_circle(cx - d, cy - d, d, rgba(255, 95, 110, a))
-        draw_circle(cx + d, cy - d, d, rgba(80, 220, 140, a))
-        draw_circle(cx - d, cy + d, d, rgba(80, 150, 255, a))
-        draw_circle(cx + d, cy + d, d, rgba(255, 255, 255, a * 2 / 3))
-    else if n == 1
-        // размытие: круги расходятся и бледнеют
-        draw_circle(cx, cy, r, rgba(47, 209, 191, a / 5))
-        draw_circle(cx, cy, r * 2 / 3, rgba(47, 209, 191, a * 2 / 5))
-        draw_circle(cx, cy, r / 3, c)
-    else if n == 2
-        // маска: рамка со скруглением и фигура внутри
-        draw_arc(cx, cy, r - 1, max(1, round(z * 0.1)), 0, 360, c)
-        draw_round(cx - r / 2, cy - r / 2, r, r, round(z * 0.08), "all", c)
-    else if n == 3
-        // мягкая тень под кругом
-        draw_shadow(cx - r / 2 + 2, cy - r / 2 + 3, r, r, r / 2, round(z * 0.25), rgba(0, 0, 0, a * 3 / 4))
-        draw_circle(cx - 1, cy - 1, r * 2 / 3, c)
-    else
-        // анизотропия: плитка уходит вдаль — линии сходятся
-        count i from 0 to 3
-            fy = y + z * (0.15 + i * 0.25)
-            half = z * (0.18 + i * 0.1)
-            ui.smooth_line(cx - half, fy, cx + half, fy, max(1.0, z / 12.0), c)
-        ui.smooth_line(cx - z * 0.18, y + z * 0.15, cx - z * 0.48, y + z * 0.9, max(1.0, z / 12.0), c)
-        ui.smooth_line(cx + z * 0.18, y + z * 0.15, cx + z * 0.48, y + z * 0.9, max(1.0, z / 12.0), c)
+// значок name цвета c (op — прозрачность 0…1) в квадрате size×size; готовые запоминаются
+func icon_svg(cache: dict text Svg, name: text, x: int, y: int, size: int, c: int, op: dec)
+    key = name + "|" + c + "|" + round(op * 100)
+    if not cache.has(key)
+        src = read_file("icons/" + name + ".svg") else err
+            return
+        src = replace(src, "#2fd1bf", hex_rgb(c))
+        src = replace(src, "opacity=\"1\"", "opacity=\"" + op + "\"")
+        cache[key] = svg.from_text(src)
+    svg.draw(cache[key], x, y, size, size)
 
 // число с двумя знаками после точки: 0.57
 func two(x: dec) gives res: text
@@ -203,7 +143,8 @@ func main()
     hover = [0.0, 0.0, 0.0, 0.0]
     heads, stats = tab_texts()
     tabs = ["Обзор движка", "Шейдеры GPU", "Сцена 3D", "Анимация"]
-    tab_icons = ["gear", "star", "camera", "play"]       // те же, что у вкладок в studio.tbs
+    tab_icons = ["engine", "shaders", "scene", "anim"]   // файлы icons/*.svg
+    icons = dict text Svg
     layers_on = [true, true, true, true, true]
     pick = 0
     active_tab = -1
@@ -305,7 +246,7 @@ func main()
             gap = fs / 2
             tw2 = text_width(u.bold, tabs[pick], fs) + isz + gap
             lx = round(pill_x) + (tw - tw2) / 2
-            ui.icon(tab_icons[pick], lx * 1.0, round(ty + (th - isz) / 2) * 1.0, isz * 1.0, rgb(10, 15, 25))
+            icon_svg(icons, tab_icons[pick], lx, ty + (th - isz) / 2, isz, rgb(10, 15, 25), 1.0)
             draw_font(u.bold, lx + isz + gap, ty + (th - fs * 5 / 4) / 2, tabs[pick], fs, rgb(10, 15, 25))
         intro = clamp(t * 1.8, 0.0, 1.0)
         if intro < 1.0
@@ -342,25 +283,32 @@ func main()
             draw_arc(cx, cy, 62 * s, th2, 0, 360, rgba(255, 255, 255, 18))
             draw_arc(cx, cy, 86 * s, th2, 0, round(ms / 0.8 * 360), rgb(165, 115, 255))
             draw_arc(cx, cy, 62 * s, th2, 0, round(175 + cos(t * 1.2) * 45), rgb(47, 209, 191))
-        // значки у подписей карточек и у слоёв
+        // значки у вкладок (кроме выбранной — её значок на пилюле), у подписей карточек и у слоёв
+        fs = round(13 * k)
+        isz = fs * 5 / 4
+        count ti from 0 to 3
+            x, y, cw, ch = place(v, "tab" + ti)
+            if cw > 0 and ti != pick
+                tw2 = text_width(u.bold, tabs[ti], fs) + isz + fs / 2
+                icon_svg(icons, tab_icons[ti], x + (cw - tw2) / 2, y + (ch - isz) / 2, isz, rgb(210, 220, 235), 1.0)
+        lab_icons = ["wave", "chip", "stack"]
         lab_cols = [rgb(110, 235, 220), rgb(195, 165, 255), rgb(140, 190, 255)]
         count li from 0 to 2
             x, y, cw, ch = place(v, "lab" + li)
             if cw > 0
-                z = 16.0 * k
-                ix = round(x - 24.0 * k) * 1.0                     // на целую точку: линии не размываются
-                iy = round(y + (ch - z) / 2) * 1.0
-                if li == 0
-                    ic_wave(ix, iy, z, lab_cols[0])
-                else if li == 1
-                    ic_chip(ix, iy, z, lab_cols[1])
-                else
-                    ic_stack(ix, iy, z, lab_cols[2])
+                z = round(16 * k)
+                icon_svg(icons, lab_icons[li], x - round(24 * k), y + (ch - z) / 2, z, lab_cols[li], 1.0)
+        layer_icons = ["rgba", "blur", "clip", "sdf", "aniso"]
         count li from 0 to 4
             x, y, cw, ch = place(v, "l" + li)
             if cw > 0
-                z = 17.0 * k
-                ic_layer(li, round(x + 8.0 * k) * 1.0, round(y + (ch - z) / 2) * 1.0, z, layers_on[li])
+                z = round(18 * k)
+                c = rgb(47, 209, 191)
+                op = 1.0
+                if not layers_on[li]
+                    c = rgb(255, 255, 255)
+                    op = 0.3
+                icon_svg(icons, layer_icons[li], x + round(7 * k), y + (ch - z) / 2, z, c, op)
         if intro < 1.0
             group_end()
         ui.end_frame(u)

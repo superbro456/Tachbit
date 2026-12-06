@@ -14,10 +14,12 @@ style glass from card
     animate: fade-in
     animate.time: 0.55s
 
-// вкладка со значком: 127×40, отступ от края панели 7 со всех сторон (радиус 27 − 7 = 20), значок и текст по центру, Inter SemiBold 13;
+// вкладка со значком: 127×40, отступ от края панели 7 со всех сторон (радиус 27 − 7 = 20), значок (SVG из icons, рисует studio.tb на месте прозрачной точки) и текст по центру, Inter SemiBold 13;
 // цветная «пилюля» под выбранной вкладкой плавно едет к ней: её и цвет текста меняет studio.tb
 style tab from btn
     look: ghost
+    icon: dot
+    icon.color: rgba(0, 0, 0, 0)
     height: 40
     color: #d2dceb
     corner.radius: 20
@@ -70,7 +72,7 @@ style muted from text
     animate: fade-in
     animate.time: 0.55s
 
-// значок слоя рисует studio.tb на месте точки (своя картинка у каждого слоя)
+// значок слоя рисует studio.tb из icons/*.svg на месте прозрачной точки
 style layer from chip
     backcolor: rgba(255, 255, 255, 0)
     color: #f0f5ff
@@ -90,16 +92,12 @@ screen studio 1x1
         corner.radius: 27
     tab tab0 (297, 35, 127, 40)
         text: Обзор движка
-        icon: gear
     tab tab1 (430, 35, 127, 40)
         text: Шейдеры GPU
-        icon: star
     tab tab2 (563, 35, 127, 40)
         text: Сцена 3D
-        icon: camera
     tab tab3 (696, 35, 127, 40)
         text: Анимация
-        icon: play
 
     // ---- левая карточка: живая волна (её рисует studio.tb) ----
     glass wave (64, 116, 620, 340)
