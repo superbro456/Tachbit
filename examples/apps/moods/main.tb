@@ -1,0 +1,238 @@
+// Четыре настроения одного языка: закат (музыка), океан (погода), мята (дела) и неон (игра).
+// Всё нарисовано словами ядра (draw_gradient, draw_shadow, clip_round) и ui (arc, slider, check, tabs, mark).
+// Живое: пластинка крутится, волна бежит, свечение дышит, кольца набегают пружиной.
+//   tb run main.tb            — окно
+//   tb run main.tb кадр.png   — снять кадр и выйти
+use ui
+
+func main()
+    a = args()
+    window_sharp()
+    try window_open(1220, 820, "Tachbit — четыре настроения")
+    u = ui.start()
+    k = window_scale()
+    disp = ui.font_named(u, "display")
+    heavy = ui.font_named(u, "heavy")
+    mono = ui.font_named(u, "mono")
+    rb = ui.font_named(u, "rounded bold")
+    regular = ui.font_named(u, "regular")
+    vol = 64
+    day = 0
+    tasks = [true, true, false, false]
+    focus = true
+    frames = 0
+    t0 = time_ms()
+    repeat while window_alive()
+        ui.frame(u)
+        t = (time_ms() - t0) / 1000.0
+        if len(a) > 0
+            t = 2.6                              // снимок — всегда один и тот же миг
+        clear_window(rgb(8, 9, 14))
+        W = window_w()
+        H = window_h()
+        m = round(20 * k)
+        pw = (W - 3 * m) / 2
+        ph = (H - 3 * m) / 2
+        vol = sunset(u, m, m, pw, ph, t, k, disp, mono, regular, vol)
+        day = ocean(u, 2 * m + pw, m, pw, ph, t, k, heavy, mono, regular, day)
+        focus = mint(u, m, 2 * m + ph, pw, ph, t, k, disp, rb, tasks, focus)
+        neon(u, 2 * m + pw, 2 * m + ph, pw, ph, t, k, heavy, mono)
+        ui.end_frame(u)
+        frames += 1
+        if len(a) > 0 and frames == 30
+            save_frame(a[0])
+        if len(a) > 0 and frames > 32
+            return
+
+// цвета ui для одного экрана
+func paint(u: Ui, bg: int, ink: int, dim: int, accent: int, on_acc: int, raised: int, field: int, line: int)
+    u.bg = bg
+    u.ink = ink
+    u.dim = dim
+    u.accent = accent
+    u.on_accent = on_acc
+    u.raised = raised
+    u.fieldbg = field
+    u.line = line
+
+func P(k: dec, n: dec)
+    return round(n * k)
+
+// ---------- 1. Закат: плеер ----------
+func sunset(u: Ui, x: int, y: int, w: int, h: int, t: dec, k: dec, disp: int, mono: int, regular: int, vol: int) gives v: int
+    v = vol
+    R = P(k, 26)
+    clip_round(x, y, w, h, R)
+    draw_gradient(x, y, w, h, 0, rgb(255, 146, 92), rgb(122, 44, 214), 135)
+    draw_gradient(x, y, w, h, 0, rgba(255, 64, 129, 150), rgba(255, 64, 129, 0), 45)
+    // пятна света плывут
+    bx = x + w * 3 / 4 + P(k, 30 * sin(t * 0.7))
+    draw_shadow(bx - P(k, 60), y + P(k, 40), P(k, 120), P(k, 120), P(k, 60), P(k, 80), rgba(255, 220, 140, 120))
+    // стеклянная карточка
+    cx = x + P(k, 28)
+    cy = y + P(k, 28)
+    cw = w - P(k, 56)
+    ch = h - P(k, 56)
+    draw_shadow(cx, cy + P(k, 14), cw, ch, P(k, 22), P(k, 34), rgba(60, 0, 60, 110))
+    ui.rbox(u, cx, cy, cw, ch, P(k, 22), rgba(255, 255, 255, 40))
+    draw_gradient(cx, cy, cw, ch * 382 / 1000, P(k, 22), rgba(255, 255, 255, 30), rgba(255, 255, 255, 0), 180)
+    edge(cx, cy, cw, P(k, 22), k)
+    // пластинка: градиент вертится, по краю бежит время песни
+    D = P(k, 150)
+    ax = cx + P(k, 28)
+    ay = cy + P(k, 30)
+    draw_shadow(ax, ay + P(k, 10), D, D, D / 2, P(k, 26), rgba(80, 0, 40, 140))
+    draw_gradient(ax, ay, D, D, D / 2, rgb(255, 214, 110), rgb(255, 64, 129), round(t * 40.0) % 360)
+    draw_gradient(ax + D / 4, ay + D / 4, D / 2, D / 2, D / 4, rgb(60, 16, 70), rgb(120, 30, 110), 0)
+    draw_round(ax + D / 2 - P(k, 6), ay + D / 2 - P(k, 6), P(k, 12), P(k, 12), P(k, 6), "", rgb(255, 230, 200))
+    song = (t * 0.06) - floor(t * 0.06)
+    ui.arc(ax + D / 2.0, ay + D / 2.0, D / 2.0 + P(k, 10), 0.0, 1.0, P(k, 3) * 1.0, rgba(255, 255, 255, 190))
+    ui.arc(ax + D / 2.0, ay + D / 2.0, D / 2.0 + P(k, 10), 0.0, 0.25 + song * 0.7, P(k, 3) * 1.0, rgb(255, 255, 255))
+    // слова: разный вес и размер
+    tx = ax + D + P(k, 34)
+    draw_font(mono, tx, ay + P(k, 6), "СЕЙЧАС ИГРАЕТ", P(k, 11), rgba(255, 255, 255, 90))
+    draw_font(disp, tx, ay + P(k, 28), "Огни Бишкека", P(k, 30), rgb(255, 255, 255))
+    draw_font(regular, tx, ay + P(k, 70), "Tachbit Sessions · 2026", P(k, 14), rgba(255, 255, 255, 70))
+    // кнопки: назад, большая «играть», вперёд
+    by = ay + P(k, 104)
+    ui.icon("back", tx * 1.0, (by + P(k, 14)) * 1.0, P(k, 24) * 1.0, rgb(255, 255, 255))
+    pb = P(k, 54)
+    px0 = tx + P(k, 46)
+    glow = 0.5 + 0.5 * sin(t * 2.4)
+    draw_shadow(px0, by + P(k, 4), pb, pb, pb / 2, P(k, 18), rgba(255, 255, 255, round(60 + 60 * glow)))
+    draw_gradient(px0, by, pb, pb, pb / 2, rgb(255, 255, 255), rgb(255, 222, 235), 180)
+    ui.icon("pause", (px0 + pb / 2 - P(k, 12)) * 1.0, (by + pb / 2 - P(k, 12)) * 1.0, P(k, 24) * 1.0, rgb(200, 40, 110))
+    ui.icon("arrow", (px0 + pb + P(k, 22)) * 1.0, (by + P(k, 14)) * 1.0, P(k, 24) * 1.0, rgb(255, 255, 255))
+    // громкость
+    paint(u, rgb(160, 60, 140), rgb(255, 255, 255), rgba(255, 255, 255, 70), rgb(255, 255, 255), rgb(150, 30, 90), rgba(255, 255, 255, 170), rgba(255, 255, 255, 200), rgba(255, 255, 255, 160))
+    sy = cy + ch - P(k, 58)
+    draw_font(mono, cx + P(k, 28), sy + P(k, 4), "1:42", P(k, 12), rgba(255, 255, 255, 60))
+    draw_font(mono, cx + cw - P(k, 64), sy + P(k, 4), "3:58", P(k, 12), rgba(255, 255, 255, 60))
+    v = ui.slider(u, "vol", cx + P(k, 80), sy, cw - P(k, 170), P(k, 22), vol, 0, 100)
+    clip_end()
+
+// ---------- 2. Океан: погода ----------
+func ocean(u: Ui, x: int, y: int, w: int, h: int, t: dec, k: dec, heavy: int, mono: int, regular: int, day: int) gives d: int
+    d = day
+    R = P(k, 26)
+    clip_round(x, y, w, h, R)
+    draw_gradient(x, y, w, h, 0, rgb(3, 20, 46), rgb(11, 92, 138), 160)
+    draw_shadow(x + w - P(k, 200), y - P(k, 60), P(k, 220), P(k, 160), P(k, 80), P(k, 90), rgba(79, 209, 255, 70))
+    // волны: столбики шириной в 2 точки, каждый — градиент вниз до дна
+    wave(x, y, w, h, t, k, 0.70, 16.0, 1.3, rgba(79, 209, 255, 120))
+    wave(x, y, w, h, t * 1.4 + 2.0, k, 0.79, 11.0, 2.1, rgba(160, 240, 255, 150))
+    lx = x + P(k, 34)
+    draw_font(mono, lx, y + P(k, 30), "ИССЫК-КУЛЬ · ЯСНО", P(k, 11), rgba(200, 235, 255, 100))
+    draw_font(heavy, lx - P(k, 4), y + P(k, 46), "+18°", P(k, 84), rgb(255, 255, 255))
+    draw_font(regular, lx, y + P(k, 146), "ощущается как +16°, ветер 4 м/с", P(k, 14), rgba(220, 240, 255, 60))
+    // часы: столбики с переливом
+    paint(u, rgb(6, 40, 72), rgb(255, 255, 255), rgb(170, 205, 228), rgb(79, 209, 255), rgb(3, 30, 50), rgba(255, 255, 255, 64), rgba(4, 24, 48, 140), rgba(255, 255, 255, 40))
+    hx = x + w - P(k, 250)
+    hb = y + P(k, 150)
+    temps = [12, 14, 17, 18, 16, 13]
+    count i from 0 to 5
+        bh = P(k, temps[i] * 5)
+        bx = hx + P(k, i * 36)
+        ui.shade(u, bx, hb - bh, P(k, 22), bh, P(k, 8), ui.mix(rgb(79, 209, 255), rgb(255, 214, 110), i * 15))
+        draw_font(mono, bx + P(k, 2), hb + P(k, 6), "" + (9 + i * 3), P(k, 10), rgba(220, 240, 255, 90))
+    u.tab_look = ""
+    d = ui.tabs_at(u, lx, y + P(k, 182), P(k, 300), P(k, 34), ["Сегодня", "Неделя", "Месяц"], day)
+    clip_end()
+
+func wave(x: int, y: int, w: int, h: int, t: dec, k: dec, at: dec, amp: dec, f: dec, c: int)
+    step = max(2, round(2 * k))
+    base = y + h * at
+    count i from 0 to w / step
+        px0 = x + i * step
+        q = i * step * 1.0 / k
+        wy = round(base + amp * k * sin(q * 0.018 * f + t * 1.6) + amp * 0.4 * k * sin(q * 0.041 + t * 2.3))
+        if wy < y + h
+            draw_gradient(px0, wy, step, y + h - wy, 0, c, rgba(3, 20, 46, 0), 180)
+
+// ---------- 3. Мята: дела (светлый) ----------
+func mint(u: Ui, x: int, y: int, w: int, h: int, t: dec, k: dec, disp: int, rb: int, tasks: list bool, focus: bool) gives f: bool
+    f = focus
+    R = P(k, 26)
+    clip_round(x, y, w, h, R)
+    draw_gradient(x, y, w, h, 0, rgb(246, 251, 247), rgb(208, 238, 222), 150)
+    draw_shadow(x - P(k, 40), y + h - P(k, 120), P(k, 200), P(k, 160), P(k, 80), P(k, 90), rgba(34, 160, 107, 60))
+    cx = x + P(k, 28)
+    cy = y + P(k, 26)
+    cw = w - P(k, 56)
+    ch = h - P(k, 52)
+    draw_shadow(cx, cy + P(k, 10), cw, ch, P(k, 20), P(k, 30), rgba(20, 70, 50, 40))
+    ui.rbox(u, cx, cy, cw, ch, P(k, 20), rgb(255, 255, 255))
+    paint(u, rgb(255, 255, 255), rgb(22, 42, 34), rgb(110, 132, 122), rgb(34, 160, 107), rgb(255, 255, 255), rgb(232, 242, 236), rgb(255, 255, 255), rgb(200, 222, 210))
+    draw_font(disp, cx + P(k, 26), cy + P(k, 22), "Сегодня", P(k, 26), rgb(22, 42, 34))
+    done = 0
+    each d in tasks
+        if d
+            done += 1
+    draw_font(rb, cx + cw - P(k, 110), cy + P(k, 28), "" + done + " из " + len(tasks), P(k, 18), rgb(34, 160, 107))
+    names = ["Выучить урок 12", "Собрать студию", "Тест кадров на Маке", "Нарисовать 3 обложки"]
+    count i from 0 to len(tasks) - 1
+        tasks[i] = ui.check(u, cx + P(k, 26), cy + P(k, 76 + i * 40), names[i], tasks[i])
+    // доля сделанного: полоска едет пружиной
+    goal = done * 1.0 / len(tasks)
+    p = ui.move_to(u, "mintbar", goal, "spring 120 18")
+    by = cy + ch - P(k, 56)
+    ui.rbox(u, cx + P(k, 26), by, cw - P(k, 52), P(k, 10), P(k, 5), rgb(228, 240, 233))
+    ui.shade_x(u, cx + P(k, 26), by, max(P(k, 10), round((cw - P(k, 52)) * max(0.0, p))), P(k, 10), P(k, 5), rgb(34, 160, 107))
+    f = ui.switch_at(u, cx + cw - P(k, 200), cy + P(k, 76), "Фокус", focus)
+    clip_end()
+
+// ---------- 4. Неон: игра ----------
+func neon(u: Ui, x: int, y: int, w: int, h: int, t: dec, k: dec, heavy: int, mono: int)
+    R = P(k, 26)
+    clip_round(x, y, w, h, R)
+    draw_gradient(x, y, w, h, 0, rgb(14, 4, 30), rgb(4, 2, 10), 180)
+    pulse = 0.5 + 0.5 * sin(t * 1.8)
+    draw_shadow(x + P(k, 30), y + P(k, 20), P(k, 200), P(k, 140), P(k, 70), P(k, 100), rgba(255, 40, 200, round(60 + 50 * pulse)))
+    draw_shadow(x + w - P(k, 240), y + h - P(k, 200), P(k, 220), P(k, 150), P(k, 75), P(k, 100), rgba(0, 240, 255, round(50 + 50 * (1.0 - pulse))))
+    // пол как в синтвейве: линии к горизонту, ближние реже
+    hz = y + h * 58 / 100
+    count i from 1 to 9
+        q = i * 1.0 / 9.0
+        ly = hz + round((h - (hz - y)) * q * q)
+        draw_rect(x, ly, w, max(1, round(k)), rgba(255, 60, 220, round(200 - 150 * q)))
+    mx = x + w / 2.0
+    count j from -8 to 8
+        ui.smooth_line(mx + j * P(k, 18) * 1.0, hz * 1.0, mx + j * P(k, 120) * 1.0, (y + h) * 1.0, max(1.0, k * 1.0), rgba(0, 240, 255, 170))
+    // кольца: здоровье, энергия, щит — набегают пружиной
+    cx = x + P(k, 150) * 1.0
+    cy = y + P(k, 150) * 1.0
+    vals = [0.82, 0.58, 0.34]
+    cols = [rgb(255, 50, 200), rgb(0, 240, 255), rgb(255, 230, 80)]
+    count i from 0 to 2
+        r = P(k, 92 - i * 22) * 1.0
+        g = ui.move_to(u, "ring" + i, vals[i], "spring 90 13")
+        ui.arc(cx, cy, r, 0.0, 1.0, P(k, 12) * 1.0, ui.alpha_of(cols[i], 40))
+        ui.arc(cx, cy, r, 0.0, max(0.01, g), P(k, 12) * 1.0, cols[i])
+    s = "87"
+    draw_font(heavy, round(cx) - text_width(heavy, s, P(k, 40)) / 2, round(cy) - P(k, 26), s, P(k, 40), rgb(255, 255, 255))
+    // подписи
+    lx = x + P(k, 290)
+    labels = ["ЗДОРОВЬЕ  82", "ЭНЕРГИЯ   58", "ЩИТ       34"]
+    count i from 0 to 2
+        ly = y + P(k, 66 + i * 34)
+        draw_round(lx, ly + P(k, 4), P(k, 10), P(k, 10), P(k, 5), "", cols[i])
+        draw_font(mono, lx + P(k, 20), ly, labels[i], P(k, 15), rgb(240, 230, 255))
+    // кнопка-неон: рамка и свечение дышат
+    bw = P(k, 200)
+    bh = P(k, 46)
+    bx = lx
+    by = y + P(k, 178)
+    draw_shadow(bx, by, bw, bh, P(k, 12), P(k, 22), rgba(0, 240, 255, round(90 + 80 * pulse)))
+    ui.rbox(u, bx, by, bw, bh, P(k, 12), rgb(0, 240, 255))
+    ui.rbox(u, bx + P(k, 2), by + P(k, 2), bw - P(k, 4), bh - P(k, 4), P(k, 10), rgb(10, 6, 24))
+    s2 = "В БОЙ  →"
+    draw_font(mono, bx + (bw - text_width(mono, s2, P(k, 16))) / 2, by + P(k, 13), s2, P(k, 16), rgb(0, 240, 255))
+    clip_end()
+
+// световая кромка сверху: ярче в середине, гаснет к углам
+func edge(x: int, y: int, w: int, r: int, k: dec)
+    half = (w - 2 * r) / 2
+    tk = max(1, round(k))
+    if half > 0
+        draw_gradient(x + r, y, half, tk, 0, rgba(255, 255, 255, 0), rgba(255, 255, 255, 200), 90)
+        draw_gradient(x + r + half, y, w - 2 * r - half, tk, 0, rgba(255, 255, 255, 200), rgba(255, 255, 255, 0), 90)
