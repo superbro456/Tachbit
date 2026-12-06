@@ -14,14 +14,14 @@ style glass from card
     animate: fade-in
     animate.time: 0.55s
 
-// вкладка: 127×40, отступ от края панели 7 со всех сторон (радиус 27 − 7 = 20), текст по центру, Inter SemiBold 14;
+// вкладка со значком: 127×40, отступ от края панели 7 со всех сторон (радиус 27 − 7 = 20), значок и текст по центру, Inter SemiBold 13;
 // цветная «пилюля» под выбранной вкладкой плавно едет к ней: её и цвет текста меняет studio.tb
 style tab from btn
     look: ghost
     height: 40
     color: #d2dceb
     corner.radius: 20
-    size: 14
+    size: 13
     font: bold
     animate: fade-in
     animate.time: 0.55s
@@ -70,11 +70,12 @@ style muted from text
     animate: fade-in
     animate.time: 0.55s
 
+// значок слоя рисует studio.tb на месте точки (своя картинка у каждого слоя)
 style layer from chip
     backcolor: rgba(255, 255, 255, 0)
     color: #f0f5ff
     icon: dot
-    icon.color: #2fd1bf
+    icon.color: rgba(0, 0, 0, 0)
     height: 16
     size: 14
     font: mono
@@ -89,12 +90,16 @@ screen studio 1x1
         corner.radius: 27
     tab tab0 (297, 35, 127, 40)
         text: Обзор движка
+        icon: gear
     tab tab1 (430, 35, 127, 40)
         text: Шейдеры GPU
+        icon: fire
     tab tab2 (563, 35, 127, 40)
         text: Сцена 3D
+        icon: camera
     tab tab3 (696, 35, 127, 40)
         text: Анимация
+        icon: play
 
     // ---- левая карточка: живая волна (её рисует studio.tb) ----
     glass wave (64, 116, 620, 340)
@@ -102,7 +107,7 @@ screen studio 1x1
         animate.delay: 80ms
         backcolor: gradient(135deg, rgba(131, 227, 217, 0.16), rgba(255, 255, 255, 0.07))
         hover.backcolor: gradient(135deg, rgba(116, 224, 212, 0.3), rgba(255, 255, 255, 0.125))
-    label (96, 144)
+    label lab0 (120, 144)
         text: TACHBIT RENDER PIPELINE
         color: #6eebdc
     big head (96, 172, 560, 44)
@@ -127,7 +132,7 @@ screen studio 1x1
         animate.delay: 160ms
         backcolor: gradient(135deg, rgba(189, 159, 255, 0.16), rgba(255, 255, 255, 0.07))
         hover.backcolor: gradient(135deg, rgba(182, 148, 255, 0.3), rgba(255, 255, 255, 0.125))
-    label (736, 144)
+    label lab1 (760, 144)
         text: GPU LOAD & BUDGET
         color: #c3a5ff
     big ms (808, 272, 148, 44)
@@ -146,7 +151,7 @@ screen studio 1x1
         animate.delay: 240ms
         backcolor: gradient(135deg, rgba(136, 189, 255, 0.16), rgba(255, 255, 255, 0.07))
         hover.backcolor: gradient(135deg, rgba(122, 182, 255, 0.3), rgba(255, 255, 255, 0.125))
-    label (96, 504)
+    label lab2 (120, 504)
         text: АКТИВНЫЕ СЛОИ КОМПОЗИЦИИ
         color: #8cbeff
     plate p0 (96, 548, 172, 64)

@@ -88,6 +88,86 @@ func glass_edge(x: int, y: int, w: int, h: int, r: int)
 func over(mx: int, my: int, x: int, y: int, w: int, h: int)
     return mx >= x and mx <= x + w and my >= y and my <= y + h
 
+// ---------- свои значки (нарисованы кодом, чёткие при любом размере) ----------
+// x, y — левый верхний угол квадрата size×size
+
+// волна — конвейер рендера
+func ic_wave(x: dec, y: dec, z: dec, c: int)
+    px = x
+    py = y + z / 2
+    count i from 1 to 12
+        nx = x + z * i / 12.0
+        ny = y + z / 2 - sin(i / 12.0 * 6.283) * z * 0.3
+        ui.smooth_line(px, py, nx, ny, z * 0.12, c)
+        px = nx
+        py = ny
+
+// микросхема — видеокарта
+func ic_chip(x: dec, y: dec, z: dec, c: int)
+    q = round(z * 0.22)
+    r = round(z * 0.56)
+    bx = round(x + (z - r) / 2)
+    by = round(y + (z - r) / 2)
+    draw_round(bx, by, r, r, round(z * 0.12), "all", c)
+    draw_round(bx + r / 4, by + r / 4, r / 2, r / 2, 2, "all", rgba(10, 14, 26, 200))
+    count i from 0 to 2
+        o = bx + r / 6 + i * r / 3
+        ui.smooth_line(o * 1.0, y + z * 0.06, o * 1.0, by * 1.0, z * 0.08, c)
+        ui.smooth_line(o * 1.0, (by + r) * 1.0, o * 1.0, y + z * 0.94, z * 0.08, c)
+        p2 = by + r / 6 + i * r / 3
+        ui.smooth_line(x + z * 0.06, p2 * 1.0, bx * 1.0, p2 * 1.0, z * 0.08, c)
+        ui.smooth_line((bx + r) * 1.0, p2 * 1.0, x + z * 0.94, p2 * 1.0, z * 0.08, c)
+
+// стопка слоёв — композиция
+func ic_stack(x: dec, y: dec, z: dec, c: int)
+    count i from 0 to 2
+        cy = y + z * (0.28 + i * 0.22)
+        a = 255 - i * 70
+        cc = rgba(bit_and(shift_right(c, 16), 255), bit_and(shift_right(c, 8), 255), bit_and(c, 255), a)
+        ui.smooth_line(x + z * 0.08, cy, x + z / 2, cy - z * 0.18, z * 0.1, cc)
+        ui.smooth_line(x + z / 2, cy - z * 0.18, x + z * 0.92, cy, z * 0.1, cc)
+        ui.smooth_line(x + z * 0.92, cy, x + z / 2, cy + z * 0.18, z * 0.1, cc)
+        ui.smooth_line(x + z / 2, cy + z * 0.18, x + z * 0.08, cy, z * 0.1, cc)
+
+// значок слоя по номеру: 0 RGBA16F, 1 Blur Pass, 2 Clip Mask, 3 SDF Shadows, 4 Aniso 16x
+func ic_layer(n: int, x: dec, y: dec, z: dec, on: bool)
+    c = rgb(47, 209, 191)
+    a = 255
+    if not on
+        c = rgba(255, 255, 255, 60)
+        a = 60
+    cx = round(x + z / 2)
+    cy = round(y + z / 2)
+    r = round(z / 2)
+    if n == 0
+        // четыре канала: красный, зелёный, синий, прозрачность
+        d = round(z * 0.2)
+        draw_circle(cx - d, cy - d, d, rgba(255, 95, 110, a))
+        draw_circle(cx + d, cy - d, d, rgba(80, 220, 140, a))
+        draw_circle(cx - d, cy + d, d, rgba(80, 150, 255, a))
+        draw_circle(cx + d, cy + d, d, rgba(255, 255, 255, a * 2 / 3))
+    else if n == 1
+        // размытие: круги расходятся и бледнеют
+        draw_circle(cx, cy, r, rgba(47, 209, 191, a / 5))
+        draw_circle(cx, cy, r * 2 / 3, rgba(47, 209, 191, a * 2 / 5))
+        draw_circle(cx, cy, r / 3, c)
+    else if n == 2
+        // маска: рамка со скруглением и фигура внутри
+        draw_arc(cx, cy, r - 1, max(1, round(z * 0.1)), 0, 360, c)
+        draw_round(cx - r / 2, cy - r / 2, r, r, round(z * 0.08), "all", c)
+    else if n == 3
+        // мягкая тень под кругом
+        draw_shadow(cx - r / 2 + 2, cy - r / 2 + 3, r, r, r / 2, round(z * 0.25), rgba(0, 0, 0, a * 3 / 4))
+        draw_circle(cx - 1, cy - 1, r * 2 / 3, c)
+    else
+        // анизотропия: плитка уходит вдаль — линии сходятся
+        count i from 0 to 3
+            fy = y + z * (0.15 + i * 0.25)
+            half = z * (0.18 + i * 0.1)
+            ui.smooth_line(cx - half, fy, cx + half, fy, z * 0.08, c)
+        ui.smooth_line(cx - z * 0.18, y + z * 0.15, cx - z * 0.48, y + z * 0.9, z * 0.08, c)
+        ui.smooth_line(cx + z * 0.18, y + z * 0.15, cx + z * 0.48, y + z * 0.9, z * 0.08, c)
+
 // число с двумя знаками после точки: 0.57
 func two(x: dec) gives res: text
     n = round(x * 100)
@@ -121,6 +201,7 @@ func main()
     hover = [0.0, 0.0, 0.0, 0.0]
     heads, stats = tab_texts()
     tabs = ["Обзор движка", "Шейдеры GPU", "Сцена 3D", "Анимация"]
+    tab_icons = ["gear", "fire", "camera", "play"]       // те же, что у вкладок в studio.tbs
     layers_on = [true, true, true, true, true]
     pick = 0
     active_tab = -1
@@ -217,9 +298,13 @@ func main()
             draw_shadow(round(pill_x), ty + 3 * s, tw, th, th / 2, 10 * s, rgba(47, 160, 230, 70))
             draw_gradient(round(pill_x), ty, tw, th, th / 2, rgb(47, 209, 191), rgb(56, 130, 246), 90)
             // надпись выбранной вкладки поверх пилюли (тем же шрифтом, что у вкладок)
-            fs = round(14 * k)
-            tw2 = text_width(u.bold, tabs[pick], fs)
-            draw_font(u.bold, round(pill_x) + (tw - tw2) / 2, ty + (th - fs * 5 / 4) / 2, tabs[pick], fs, rgb(10, 15, 25))
+            fs = round(13 * k)
+            isz = fs * 5 / 4
+            gap = fs / 2
+            tw2 = text_width(u.bold, tabs[pick], fs) + isz + gap
+            lx = round(pill_x) + (tw - tw2) / 2
+            ui.icon(tab_icons[pick], lx * 1.0, (ty + (th - isz) / 2) * 1.0, isz * 1.0, rgb(10, 15, 25))
+            draw_font(u.bold, lx + isz + gap, ty + (th - fs * 5 / 4) / 2, tabs[pick], fs, rgb(10, 15, 25))
         intro = clamp(t * 1.8, 0.0, 1.0)
         if intro < 1.0
             group_begin(round(intro * 255))
@@ -255,6 +340,25 @@ func main()
             draw_arc(cx, cy, 62 * s, th2, 0, 360, rgba(255, 255, 255, 18))
             draw_arc(cx, cy, 86 * s, th2, 0, round(ms / 0.8 * 360), rgb(165, 115, 255))
             draw_arc(cx, cy, 62 * s, th2, 0, round(175 + cos(t * 1.2) * 45), rgb(47, 209, 191))
+        // значки у подписей карточек и у слоёв
+        lab_cols = [rgb(110, 235, 220), rgb(195, 165, 255), rgb(140, 190, 255)]
+        count li from 0 to 2
+            x, y, cw, ch = place(v, "lab" + li)
+            if cw > 0
+                z = 16.0 * k
+                ix = x - 24.0 * k
+                iy = y + (ch - z) / 2
+                if li == 0
+                    ic_wave(ix, iy, z, lab_cols[0])
+                else if li == 1
+                    ic_chip(ix, iy, z, lab_cols[1])
+                else
+                    ic_stack(ix, iy, z, lab_cols[2])
+        count li from 0 to 4
+            x, y, cw, ch = place(v, "l" + li)
+            if cw > 0
+                z = 17.0 * k
+                ic_layer(li, x + 8.0 * k, y + (ch - z) / 2, z, layers_on[li])
         if intro < 1.0
             group_end()
         ui.end_frame(u)
