@@ -49,7 +49,8 @@ static uint tb_shadow_a(uint q, int r, int size, uint ca) {
 }
 struct TbOut { float4 c [[color(0)]]; float d [[depth(any)]]; };
 // скругление обрезки (clip_round): углы прямоугольника k срезаны по кругу радиуса r; r = 0 — нет (tb_kcov в runtime.h)
-struct TbK { int4 k; int r; };
+// hdr = 1 — кадр RGBA16F: градиент и тень считаются дробно (без ступенек 1/255), в конце кадра — шум (tb_frag8)
+struct TbK { int4 k; int r; int hdr; };
 static uint tb_kcov(int2 p, constant TbK &kc) {
     int r = kc.r, ox, oy;
     if (p.x < kc.k.x + r) ox = kc.k.x + r; else if (p.x >= kc.k.z - r) ox = kc.k.z - r; else return 255u;
@@ -71,13 +72,23 @@ static uint tb_cap_cov(int2 p, int cx16, int cy16, int W) {
     int v = clamp(W * 32 + 32 - int(tb_isq(uint(dx * dx + dy * dy) * 16u)), 0, 64);
     return uint((v * 255 + 32) / 64);
 }
-static uint tb_fancy(int2 p, uint at, int2 o, thread uint &c, const device uint4 *pl) {
+// fcol, fa — кадр RGBA16F: точный цвет (0…255) и прозрачность (0…255) градиента; fa < 0 — нет
+static uint tb_fancy(int2 p, uint at, int2 o, thread uint &c, const device uint4 *pl, int hdr, thread float3 &fcol, thread float &fa) {
     uint4 P0 = pl[at], P1 = pl[at + 1u], P2 = pl[at + 2u];
     if (o.x == 0) {
         long e = long(int(P0.x)) * long(2 * p.x + 1) + long(int(P0.y)) * long(2 * p.y + 1) + ((long(int(P0.w)) << 32) + long(P0.z));
         uint t = uint(clamp(e >> 16, long(0), long(4096)));
         uint o2 = 0u;
         for (uint sh = 0u; sh <= 24u; sh += 8u) o2 |= ((((c >> sh) & 255u) * (4096u - t) + ((P2.y >> sh) & 255u) * t + 2048u) >> 12) << sh;
+        if (hdr != 0) {
+            float tf = float(clamp(e, long(0), long(4096) << 16)) / 268435456.0;
+            float4 c0 = float4(uint4((c >> 16) & 255u, (c >> 8) & 255u, c & 255u, c >> 24));
+            float4 c1 = float4(uint4((P2.y >> 16) & 255u, (P2.y >> 8) & 255u, P2.y & 255u, P2.y >> 24));
+            float4 mm = mix(c0, c1, tf);
+            fcol = mm.rgb;
+            fa = 255.0 - mm.a;
+            if (P2.x != 0u) fa = fa * float(tb_rrcov(p, int4(P1), int(P2.x))) / 255.0;
+        }
         c = o2;
         uint a = 255u - (o2 >> 24);
         if (P2.x != 0u) a = (a * tb_rrcov(p, int4(P1), int(P2.x)) + 127u) / 255u;
@@ -103,6 +114,7 @@ fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], c
     float depth = 0.0;
     uint a = 255u;   // прямоугольник и круг: старший байт цвета — прозрачность (rgba)
     uint c = v.cm.x;
+    float3 fcol = float3(0.0); float fa = -1.0;   // кадр RGBA16F: см. tb_fancy
     if ((k == 0u && m == 0u) || k == 1u) a = 255u - (v.cm.x >> 24);
     if (m != 0u && k == 0u) {   // треугольник: m = 1 — плоский, m = 2 | (место << 2) — из сетки (3D), m = 3 — сетка с видеокарты (tb_vert3)
         if (!tb_edge(v.q.xy, v.q.zw, p) || !tb_edge(v.q.zw, v.o, p) || !tb_edge(v.o, v.q.xy, p)) discard_fragment();
@@ -113,7 +125,7 @@ fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], c
         }
     } else if (k == 1u) {
         int i = p.x - v.o.x, j = p.y - v.o.y;
-        if ((m & (3u << 28)) == (3u << 28)) a = tb_fancy(p, m & 0x0FFFFFFFu, v.o, c, pl);   // градиент или дуга
+        if ((m & (3u << 28)) == (3u << 28)) a = tb_fancy(p, m & 0x0FFFFFFFu, v.o, c, pl, kc.hdr, fcol, fa);   // градиент или дуга
         else if ((m & (3u << 28)) == 0u) {
             int r = int(m & 0x3FFFFFu);
             if (i * i + j * j > r * r + r) discard_fragment();
@@ -121,7 +133,16 @@ fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], c
             int dx = 2 * i + 1, dy = 2 * j + 1;
             uint q = uint(dx * dx + dy * dy);
             if ((m & (1u << 29)) != 0u) a = (tb_round_cov(q, int(m & 2047u)) * a + 127u) / 255u;
-            else a = tb_shadow_a(q, int(m & 2047u), int((m >> 11) & 2047u), a);
+            else {
+                int r = int(m & 2047u), size = int((m >> 11) & 2047u);
+                if (kc.hdr != 0 && q > uint(4 * r * r) && q < uint(4 * (r + size) * (r + size))) {   // тень дробно: g — в 1/16 точки
+                    float g = clamp(float((r + size) * 128 - int(tb_isq(q * 4096u))) / 8.0, 0.0, float(size * 16)), S = float(size * 16);
+                    fa = float(a) * g * g / (S * S);
+                    fcol = float3(uint3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u));
+                }
+                a = tb_shadow_a(q, r, size, a);
+                if (fa > 0.0 && a == 0u) a = 1u;   // дробная тень ещё видна
+            }
         }
     } else if (k == 2u) {
         int s = int(m & 0x3FFFFFu), cx = (p.x - v.o.x) / s, ry = (p.y - v.o.y) / s;
@@ -142,9 +163,33 @@ fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], c
         if (a == 0u) discard_fragment();
     }
     TbOut o;
+    o.d = depth;
+    if (kc.hdr != 0 && !(k == 0u && (m & 2u) != 0u)) {   // кадр RGBA16F: своя часть цвета без округления
+        float af = fa >= 0.0 ? fa : float(a);
+        if (fa >= 0.0 && kc.r > 0) af = af * float(tb_kcov(p, kc)) / 255.0;
+        float3 cf = fa >= 0.0 ? fcol : float3(uint3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u));
+        o.c = float4(cf * (af / 65025.0), af / 255.0);
+        return o;
+    }
     // смешивание One, OneMinusSourceAlpha: своя часть цвета (c * a / 255) — целыми числами здесь, как tb_draw_image_a
     uint3 kk = (uint3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u) * a + 127u) / 255u;
     o.c = float4(float3(kk), float(a)) / 255.0;
-    o.d = depth;
     return o;
+}
+// ---- конец кадра RGBA16F: кадр → 8 бит (tb_mtl_to8) ----
+// mode 1 — на экран: шум 0.07…0.93 по месту (interleaved gradient noise), ступенек на плавных переходах не видно, альфа 1;
+// mode 0 — точно (шейдеры экрана, TAA, save_frame): округление, альфа (код яркости) остаётся
+struct TbFV { float4 pos [[position]]; };
+vertex TbFV tb_vfull(uint vid [[vertex_id]]) {
+    TbFV o;
+    float2 p = float2(float((vid << 1) & 2u), float(vid & 2u));
+    o.pos = float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+    return o;
+}
+fragment float4 tb_frag8(TbFV v [[stage_in]], texture2d<float, access::read> t [[texture(0)]], constant int &mode [[buffer(0)]]) {
+    int2 p = int2(v.pos.xy);
+    float4 c = clamp(t.read(uint2(p)), float4(0.0), float4(1.0));
+    if (mode == 0) return (floor(c * 255.0 + 0.5) + 0.25) / 255.0;
+    float n = 0.07 + 0.86 * fract(52.9829189 * fract(0.06711056 * float(p.x) + 0.00583715 * float(p.y)));
+    return float4((floor(c.rgb * 255.0 + n) + 0.25) / 255.0, 1.0);
 }

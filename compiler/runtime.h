@@ -5893,6 +5893,12 @@ TB_API tb_image *tb_imgs = 0;
 TB_API int tb_nimg = 0, tb_img_dirty = 0;
 TB_API uint32_t *tb_imgpx = 0;
 TB_API size_t tb_imgpx_n = 0;
+// Картинки на видеокарте: буфер с запасом (×2). tb_img_dirty = 1 — картинки только дописаны в хвост (буквы нового
+// цвета, SVG, image_new): хвост копируется без ожидания видеокарты; 2 — старые поменялись на месте (draw_into, слои,
+// draw_image_turn, mips): ждём видеокарту и копируем всё. Раньше каждая новая буква останавливала видеокарту
+// и копировала все картинки заново: анимация цвета текста лагала.
+static size_t tb_img_up = 0, tb_img_cap = 0;   // сколько точек уже на видеокарте; сколько влезает
+static int tb_img_tail(void) { return tb_img_dirty == 1 && tb_img_up <= tb_imgpx_n && tb_imgpx_n <= tb_img_cap; }
 // картинка из байтов в памяти (PNG, JPEG, BMP, GIF, WebP) → номер картинки; -1 и tb_err — не вышло
 TB_API long long tb_image_add(const unsigned char *d, size_t sz) {
     int w = 0, h = 0; const char *why = 0;
@@ -5909,7 +5915,7 @@ TB_API long long tb_image_add(const unsigned char *d, size_t sz) {
     free(px);
     tb_imgs[tb_nimg].w = w; tb_imgs[tb_nimg].h = h; tb_imgs[tb_nimg].off = (uint32_t)tb_imgpx_n; tb_imgs[tb_nimg].mip = 0; tb_imgs[tb_nimg].mipok = 0; tb_imgs[tb_nimg].raw = 0;
     tb_imgpx_n = need;
-    tb_img_dirty = 1;
+    tb_img_dirty |= 1;
     return tb_nimg++;
 }
 TB_API long long tb_load_image(const char *path) {
@@ -5989,7 +5995,7 @@ TB_API long long tb_image_scaled(long long i, long long w, long long h) {
     free(a); free(b); free(c);
     tb_imgs[tb_nimg].w = (int)w; tb_imgs[tb_nimg].h = (int)h; tb_imgs[tb_nimg].off = (uint32_t)tb_imgpx_n; tb_imgs[tb_nimg].mip = 0; tb_imgs[tb_nimg].mipok = 0; tb_imgs[tb_nimg].raw = 0;
     tb_imgpx_n = need;
-    tb_img_dirty = 1;
+    tb_img_dirty |= 1;
     return tb_nimg++;
 }
 // снимок кадра (что нарисовано сейчас) — новая картинка; потом draw_image рисует её за один раз
@@ -6005,7 +6011,7 @@ TB_API long long tb_screen_image(void) {
     for (size_t i = 0; i < n; i++) tb_imgpx[tb_imgpx_n + i] = tb_lay_n ? tb_px[i] ^ 0xFF000000u : tb_px[i] | 0xFF000000u;
     tb_imgs[tb_nimg].w = tb_gw; tb_imgs[tb_nimg].h = tb_gh; tb_imgs[tb_nimg].off = (uint32_t)tb_imgpx_n; tb_imgs[tb_nimg].mip = 0; tb_imgs[tb_nimg].mipok = 0; tb_imgs[tb_nimg].raw = 0;
     tb_imgpx_n = need;
-    tb_img_dirty = 1;
+    tb_img_dirty |= 1;
     return tb_nimg++;
 }
 TB_API long long tb_image_w(long long i) { return i >= 0 && i < tb_nimg ? tb_imgs[i].w : 0; }
@@ -6435,7 +6441,7 @@ static tb_gcache *tb_glyph_img(int fi, unsigned g, int size, uint32_t color) {
     free(acc);
     tb_imgs[tb_nimg].w = w; tb_imgs[tb_nimg].h = h; tb_imgs[tb_nimg].off = (uint32_t)tb_imgpx_n; tb_imgs[tb_nimg].mip = 0; tb_imgs[tb_nimg].mipok = 0; tb_imgs[tb_nimg].raw = 0;
     tb_imgpx_n = need;
-    tb_img_dirty = 1;
+    tb_img_dirty |= 1;
     c->img = tb_nimg++; c->left = left; c->top = top;
     return c;
 }
@@ -6761,7 +6767,7 @@ TB_API void tb_gpu_scr_add(int ps);
 TB_API int tb_hdr_frame = 0;
 // Кадр RGBA16F (Vulkan): в программах со своими шейдерами кадр на видеокарте — 16 бит на канал, дробные.
 // Яркость выше 1 хранится как есть (без кода в альфе), нет полос в тёмных переходах, история TAA точнее.
-// Число 214 записи = 1 — шейдеры читают и пишут кадр так. Выключено: TB_HDR16=0, TB_GPU_CHECK, Metal, процессор
+// Число 214 записи = 1 — шейдеры читают и пишут кадр так. Выключено: TB_HDR16=0, TB_GPU_CHECK, процессор; Metal — свой tb_mtl_h16 (только 2D)
 TB_API int tb_hdr16 = 0;
 TB_INL float tb_hdr_m(uint32_t c) { uint32_t A = c >> 24; return A >= 24 && A < 255 ? 255.0f / (float)A : 1.0f; }
 TB_API void tb_hdr_present(void);
@@ -11576,17 +11582,28 @@ static void tb_vk_scrpass(VkCommandBuffer cb, int s, const tb_ginst *g) {
     tbvk_CmdSetScissor(cb, 0, 1, &sc);
 }
 // картинки поменялись (load_image): все точки — в новый буфер видеокарты
+static void *tb_vk_pmap = 0;
 TB_API int tb_vk_images(void) {
+    if (tb_vk.pbuf && tb_imgpx_n <= tb_img_cap) {
+        if (!tb_img_tail()) { tbvk_DeviceWaitIdle(tb_vk.dev); tb_img_up = 0; }
+        if (tb_imgpx_n > tb_img_up) memcpy((uint32_t *)tb_vk_pmap + tb_img_up, tb_imgpx + tb_img_up, (tb_imgpx_n - tb_img_up) * 4);
+        tb_img_up = tb_imgpx_n;
+        tb_img_dirty = 0;
+        return 1;
+    }
     if (tb_vk.pbuf) {
         tbvk_DeviceWaitIdle(tb_vk.dev);
         tbvk_DestroyBuffer(tb_vk.dev, tb_vk.pbuf, 0);
         tbvk_FreeMemory(tb_vk.dev, tb_vk.pmem, 0);
         tb_vk.pbuf = 0;
     }
-    VkDeviceSize sz = tb_imgpx_n * 4 > 16 ? tb_imgpx_n * 4 : 16;
+    tb_img_cap = tb_imgpx_n * 2 > 4096 ? tb_imgpx_n * 2 : 4096;
+    VkDeviceSize sz = tb_img_cap * 4;
     void *map;
-    if (!tb_vk_buffer_m(sz, 0x20, &tb_vk.pbuf, &map, &tb_vk.pmem)) return 0;   // STORAGE_BUFFER
+    if (!tb_vk_buffer_m(sz, 0x20, &tb_vk.pbuf, &map, &tb_vk.pmem)) { tb_img_cap = 0; return 0; }   // STORAGE_BUFFER
+    tb_vk_pmap = map;
     if (tb_imgpx_n) memcpy(map, tb_imgpx, tb_imgpx_n * 4);
+    tb_img_up = tb_imgpx_n;
     VkDescriptorBufferInfo dbi = { tb_vk.pbuf, 0, sz };
     VkWriteDescriptorSet wds = { 35, 0, tb_vk.ds, 1, 0, 1, 7, 0, &dbi, 0 };
     tbvk_UpdateDescriptorSets(tb_vk.dev, 1, &wds, 0, 0);
@@ -12242,7 +12259,8 @@ TB_API const char tb_msl[] =
     "}\n"
     "struct TbOut { float4 c [[color(0)]]; float d [[depth(any)]]; };\n"
     "// скругление обрезки (clip_round): углы прямоугольника k срезаны по кругу радиуса r; r = 0 — нет (tb_kcov в runtime.h)\n"
-    "struct TbK { int4 k; int r; };\n"
+    "// hdr = 1 — кадр RGBA16F: градиент и тень считаются дробно (без ступенек 1/255), в конце кадра — шум (tb_frag8)\n"
+    "struct TbK { int4 k; int r; int hdr; };\n"
     "static uint tb_kcov(int2 p, constant TbK &kc) {\n"
     "    int r = kc.r, ox, oy;\n"
     "    if (p.x < kc.k.x + r) ox = kc.k.x + r; else if (p.x >= kc.k.z - r) ox = kc.k.z - r; else return 255u;\n"
@@ -12264,13 +12282,23 @@ TB_API const char tb_msl[] =
     "    int v = clamp(W * 32 + 32 - int(tb_isq(uint(dx * dx + dy * dy) * 16u)), 0, 64);\n"
     "    return uint((v * 255 + 32) / 64);\n"
     "}\n"
-    "static uint tb_fancy(int2 p, uint at, int2 o, thread uint &c, const device uint4 *pl) {\n"
+    "// fcol, fa — кадр RGBA16F: точный цвет (0…255) и прозрачность (0…255) градиента; fa < 0 — нет\n"
+    "static uint tb_fancy(int2 p, uint at, int2 o, thread uint &c, const device uint4 *pl, int hdr, thread float3 &fcol, thread float &fa) {\n"
     "    uint4 P0 = pl[at], P1 = pl[at + 1u], P2 = pl[at + 2u];\n"
     "    if (o.x == 0) {\n"
     "        long e = long(int(P0.x)) * long(2 * p.x + 1) + long(int(P0.y)) * long(2 * p.y + 1) + ((long(int(P0.w)) << 32) + long(P0.z));\n"
     "        uint t = uint(clamp(e >> 16, long(0), long(4096)));\n"
     "        uint o2 = 0u;\n"
     "        for (uint sh = 0u; sh <= 24u; sh += 8u) o2 |= ((((c >> sh) & 255u) * (4096u - t) + ((P2.y >> sh) & 255u) * t + 2048u) >> 12) << sh;\n"
+    "        if (hdr != 0) {\n"
+    "            float tf = float(clamp(e, long(0), long(4096) << 16)) / 268435456.0;\n"
+    "            float4 c0 = float4(uint4((c >> 16) & 255u, (c >> 8) & 255u, c & 255u, c >> 24));\n"
+    "            float4 c1 = float4(uint4((P2.y >> 16) & 255u, (P2.y >> 8) & 255u, P2.y & 255u, P2.y >> 24));\n"
+    "            float4 mm = mix(c0, c1, tf);\n"
+    "            fcol = mm.rgb;\n"
+    "            fa = 255.0 - mm.a;\n"
+    "            if (P2.x != 0u) fa = fa * float(tb_rrcov(p, int4(P1), int(P2.x))) / 255.0;\n"
+    "        }\n"
     "        c = o2;\n"
     "        uint a = 255u - (o2 >> 24);\n"
     "        if (P2.x != 0u) a = (a * tb_rrcov(p, int4(P1), int(P2.x)) + 127u) / 255u;\n"
@@ -12296,6 +12324,7 @@ TB_API const char tb_msl[] =
     "    float depth = 0.0;\n"
     "    uint a = 255u;   // прямоугольник и круг: старший байт цвета — прозрачность (rgba)\n"
     "    uint c = v.cm.x;\n"
+    "    float3 fcol = float3(0.0); float fa = -1.0;   // кадр RGBA16F: см. tb_fancy\n"
     "    if ((k == 0u && m == 0u) || k == 1u) a = 255u - (v.cm.x >> 24);\n"
     "    if (m != 0u && k == 0u) {   // треугольник: m = 1 — плоский, m = 2 | (место << 2) — из сетки (3D), m = 3 — сетка с видеокарты (tb_vert3)\n"
     "        if (!tb_edge(v.q.xy, v.q.zw, p) || !tb_edge(v.q.zw, v.o, p) || !tb_edge(v.o, v.q.xy, p)) discard_fragment();\n"
@@ -12306,7 +12335,7 @@ TB_API const char tb_msl[] =
     "        }\n"
     "    } else if (k == 1u) {\n"
     "        int i = p.x - v.o.x, j = p.y - v.o.y;\n"
-    "        if ((m & (3u << 28)) == (3u << 28)) a = tb_fancy(p, m & 0x0FFFFFFFu, v.o, c, pl);   // градиент или дуга\n"
+    "        if ((m & (3u << 28)) == (3u << 28)) a = tb_fancy(p, m & 0x0FFFFFFFu, v.o, c, pl, kc.hdr, fcol, fa);   // градиент или дуга\n"
     "        else if ((m & (3u << 28)) == 0u) {\n"
     "            int r = int(m & 0x3FFFFFu);\n"
     "            if (i * i + j * j > r * r + r) discard_fragment();\n"
@@ -12314,7 +12343,16 @@ TB_API const char tb_msl[] =
     "            int dx = 2 * i + 1, dy = 2 * j + 1;\n"
     "            uint q = uint(dx * dx + dy * dy);\n"
     "            if ((m & (1u << 29)) != 0u) a = (tb_round_cov(q, int(m & 2047u)) * a + 127u) / 255u;\n"
-    "            else a = tb_shadow_a(q, int(m & 2047u), int((m >> 11) & 2047u), a);\n"
+    "            else {\n"
+    "                int r = int(m & 2047u), size = int((m >> 11) & 2047u);\n"
+    "                if (kc.hdr != 0 && q > uint(4 * r * r) && q < uint(4 * (r + size) * (r + size))) {   // тень дробно: g — в 1/16 точки\n"
+    "                    float g = clamp(float((r + size) * 128 - int(tb_isq(q * 4096u))) / 8.0, 0.0, float(size * 16)), S = float(size * 16);\n"
+    "                    fa = float(a) * g * g / (S * S);\n"
+    "                    fcol = float3(uint3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u));\n"
+    "                }\n"
+    "                a = tb_shadow_a(q, r, size, a);\n"
+    "                if (fa > 0.0 && a == 0u) a = 1u;   // дробная тень ещё видна\n"
+    "            }\n"
     "        }\n"
     "    } else if (k == 2u) {\n"
     "        int s = int(m & 0x3FFFFFu), cx = (p.x - v.o.x) / s, ry = (p.y - v.o.y) / s;\n"
@@ -12335,11 +12373,35 @@ TB_API const char tb_msl[] =
     "        if (a == 0u) discard_fragment();\n"
     "    }\n"
     "    TbOut o;\n"
+    "    o.d = depth;\n"
+    "    if (kc.hdr != 0 && !(k == 0u && (m & 2u) != 0u)) {   // кадр RGBA16F: своя часть цвета без округления\n"
+    "        float af = fa >= 0.0 ? fa : float(a);\n"
+    "        if (fa >= 0.0 && kc.r > 0) af = af * float(tb_kcov(p, kc)) / 255.0;\n"
+    "        float3 cf = fa >= 0.0 ? fcol : float3(uint3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u));\n"
+    "        o.c = float4(cf * (af / 65025.0), af / 255.0);\n"
+    "        return o;\n"
+    "    }\n"
     "    // смешивание One, OneMinusSourceAlpha: своя часть цвета (c * a / 255) — целыми числами здесь, как tb_draw_image_a\n"
     "    uint3 kk = (uint3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u) * a + 127u) / 255u;\n"
     "    o.c = float4(float3(kk), float(a)) / 255.0;\n"
-    "    o.d = depth;\n"
     "    return o;\n"
+    "}\n"
+    "// ---- конец кадра RGBA16F: кадр → 8 бит (tb_mtl_to8) ----\n"
+    "// mode 1 — на экран: шум 0.07…0.93 по месту (interleaved gradient noise), ступенек на плавных переходах не видно, альфа 1;\n"
+    "// mode 0 — точно (шейдеры экрана, TAA, save_frame): округление, альфа (код яркости) остаётся\n"
+    "struct TbFV { float4 pos [[position]]; };\n"
+    "vertex TbFV tb_vfull(uint vid [[vertex_id]]) {\n"
+    "    TbFV o;\n"
+    "    float2 p = float2(float((vid << 1) & 2u), float(vid & 2u));\n"
+    "    o.pos = float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);\n"
+    "    return o;\n"
+    "}\n"
+    "fragment float4 tb_frag8(TbFV v [[stage_in]], texture2d<float, access::read> t [[texture(0)]], constant int &mode [[buffer(0)]]) {\n"
+    "    int2 p = int2(v.pos.xy);\n"
+    "    float4 c = clamp(t.read(uint2(p)), float4(0.0), float4(1.0));\n"
+    "    if (mode == 0) return (floor(c * 255.0 + 0.5) + 0.25) / 255.0;\n"
+    "    float n = 0.07 + 0.86 * fract(52.9829189 * fract(0.06711056 * float(p.x) + 0.00583715 * float(p.y)));\n"
+    "    return float4((floor(c.rgb * 255.0 + n) + 0.25) / 255.0, 1.0);\n"
     "}\n";
 TB_API const char tb_msl3[] =
     "// 3D на видеокарте (Mac): то же, что tb3.vert — целые числа, та же формула, что tb_m3_* в runtime.h.\n"
@@ -12648,20 +12710,35 @@ extern void objc_autoreleasePoolPop(void *);
 typedef struct { unsigned long x, y, z; } tb_mtl3;          // MTLOrigin и MTLSize
 typedef struct { double r, g, b, a; } tb_mtl_color;         // MTLClearColor
 TB_API struct { id dev, queue, pso, tex, ibuf[TB_GSLOTS], cbs[TB_GSLOTS], fbuf, rbuf, pbuf, layer, ztex, zs2, zs3, gpbuf,
-    psom, mbuf, grbuf, psot, gtbuf, psol, zsa, glbuf, smbuf; } tb_mtl;   // psom — сетки на видеокарте (tb_vert3), mbuf — сетки, grbuf — записи draw_mesh
+    psom, mbuf, grbuf, psot, gtbuf, psol, zsa, glbuf, smbuf, tex8, psoc; } tb_mtl;   // psom — сетки на видеокарте (tb_vert3), mbuf — сетки, grbuf — записи draw_mesh
+// кадр RGBA16F на Mac (только 2D считает дробно, как Vulkan с tb_hdr16): tex — 16 бит, tex8 — тот же кадр в 8 битах
+// для шейдеров экрана, TAA и save_frame, psoc — перевод в 8 бит (tb_frag8). Выключено: TB_HDR16=0, TB_GPU_CHECK
+TB_API int tb_mtl_h16 = 0;
+static unsigned long tb_mtl_fmt(void) { return tb_mtl_h16 ? 115 : 80; }   // RGBA16Float или BGRA8Unorm
 // дождаться всех кадров, которые видеокарта ещё рисует
 TB_API void tb_mtl_idle(void) {
     for (int s = 0; s < TB_GSLOTS; s++)
         if (tb_mtl.cbs[s]) { TB_MSG(void, tb_mtl.cbs[s], "waitUntilCompleted"); TB_MSG(void, tb_mtl.cbs[s], "release"); tb_mtl.cbs[s] = 0; }
 }
 // картинки поменялись (load_image): все точки — в новый буфер видеокарты
+// картинки: как tb_vk_images — с запасом, новые дописываются в хвост без ожидания видеокарты
 TB_API int tb_mtl_images(void) {
+    if (tb_mtl.pbuf && tb_imgpx_n <= tb_img_cap) {
+        uint32_t *gpu = (uint32_t *)TB_MSG(void *, tb_mtl.pbuf, "contents");
+        if (!tb_img_tail()) { tb_mtl_idle(); tb_img_up = 0; }
+        if (tb_imgpx_n > tb_img_up) memcpy(gpu + tb_img_up, tb_imgpx + tb_img_up, (tb_imgpx_n - tb_img_up) * 4);
+        tb_img_up = tb_imgpx_n;
+        tb_img_dirty = 0;
+        return 1;
+    }
     tb_mtl_idle();
     if (tb_mtl.pbuf) TB_MSG(void, tb_mtl.pbuf, "release");
-    unsigned long sz = tb_imgpx_n * 4 > 16 ? tb_imgpx_n * 4 : 16;
+    tb_img_cap = tb_imgpx_n * 2 > 4096 ? tb_imgpx_n * 2 : 4096;
+    unsigned long sz = tb_img_cap * 4;
     tb_mtl.pbuf = ((id (*)(id, SEL, unsigned long, unsigned long))objc_msgSend)(tb_mtl.dev, sel_getUid("newBufferWithLength:options:"), sz, 0);
-    if (!tb_mtl.pbuf) return 0;
+    if (!tb_mtl.pbuf) { tb_img_cap = 0; return 0; }
     if (tb_imgpx_n) memcpy(TB_MSG(void *, tb_mtl.pbuf, "contents"), tb_imgpx, tb_imgpx_n * 4);
+    tb_img_up = tb_imgpx_n;
     tb_img_dirty = 0;
     return 1;
 }
@@ -12679,12 +12756,41 @@ TB_API int tb_mtl_meshes(void) {
 }
 TB_API void tb_gpu_vsync(void) { TB_MSG1(void, tb_mtl.layer, "setDisplaySyncEnabled:", BOOL, tb_gpu_nosync ? NO : YES); }
 // свой кадр на видеокарте размером tb_gw × tb_gh
-TB_API id tb_mtl_texture(void) {
+static id tb_mtl_texture_f(unsigned long fmt) {
     id td = ((id (*)(id, SEL, unsigned long, unsigned long, unsigned long, BOOL))objc_msgSend)(TB_CLS("MTLTextureDescriptor"),
-        sel_getUid("texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), 80, (unsigned long)tb_gw, (unsigned long)tb_gh, NO);
+        sel_getUid("texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), fmt, (unsigned long)tb_gw, (unsigned long)tb_gh, NO);
     TB_MSG1(void, td, "setUsage:", unsigned long, 1 | 4);      // ShaderRead | RenderTarget
     TB_MSG1(void, td, "setStorageMode:", unsigned long, 2);    // Private: только на видеокарте
     return TB_MSG1(id, tb_mtl.dev, "newTextureWithDescriptor:", id, td);
+}
+TB_API id tb_mtl_texture(void) {
+    if (tb_mtl_h16) {   // кадр 16 бит + его 8-битная копия
+        if (tb_mtl.tex8) TB_MSG(void, tb_mtl.tex8, "release");
+        tb_mtl.tex8 = tb_mtl_texture_f(80);
+        if (!tb_mtl.tex8) return 0;
+    }
+    return tb_mtl_texture_f(tb_mtl_fmt());
+}
+// кадр 16 бит → 8 бит: в to (tex8 или кадр окна), mode 1 — с шумом для экрана, 0 — точно (tb_frag8 в tb.metal)
+static void tb_mtl_to8(id cb, id to, int mode) {
+    id rpd = TB_MSG(id, TB_CLS("MTLRenderPassDescriptor"), "renderPassDescriptor");
+    id ca = TB_MSG1(id, TB_MSG(id, rpd, "colorAttachments"), "objectAtIndexedSubscript:", unsigned long, 0);
+    TB_MSG1(void, ca, "setTexture:", id, to);
+    TB_MSG1(void, ca, "setLoadAction:", unsigned long, 0);    // DontCare: закрасим всё
+    TB_MSG1(void, ca, "setStoreAction:", unsigned long, 1);
+    id enc = TB_MSG1(id, cb, "renderCommandEncoderWithDescriptor:", id, rpd);
+    int32_t md = mode;
+    TB_MSG1(void, enc, "setRenderPipelineState:", id, tb_mtl.psoc);
+    ((void (*)(id, SEL, id, unsigned long))objc_msgSend)(enc, sel_getUid("setFragmentTexture:atIndex:"), tb_mtl.tex, 0);
+    ((void (*)(id, SEL, const void *, unsigned long, unsigned long))objc_msgSend)(enc, sel_getUid("setFragmentBytes:length:atIndex:"), &md, 4, 0);
+    ((void (*)(id, SEL, unsigned long, unsigned long, unsigned long))objc_msgSend)(enc, sel_getUid("drawPrimitives:vertexStart:vertexCount:"), 3, 0, 3);
+    TB_MSG(void, enc, "endEncoding");
+}
+// кадр в 8 битах для копирования в буфер: tex8 после точного перевода (кадр 16 бит) или сам кадр
+static id tb_mtl_src8(id cb) {
+    if (!tb_mtl_h16) return tb_mtl.tex;
+    tb_mtl_to8(cb, tb_mtl.tex8, 0);
+    return tb_mtl.tex8;
 }
 // глубина для 3D (Depth32Float), только на видеокарте
 TB_API id tb_mtl_ztex(void) {
@@ -12832,7 +12938,7 @@ static id tb_mtl_shpipe(int cs, int ps) {
     TB_MSG1(void, lay, "setStride:", unsigned long, 96);
     TB_MSG1(void, pd, "setVertexDescriptor:", id, vd);
     id ca = TB_MSG1(id, TB_MSG(id, pd, "colorAttachments"), "objectAtIndexedSubscript:", unsigned long, 0);
-    TB_MSG1(void, ca, "setPixelFormat:", unsigned long, 80);
+    TB_MSG1(void, ca, "setPixelFormat:", unsigned long, tb_mtl_fmt());
     TB_MSG1(void, ca, "setBlendingEnabled:", BOOL, YES);
     TB_MSG1(void, ca, "setSourceRGBBlendFactor:", unsigned long, 1);
     TB_MSG1(void, ca, "setDestinationRGBBlendFactor:", unsigned long, 18);   // HDR: прозрачность — второй выход шейдера (OneMinusSource1Alpha)
@@ -12859,6 +12965,20 @@ TB_API int tb_mtl_init(id view) {
     id shaders = ((id (*)(id, SEL, id, id, id *))objc_msgSend)(dev, sel_getUid("newLibraryWithSource:options:error:"),
         tb_nsstr(tb_msl), 0, &err);
     if (!shaders) return tb_mtl_fail("шейдер не собрался:", err);
+    {   // кадр RGBA16F: не сверка, TB_HDR16=0 — 8 бит
+        const char *e = getenv("TB_HDR16");
+        tb_mtl_h16 = !tb_gpu_check && !(e && e[0] == '0');
+        id cv = TB_MSG1(id, shaders, "newFunctionWithName:", id, tb_nsstr("tb_vfull"));
+        id cf = TB_MSG1(id, shaders, "newFunctionWithName:", id, tb_nsstr("tb_frag8"));
+        if (tb_mtl_h16 && cv && cf) {
+            id cd = TB_MSG(id, TB_MSG(id, TB_CLS("MTLRenderPipelineDescriptor"), "alloc"), "init");
+            TB_MSG1(void, cd, "setVertexFunction:", id, cv);
+            TB_MSG1(void, cd, "setFragmentFunction:", id, cf);
+            TB_MSG1(void, TB_MSG1(id, TB_MSG(id, cd, "colorAttachments"), "objectAtIndexedSubscript:", unsigned long, 0), "setPixelFormat:", unsigned long, 80);
+            tb_mtl.psoc = ((id (*)(id, SEL, id, id *))objc_msgSend)(dev, sel_getUid("newRenderPipelineStateWithDescriptor:error:"), cd, &err);
+        }
+        if (!tb_mtl.psoc) tb_mtl_h16 = 0;
+    }
     id vf = TB_MSG1(id, shaders, "newFunctionWithName:", id, tb_nsstr("tb_vert"));
     id ff = TB_MSG1(id, shaders, "newFunctionWithName:", id, tb_nsstr("tb_frag"));
     if (!vf || !ff) return tb_mtl_fail("нет функций шейдера", 0);
@@ -12866,7 +12986,7 @@ TB_API int tb_mtl_init(id view) {
     TB_MSG1(void, pd, "setVertexFunction:", id, vf);
     TB_MSG1(void, pd, "setFragmentFunction:", id, ff);
     id ca = TB_MSG1(id, TB_MSG(id, pd, "colorAttachments"), "objectAtIndexedSubscript:", unsigned long, 0);
-    TB_MSG1(void, ca, "setPixelFormat:", unsigned long, 80);   // BGRA8Unorm: как tb_px в памяти
+    TB_MSG1(void, ca, "setPixelFormat:", unsigned long, tb_mtl_fmt());   // BGRA8Unorm: как tb_px в памяти (или RGBA16Float)
     TB_MSG1(void, ca, "setBlendingEnabled:", BOOL, YES);   // буквы шрифта: One, OneMinusSourceAlpha (своя часть цвета — в шейдере)
     TB_MSG1(void, ca, "setSourceRGBBlendFactor:", unsigned long, 1);
     TB_MSG1(void, ca, "setDestinationRGBBlendFactor:", unsigned long, 5);
@@ -12980,7 +13100,7 @@ static id tb_mtl_begin(id cb) {
     id enc = TB_MSG1(id, cb, "renderCommandEncoderWithDescriptor:", id, rpd);
     if (tb_gin) {
         float size[2] = { (float)tb_gw, (float)tb_gh };
-        int32_t kc[8] = { tb_kcur[0], tb_kcur[1], tb_kcur[2], tb_kcur[3], tb_kcur[4], 0, 0, 0 };   // скругление обрезки (tb_frag, buffer 14)
+        int32_t kc[8] = { tb_kcur[0], tb_kcur[1], tb_kcur[2], tb_kcur[3], tb_kcur[4], tb_mtl_h16, 0, 0 };   // скругление обрезки, кадр 16 бит (tb_frag, buffer 14)
         ((void (*)(id, SEL, const void *, unsigned long, unsigned long))objc_msgSend)(enc, sel_getUid("setFragmentBytes:length:atIndex:"), kc, sizeof kc, 14);
         TB_MSG1(void, enc, "setRenderPipelineState:", id, tb_mtl.pso);
         ((void (*)(id, SEL, id, unsigned long, unsigned long))objc_msgSend)(enc, sel_getUid("setVertexBuffer:offset:atIndex:"), tb_mtl.ibuf[tb_gslot], 0, 0);
@@ -13033,7 +13153,7 @@ static id tb_mtl_scrpipe(int ps) {
     TB_MSG1(void, pd, "setVertexFunction:", id, vf);
     TB_MSG1(void, pd, "setFragmentFunction:", id, ff);
     id ca = TB_MSG1(id, TB_MSG(id, pd, "colorAttachments"), "objectAtIndexedSubscript:", unsigned long, 0);
-    TB_MSG1(void, ca, "setPixelFormat:", unsigned long, 80);
+    TB_MSG1(void, ca, "setPixelFormat:", unsigned long, tb_mtl_fmt());
     TB_MSG1(void, ca, "setBlendingEnabled:", BOOL, YES);
     TB_MSG1(void, ca, "setSourceRGBBlendFactor:", unsigned long, 1);
     TB_MSG1(void, ca, "setDestinationRGBBlendFactor:", unsigned long, 18);   // HDR: прозрачность — второй выход шейдера (OneMinusSource1Alpha)
@@ -13053,10 +13173,11 @@ static id tb_mtl_scrpipe(int ps) {
 // кадр и глубина → буферы (blit); глубины ещё не было — буфер глубины не трогаем
 static void tb_mtl_scrcopy(id cb) {
     tb_mtl3 o = { 0, 0, 0 }, sz = { (unsigned long)tb_gw, (unsigned long)tb_gh, 1 };
+    id src = tb_mtl_src8(cb);
     id bl = TB_MSG(id, cb, "blitCommandEncoder");
     ((void (*)(id, SEL, id, unsigned long, unsigned long, tb_mtl3, tb_mtl3, id, unsigned long, unsigned long, unsigned long))objc_msgSend)(bl,
         sel_getUid("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:"),
-        tb_mtl.tex, 0, 0, o, sz, tb_mtlscr.cbuf, 0, (unsigned long)tb_gw * 4, (unsigned long)tb_gw * tb_gh * 4);
+        src, 0, 0, o, sz, tb_mtlscr.cbuf, 0, (unsigned long)tb_gw * 4, (unsigned long)tb_gw * tb_gh * 4);
     ((void (*)(id, SEL, id, unsigned long, unsigned long, tb_mtl3, tb_mtl3, id, unsigned long, unsigned long, unsigned long))objc_msgSend)(bl,
         sel_getUid("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:"),
         tb_mtl.ztex, 0, 0, o, sz, tb_mtlscr.zbuf, 0, (unsigned long)tb_gw * 4, (unsigned long)tb_gw * tb_gh * 4);
@@ -13116,10 +13237,11 @@ TB_API void tb_gpu_flush(int present) {
                         if (tb_gi[i].y0 == 1) {   // TAA: готовый кадр — во вторую половину буфера
                             TB_MSG(void, enc, "endEncoding");
                             tb_mtl3 o = { 0, 0, 0 }, sz = { (unsigned long)tb_gw, (unsigned long)tb_gh, 1 };
+                            id src = tb_mtl_src8(cb);
                             id bl = TB_MSG(id, cb, "blitCommandEncoder");
                             ((void (*)(id, SEL, id, unsigned long, unsigned long, tb_mtl3, tb_mtl3, id, unsigned long, unsigned long, unsigned long))objc_msgSend)(bl,
                                 sel_getUid("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:"),
-                                tb_mtl.tex, 0, 0, o, sz, tb_mtlscr.cbuf, (unsigned long)tb_mtlscr.n * 4, (unsigned long)tb_gw * 4, (unsigned long)tb_gw * tb_gh * 4);
+                                src, 0, 0, o, sz, tb_mtlscr.cbuf, (unsigned long)tb_mtlscr.n * 4, (unsigned long)tb_gw * 4, (unsigned long)tb_gw * tb_gh * 4);
                             TB_MSG(void, bl, "endEncoding");
                             enc = tb_mtl_begin(cb);
                         }
@@ -13143,7 +13265,7 @@ TB_API void tb_gpu_flush(int present) {
                 if (tb_gi[i].m == 9u) {   // скругление обрезки поменялось
                     const tb_ginst *g = &tb_gi[i];
                     tb_kcur[0] = g->x0; tb_kcur[1] = g->y0; tb_kcur[2] = g->x1; tb_kcur[3] = g->y1; tb_kcur[4] = g->ox;
-                    int32_t kc[8] = { tb_kcur[0], tb_kcur[1], tb_kcur[2], tb_kcur[3], tb_kcur[4], 0, 0, 0 };
+                    int32_t kc[8] = { tb_kcur[0], tb_kcur[1], tb_kcur[2], tb_kcur[3], tb_kcur[4], tb_mtl_h16, 0, 0 };
                     ((void (*)(id, SEL, const void *, unsigned long, unsigned long))objc_msgSend)(enc, sel_getUid("setFragmentBytes:length:atIndex:"), kc, sizeof kc, 14);
                     i++;
                     continue;
@@ -13171,7 +13293,18 @@ TB_API void tb_gpu_flush(int present) {
         id drw = TB_MSG(id, tb_mtl.layer, "nextDrawable");
         id dt = drw ? TB_MSG(id, drw, "texture") : 0;
         if (dt && (TB_MSG(unsigned long, dt, "width") != (unsigned long)tb_gw || TB_MSG(unsigned long, dt, "height") != (unsigned long)tb_gh)) dt = 0;
-        if (dt || tb_gpu_back) {
+        if (tb_mtl_h16 && (dt || tb_gpu_back)) {   // кадр 16 бит: в окно — с шумом, в save_frame — точно
+            if (dt) tb_mtl_to8(cb, dt, 1);
+            if (tb_gpu_back) {
+                tb_mtl3 o = { 0, 0, 0 }, sz = { (unsigned long)tb_gw, (unsigned long)tb_gh, 1 };
+                id src = tb_mtl_src8(cb);
+                id bl = TB_MSG(id, cb, "blitCommandEncoder");
+                ((void (*)(id, SEL, id, unsigned long, unsigned long, tb_mtl3, tb_mtl3, id, unsigned long, unsigned long, unsigned long))objc_msgSend)(bl,
+                    sel_getUid("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:"),
+                    src, 0, 0, o, sz, tb_mtl.rbuf, 0, (unsigned long)tb_gw * 4, (unsigned long)tb_gw * tb_gh * 4);
+                TB_MSG(void, bl, "endEncoding");
+            }
+        } else if (dt || tb_gpu_back) {
             tb_mtl3 o = { 0, 0, 0 }, sz = { (unsigned long)tb_gw, (unsigned long)tb_gh, 1 };
             id bl = TB_MSG(id, cb, "blitCommandEncoder");
             if (dt)
@@ -14122,7 +14255,7 @@ TB_API void tb_gpu_blend_probe(void) {
             bg[q] = 0xFF000000u | d * 0x010101u;
             fg[q] = (a << 24) | c * 0x010101u;
         }
-        tb_img_dirty = 1;
+        tb_img_dirty |= 2;
         tb_gpu_image(n0, 0, 0);
         tb_gpu_image_a(n0 + 1, 0, 0);
         tb_gpu_flush(1);
@@ -14132,7 +14265,7 @@ TB_API void tb_gpu_blend_probe(void) {
     tb_gpu_image(n0 + 2, 0, 0);
     tb_gpu_flush(1);
     tb_gpu_probing = 0;
-    tb_nimg = n0; tb_imgpx_n = p0; tb_img_dirty = 1;
+    tb_nimg = n0; tb_imgpx_n = p0; tb_img_dirty |= 2;
     if (!ok) { free(lut); return; }
     tb_blend_lut = lut;
     tb_blend_cal = 1;
@@ -15001,7 +15134,7 @@ static uint32_t tb_img_mips(long long id) {
         so = o; sw = w; sh = h; o += (uint32_t)(w * h);
     }
     im->mipok = 1;
-    tb_img_dirty = 1;
+    tb_img_dirty |= 2;
     return im->mip;
 }
 // точка картинки × оттенок (свет): (т · о + 127) / 255 по каждому цвету
@@ -15170,7 +15303,7 @@ TB_API long long tb_image_new(long long w, long long h) {
     memset(tb_imgpx + tb_imgpx_n, 0, (size_t)(w * h) * 4);
     tb_imgs[tb_nimg].w = (int)w; tb_imgs[tb_nimg].h = (int)h; tb_imgs[tb_nimg].off = (uint32_t)tb_imgpx_n; tb_imgs[tb_nimg].mip = 0; tb_imgs[tb_nimg].mipok = 0; tb_imgs[tb_nimg].raw = 0;
     tb_imgpx_n = need;
-    tb_img_dirty = 1;
+    tb_img_dirty |= 1;
     return tb_nimg++;
 }
 // открыть слой w×h: дальше 2D рисуется в него (img ≥ 0 — поверх точек этой картинки, иначе — в пустой)
@@ -15212,7 +15345,7 @@ TB_API void tb_draw_into(long long img) {
         for (long long i = 0; i < (long long)L.gw * L.gh; i++) dst[i] = buf[i] ^ 0xFF000000u;
         free(buf);
         tb_imgs[L.img].mipok = 0;   // уменьшенные копии (3D) — пересобрать
-        tb_img_dirty = 1;
+        tb_img_dirty |= 2;
     }
     if (img < 0) return;
     if (img >= tb_nimg) { tb_err = "нет такой картинки"; return; }
@@ -15244,7 +15377,7 @@ TB_API void tb_group_end(void) {
         dst[i] = (v & 0xFFFFFF) | a << 24;
     }
     free(buf);
-    tb_img_dirty = 1;
+    tb_img_dirty |= 2;
     tb_draw_image_a(id, 0, 0);
 }
 // draw_image_turn(картинка, cx, cy, угол, масштаб): картинка с центром в (cx, cy), повёрнутая на угол (градусы,
@@ -15298,7 +15431,7 @@ TB_API void tb_draw_image_turn(long long id, double cx, double cy, double deg, d
         for (int ch = 0; ch < 3; ch++) { double q = acc[ch] / acc[3] + 0.5; o |= (uint32_t)(q > 255 ? 255 : q) << (16 - 8 * ch); }
         dst[j * tw + i] = o;
     }
-    tb_img_dirty = 1;
+    tb_img_dirty |= 2;
     tb_draw_image_a(t, x0, y0);
 }
 // новый кадр: слои, которые забыли закрыть, закрываются (картинки получают нарисованное, группы — пропадают)

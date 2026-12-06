@@ -64,10 +64,10 @@ func draw_backdrop(g1: int, g2: int, w: int, h: int, ox: int, oy: int, grid: boo
     q = w / 1120.0
     x1 = w * 22 / 100 + ox
     y1 = h * 28 / 100 + oy
-    draw_image_turn(g1, x1, y1, 0, 2.3 * q)
+    draw_image_alpha(g1, x1 - image_w(g1) / 2, y1 - image_h(g1) / 2)
     x2 = w * 78 / 100 + ox
     y2 = h * 72 / 100 + oy
-    draw_image_turn(g2, x2, y2, 0, 2.5 * q)
+    draw_image_alpha(g2, x2 - image_w(g2) / 2, y2 - image_h(g2) / 2)
     if grid
         step = round(48 * q)
         gx = step + ox % step
@@ -96,6 +96,9 @@ func main()
     k = window_scale()                       // на Retina всё вдвое больше точек
     w = window_w()
     h = window_h()
+    q = w / 1120.0                          // пятна нужного размера растягиваются один раз, не каждый кадр
+    g1 = image_scaled(g1, round(690 * q), round(690 * q)) or g1
+    g2 = image_scaled(g2, round(750 * q), round(750 * q)) or g2
     hover = [0.0, 0.0, 0.0]
     tabs = ["Обзор движка", "Шейдеры GPU", "Сцена 3D", "Анимация"]
     badges = ["RGBA16F", "Blur Pass", "Clip Mask", "SDF Shadows", "Aniso 16x"]
