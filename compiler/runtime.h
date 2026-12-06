@@ -17926,7 +17926,7 @@ static int tb_taa_ok = -1, tb_taa_k = 0, tb_taa_have = 0, tb_taa_done = 0;
 static long long tb_taa_n = 0, tb_taa_frames = 0;
 static double tb_taa_pc[12];                       // прошлая камера: место, вправо, вверх, вперёд
 static uint32_t *tb_taa_h = 0;                     // процессор: прошлый кадр после TAA
-static float tb_taa_jit[34][2];                    // сдвиги: точки решётки Фибоначчи в порядке «самое пустое место»
+static float tb_taa_jit[34][2];                    // сдвиги: точки решётки Фибоначчи, обход шагом 19 (R2)
 static void tb_taa_init(void);
 // TAA в этом кадре ещё будет: прозрачным со своим шейдером — ждать его
 static int tb_taa_later(void) {
@@ -17936,24 +17936,14 @@ static int tb_taa_later(void) {
 static void tb_taa_init(void) {
     const char *e = getenv("TB_TAA");
     tb_taa_ok = !tb_gpu_check && !(e && e[0] == '0');
-    double P[34][2]; int used[34] = { 0 };
-    for (int i = 0; i < 34; i++) { P[i][0] = (i + 0.5) / 34; P[i][1] = ((i * 21) % 34 + 0.5) / 34; }
-    int at = 17;
+    // точки решётки Фибоначчи 34: x = (i + 0.5) / 34, y = ((21 i) mod 34 + 0.5) / 34.
+    // Обход: i = 19 k mod 34. Шаг 19 — это R2 (пластическое число) на этой решётке:
+    // по x шаг 19/34 ≈ 0.559 (α2 ≈ 0.570), по y шаг 25/34 ≈ 0.735 (α1 ≈ 0.755).
+    // Любые 4–8 кадров подряд ложатся ровно (у прежнего порядка «самое пустое место» ровным было только начало).
     for (int k = 0; k < 34; k++) {
-        used[at] = 1; tb_taa_jit[k][0] = (float)P[at][0]; tb_taa_jit[k][1] = (float)P[at][1];
-        double best = -1; int bi = -1;
-        for (int i = 0; i < 34; i++) {
-            if (used[i]) continue;
-            double m = 1e9;
-            for (int j = 0; j <= k; j++) {
-                double dx = fabs(P[i][0] - tb_taa_jit[j][0]), dy = fabs(P[i][1] - tb_taa_jit[j][1]);
-                if (dx > 0.5) dx = 1 - dx;
-                if (dy > 0.5) dy = 1 - dy;
-                if (dx * dx + dy * dy < m) m = dx * dx + dy * dy;
-            }
-            if (m > best + 1e-12) { best = m; bi = i; }
-        }
-        at = bi;
+        int i = (19 * k) % 34;
+        tb_taa_jit[k][0] = (float)((i + 0.5) / 34);
+        tb_taa_jit[k][1] = (float)(((i * 21) % 34 + 0.5) / 34);
     }
 }
 // проход TAA (один раз за кадр): в середине цепочки — screen_shader("tb_taa"), иначе сам в конце кадра
