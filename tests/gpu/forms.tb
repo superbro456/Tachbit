@@ -1,0 +1,22 @@
+// Формы .tbs в четырёх материалах (examples/apps/forms): золотые размеры, гладкие значки (ui.mark), вкладки 4 видов,
+// блик shine, свой бегунок knob.size / knob.color, track, mark.color — видеокарта = процессор
+use ui
+use view
+
+func main()
+    try window_open(1180, 900, "tbs: формы")
+    u = ui.start()
+    v = view.file("examples/apps/forms/forms.tbs")
+    frames = 0
+    repeat while window_alive() and frames < 4
+        ui.frame(u)
+        clear_window(u.bg)
+        view.screen(u, v, "forms")
+        ui.end_frame(u)
+        frames += 1
+    if len(v.errors) > 0
+        print("ошибки разметки: " + len(v.errors))
+        each e in v.errors
+            print(e)
+    else
+        print("формы нарисованы")

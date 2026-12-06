@@ -419,7 +419,7 @@ func needs_id(k: text)
 
 func known_prop(k0: text)
     pre, k = peel(k0)
-    each w in ["text", "color", "backcolor", "corner.radius", "corner.color", "corner.width", "size", "font", "align", "look", "hint", "value", "on", "min", "max", "items", "style", "accent", "width", "height", "scale", "padding", "margin", "opacity", "shadow", "visible", "cursor", "tip", "disabled", "spacing", "transform", "decoration", "wrap", "line.height", "min.width", "max.width", "min.height", "max.height", "layer", "src", "fit", "narrow", "order", "span", "backimage", "backfit", "backdim", "blur", "glow", "text.shadow", "transition", "from", "icon", "icon.color", "icon.side", "arrow", "shape", "spot", "spot.at", "ring", "status", "badge", "thick", "track", "overflow", "animate", "animate.time", "animate.delay", "corner.style", "motion", "knob", "mark"]
+    each w in ["text", "color", "backcolor", "corner.radius", "corner.color", "corner.width", "size", "font", "align", "look", "hint", "value", "on", "min", "max", "items", "style", "accent", "width", "height", "scale", "padding", "margin", "opacity", "shadow", "visible", "cursor", "tip", "disabled", "spacing", "transform", "decoration", "wrap", "line.height", "min.width", "max.width", "min.height", "max.height", "layer", "src", "fit", "narrow", "order", "span", "backimage", "backfit", "backdim", "blur", "glow", "text.shadow", "transition", "from", "icon", "icon.color", "icon.side", "arrow", "shape", "spot", "spot.at", "ring", "status", "badge", "thick", "track", "overflow", "animate", "animate.time", "animate.delay", "corner.style", "motion", "knob", "mark", "shine", "knob.size", "knob.color", "mark.color", "flat"]
         if w == k
             return true
     return false
@@ -921,7 +921,10 @@ func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int
         if gl == "yes"
             gc = u.accent
         gx, gy, gw, gh = body_rect(u, it, x, y, w, h)
-        draw_shadow(gx, gy, gw, gh, r, ui.px(u, 18), ui.alpha_of(gc, 120))
+        ga = 120
+        if alpha_of_c(gc) < 255          // своя прозрачность у цвета свечения: rgba(..., 0.3)
+            ga = alpha_of_c(gc) * 120 / 255
+        draw_shadow(gx, gy, gw, gh, r, ui.px(u, 18), ui.alpha_of(gc, ga))
     if find(sh, " ") > 0 and sh != "none"
         css_shadow(u, v, it, x, y, w, h, sh)
     else if sh != "" and sh != "none" and sh != "no"
@@ -980,6 +983,8 @@ func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int
             pic(u, v, prop(v, it, "backimage"), x, y, w, h, fit, 0)
         if prop(v, it, "backdim") != ""
             ui.rbox(u, x, y, w, h, r, rgba(0, 0, 0, pct(prop(v, it, "backdim"), 0) * 255 / 100))
+        if yes(prop(v, it, "shine"))
+            shine_edge(u, x, y, w, h, r)
         // spot: мягкое пятно света внутри карточки (как radial-gradient), spot.at: top right / bottom left ...
         if prop(v, it, "spot") != ""
             at = prop(v, it, "spot.at")
@@ -1364,6 +1369,21 @@ func split_top(s: text) gives res: list text
         res.add(cur)
 
 // тонкая рамка со скруглёнными углами без заливки (для полупрозрачных карточек)
+// shine: yes у кнопки — блик внутри сверху: белый перелив на верхнюю половину (объёмная капсула)
+func shine_top(u: Ui, x: int, y: int, w: int, h: int, r: int)
+    i = max(1, round(u.k))
+    hh = h * 618 / 1000                  // до золотого сечения высоты
+    draw_gradient(x + i, y + i, w - 2 * i, hh, max(0, r - i), rgba(255, 255, 255, 92), rgba(255, 255, 255, 0), 180)
+
+// shine: yes у карточки — световая кромка сверху (ярче в середине, гаснет к углам) и лёгкий свет сверху вниз
+func shine_edge(u: Ui, x: int, y: int, w: int, h: int, r: int)
+    draw_gradient(x, y, w, h * 382 / 1000, r, rgba(255, 255, 255, 14), rgba(255, 255, 255, 0), 180)
+    t = max(1, round(u.k))
+    half = (w - 2 * r) / 2
+    if half > 0
+        draw_gradient(x + r, y, half, t, 0, rgba(255, 255, 255, 0), rgba(255, 255, 255, 120), 90)
+        draw_gradient(x + r + half, y, w - 2 * r - half, t, 0, rgba(255, 255, 255, 120), rgba(255, 255, 255, 0), 90)
+
 func ring(x: int, y: int, w: int, h: int, r: int, bw: int, c: int)
     if r <= 0
         draw_rect(x, y, w, bw, c)
@@ -1933,6 +1953,12 @@ func restore(u: Ui, k: TbsKeep)
     u.thick = 0
     u.bw = 0
     u.under = false
+    u.tab_look = ""
+    u.flat = false
+    u.knob_d = 0
+    u.knob_c = -1
+    u.mark_c = -1
+    u.track_c = -1
 
 func apply(u: Ui, v: TbsView, it: TbsItem, look: text)
     // scale: вся вещь крупнее или мельче — буквы, высота, скругления (1.5 или 150%)
@@ -1975,6 +2001,18 @@ func apply(u: Ui, v: TbsView, it: TbsItem, look: text)
         u.bw = ui.px(u, num(v, it, "corner.width", 1))
     cs = lower(prop(v, it, "corner.style"))
     u.under = cs == "line" or cs == "underline" or cs == "bottom"
+    u.flat = yes(prop(v, it, "flat"))   // flat: yes — ровные заливки, без перелива и блика
+    // бегунок и отметка: свой размер и цвет; track — цвет пустой дорожки (у progress он свой)
+    if prop(v, it, "knob.size") != ""
+        u.knob_d = ui.px(u, num(v, it, "knob.size", 17))
+    if prop(v, it, "knob.color") != ""
+        u.knob_c = color(u, prop(v, it, "knob.color"), rgb(255, 255, 255))
+    if prop(v, it, "mark.color") != ""
+        u.mark_c = color(u, prop(v, it, "mark.color"), u.on_accent)
+    if it.kind != "progress" and prop(v, it, "track") != ""
+        u.track_c = color(u, prop(v, it, "track"), u.raised)
+    if it.kind == "tabs"                 // вид вкладок: look: pills / outline (без него — плашка, corner.style: line — черта)
+        u.tab_look = lower(prop(v, it, "look"))
     if prop(v, it, "size") != ""
         u.fs = ui.px(u, num(v, it, "size", 14))
     fnt = prop(v, it, "font")
@@ -2033,7 +2071,7 @@ func draw_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
         w = ch
     else if shp == "square"
         u.radius = 0
-    fancy = is_gradient(prop(v, it, "backcolor")) or prop(v, it, "icon") != "" or yes(prop(v, it, "arrow")) or shp != "" or prop(v, it, "height") != ""
+    fancy = is_gradient(prop(v, it, "backcolor")) or prop(v, it, "icon") != "" or yes(prop(v, it, "arrow")) or shp != "" or prop(v, it, "height") != "" or yes(prop(v, it, "shine")) or (k == "btn" and prop(v, it, "glow") != "")
     if k == "image"
         draw_image_item(u, v, it, x, y, w, h)
     else if k == "progress"
@@ -2085,15 +2123,16 @@ func draw_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
             o = prop(v, it, "on")
             v.ons[id] = o == "yes" or o == "true" or o == "да"
         if k == "switch"
-            v.ons[id] = ui.switch_at(u, x, y + (h - ui.px(u, 22)) / 2, label, v.ons[id])
+            v.ons[id] = ui.switch_at(u, x, y + (h - ui.gold(u, 1)) / 2, label, v.ons[id])
         else
-            v.ons[id] = ui.check(u, x, y + (h - ui.px(u, 20)) / 2, label, v.ons[id])
+            v.ons[id] = ui.check(u, x, y + (h - ui.gold(u, 1)) / 2, label, v.ons[id])
     else if k == "slider"
         lo = num(v, it, "min", 0)
         hi = num(v, it, "max", 100)
         if not v.nums.has(id)
             v.nums[id] = num(v, it, "value", lo)
-        v.nums[id] = ui.slider(u, "tbs:" + id, x + ui.px(u, 10), y, w - ui.px(u, 20), h, v.nums[id], lo, hi)
+        kr = ui.gold(u, 1) / 2          // бегунок не вылезает за место: дорожка короче на его половинки
+        v.nums[id] = ui.slider(u, "tbs:" + id, x + kr, y, w - 2 * kr, h, v.nums[id], lo, hi)
     else if k == "pick" or k == "tabs"
         names = list text
         each p in split(prop(v, it, "items"), "|")
@@ -2229,6 +2268,8 @@ func grad_btn(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int, s:
             tc = u.on_accent
     else if alpha_of_c(fill) > 0
         ui.rbox(u, x, y + dy, w, h, r, alpha_mul(fill, op))
+    if yes(prop(v, it, "shine"))
+        shine_top(u, x, y + dy, w, h, r)
     if prop(v, it, "corner.color") != ""
         ring(x, y + dy, w, h, r, ui.px(u, num(v, it, "corner.width", 1)), color(u, prop(v, it, "corner.color"), u.line))
     if t > 0
@@ -2296,7 +2337,7 @@ func draw_progress(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: in
             br = min(u.fr, th / 2)
         ui.rbox(u, x, by, w, th, br, tr)
         if val > 0
-            ui.rbox(u, x, by, max(th, w * val / 100), th, br, ac)
+            ui.shade_x(u, x, by, max(th, w * val / 100), th, br, ac)
         return
     d = min(w, h)
     th = ui.px(u, num(v, it, "thick", max(4, d / ui.px(u, 9))))
@@ -2321,7 +2362,7 @@ func draw_progress(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: in
     f = ui.font_named(u, "heavy")
     if prop(v, it, "font") != ""
         f = ui.font_named(u, prop(v, it, "font"))
-    fs = d * 2 / 9
+    fs = d * 3 / 10
     if prop(v, it, "size") != ""
         fs = u.fs
     tc = color(u, prop(v, it, "color"), u.ink)

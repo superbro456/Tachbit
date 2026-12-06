@@ -1,228 +1,372 @@
-// Все вещи .tbs в четырёх формах. Цвет один и тот же — меняется только вид:
-// скругление (corner.radius, shape), рамка (corner.width), черта вместо плашки (corner.style: line),
-// бегунок (knob: square / line / none), отметка галочки (mark: dot / cross / fill), толщина дорожки (thick).
-// Названия knob и mark временные.
+// Все вещи .tbs в четырёх материалах. Размеры — по золотому сечению от букв (ui.gold).
+// Острая — строгий технический экран: рамки в 1 точку, белые акценты, моноширинные буквы.
+// Мягкая — матовое стекло: полупрозрачная подложка, перелив и свечение у главной кнопки.
+// Таблетка — объёмные капсулы с бликом сверху (shine: yes).
+// Контур — неон: прозрачные кнопки с яркой обводкой и свечением, без заливок.
+// Последняя строка — свой бегунок: knob.size, knob.color, track (цвет пустой дорожки), mark.color у галочки.
+// Названия knob, mark, shine и вид вкладок (look: pills / outline) временные.
 
-screen forms 5x13
+screen forms 5x14
     theme: solid
+    backcolor: gradient(135deg, #0a0f1c, #141033, #06212a)
     cols: 150 * * * *
-    rows: 40 * * * * * * * * * * * *
+    rows: 40 * * * * * * * * * * * * *
     pad: 28
-    gap: 14
+    gap: 16
+
+    // подложки колонок
+    card hud (B1:B14)
+        backcolor: rgba(8, 11, 18, 0.92)
+        corner.radius: 0
+        corner.width: 1
+        corner.color: rgba(255, 255, 255, 0.16)
+        shadow: none
+        padding: 18
+    card glass (C1:C14)
+        backcolor: rgba(255, 255, 255, 0.07)
+        shine: yes
+        corner.radius: 22
+        corner.color: rgba(255, 255, 255, 0.14)
+        shadow: 0 18 40 rgba(0, 0, 0, 0.35)
+        padding: 18
+    card caps (D1:D14)
+        backcolor: gradient(#1c2236, #121726)
+        shine: yes
+        corner.radius: 28
+        corner.width: 0
+        shadow: 0 14 34 rgba(0, 0, 0, 0.45)
+        padding: 18
+    card neon (E1:E14)
+        backcolor: rgba(4, 7, 13, 0.75)
+        corner.radius: 12
+        corner.color: rgba(0, 255, 213, 0.22)
+        shadow: none
+        padding: 18
     caps (B1)
         text: Острая
+        font: mono
+        color: #e8eef5
     caps (C1)
-        text: Мягкая (как сейчас)
+        text: Мягкая
     caps (D1)
         text: Таблетка
+        font: rounded bold
     caps (E1)
         text: Контур
+        color: #00ffd5
     note (A2)
-        text: кнопка главная
-    btn btn0 (B2)
-        text: Сохранить
-        look: main
-        corner.radius: 0
-    btn btn1 (C2)
-        text: Сохранить
-        look: main
-    btn btn2 (D2)
-        text: Сохранить
-        look: main
-        corner.radius: 18
-    btn btn3 (E2)
-        text: Сохранить
-        look: main
-        corner.radius: 6
-        corner.width: 2
+        text: главное действие
     note (A3)
-        text: кнопка обычная
+        text: второе действие
+    note (A4)
+        text: значок
+    note (A5)
+        text: поле
+    note (A6)
+        text: выбор шейдера
+    note (A7)
+        text: вкладки
+    note (A8)
+        text: переключатель
+    note (A9)
+        text: галочка
+    note (A10)
+        text: Sun Power
+    note (A11)
+        text: сборка
+    note (A12)
+        text: GPU
+    note (A13)
+        text: метка
+    btn btn0 (B2)
+        text: Собрать сцену
+        look: main
+        backcolor: #e8eef5
+        color: #0a0e16
+        corner.radius: 0
+        font: mono
+    btn btn1 (C2)
+        text: Собрать сцену
+        look: main
+        backcolor: gradient(to right, #2fd1bf, #3b82f6)
+        color: #041a1f
+        glow: #2fd1bf
+    btn btn2 (D2)
+        text: Собрать сцену
+        look: main
+        backcolor: gradient(#6ff5c8, #10b585)
+        color: #05281d
+        shine: yes
+        shadow: 0 8 18 rgba(16, 181, 133, 0.45)
+        corner.radius: 18
+        font: rounded bold
+    btn btn3 (E2)
+        text: Собрать сцену
+        look: main
+        backcolor: transparent
+        color: #00ffd5
+        corner.color: #00ffd5
+        corner.width: 2
+        glow: rgba(0, 255, 213, 0.5)
+        corner.radius: 8
     btn btn20 (B3)
         text: Отмена
         corner.radius: 0
+        corner.width: 1
+        font: mono
     btn btn21 (C3)
         text: Отмена
+        backcolor: rgba(255, 255, 255, 0.10)
+        corner.color: rgba(255, 255, 255, 0.18)
+        shine: yes
     btn btn22 (D3)
         text: Отмена
+        backcolor: gradient(#3b4460, #252b3e)
+        shine: yes
+        shadow: 0 6 14 rgba(0, 0, 0, 0.4)
         corner.radius: 18
+        font: rounded bold
     btn btn23 (E3)
         text: Отмена
-        corner.radius: 6
-        corner.width: 2
-    note (A4)
-        text: значок
+        backcolor: transparent
+        color: #c9fff4
+        corner.color: rgba(201, 255, 244, 0.45)
+        corner.width: 1
+        glow: rgba(0, 255, 213, 0.18)
+        corner.radius: 8
     icon icon0 (B4)
         text: ×
         corner.radius: 0
         corner.width: 1
     icon icon1 (C4)
-        text: ×
+        text: +
     icon icon2 (D4)
-        text: ×
+        text: ⋯
         corner.radius: 18
         corner.width: 1
     icon icon3 (E4)
-        text: ×
-        corner.radius: 6
-        corner.width: 2
-    note (A5)
-        text: поле
+        text: →
+        corner.radius: 8
+        corner.width: 1
+        corner.color: #00ffd5
     field field0 (B5)
-        hint: name@mail.com
+        hint: lighthouse.tbw
         corner.style: line
+        accent: #e8eef5
+        font: mono
     field field1 (C5)
-        hint: name@mail.com
+        hint: Имя сцены
     field field2 (D5)
-        hint: name@mail.com
+        hint: Имя сцены
         corner.radius: 18
+        accent: #34e0a1
     field field3 (E5)
-        hint: name@mail.com
-        corner.radius: 6
-        corner.width: 2
-    note (A6)
-        text: выбор
+        hint: Имя сцены
+        corner.radius: 8
+        corner.width: 1
+        corner.color: rgba(0, 255, 213, 0.4)
+        accent: #00ffd5
     pick pick0 (B6)
-        items: Один | Два | Три
-        value: 1
+        items: PBR Metallic | Toon | Стекло | Голограмма
+        value: 0
         corner.radius: 0
+        corner.width: 1
+        accent: #e8eef5
+        font: mono
     pick pick1 (C6)
-        items: Один | Два | Три
-        value: 1
+        items: PBR Metallic | Toon | Стекло | Голограмма
+        value: 0
     pick pick2 (D6)
-        items: Один | Два | Три
-        value: 1
+        items: PBR Metallic | Toon | Стекло | Голограмма
+        value: 0
         corner.radius: 18
+        accent: #34e0a1
     pick pick3 (E6)
-        items: Один | Два | Три
-        value: 1
-        corner.radius: 6
-        corner.width: 2
-    note (A7)
-        text: вкладки
+        items: PBR Metallic | Toon | Стекло | Голограмма
+        value: 0
+        corner.radius: 8
+        corner.width: 1
+        corner.color: rgba(0, 255, 213, 0.4)
+        accent: #00ffd5
     tabs tabs0 (B7)
-        items: День | Неделя | Месяц
+        items: Свет | Тени | TAA
         value: 0
         corner.style: line
+        accent: #e8eef5
+        font: mono
     tabs tabs1 (C7)
-        items: День | Неделя | Месяц
+        items: Свет | Тени | TAA
         value: 0
     tabs tabs2 (D7)
-        items: День | Неделя | Месяц
+        items: Свет | Тени | TAA
         value: 0
+        look: pills
         corner.radius: 18
+        accent: #34e0a1
     tabs tabs3 (E7)
-        items: День | Неделя | Месяц
+        items: Свет | Тени | TAA
         value: 0
-        corner.radius: 6
-    note (A8)
-        text: переключатель
+        look: outline
+        corner.radius: 8
+        accent: #00ffd5
     switch switch0 (B8)
-        text: Тёмная тема
+        text: TAA Фибоначчи 34
         on: yes
         corner.radius: 0
         knob: square
+        accent: #e8eef5
+        font: mono
     switch switch1 (C8)
-        text: Тёмная тема
+        text: TAA Фибоначчи 34
         on: yes
     switch switch2 (D8)
-        text: Тёмная тема
+        text: TAA Фибоначчи 34
         on: yes
+        accent: #34e0a1
     switch switch3 (E8)
-        text: Тёмная тема
+        text: TAA Фибоначчи 34
         on: yes
-        thick: 8
+        thick: 5
         knob: line
-    note (A9)
-        text: галочка
+        accent: #00ffd5
     check check0 (B9)
-        text: Запомнить
+        text: Мягкие тени 4×4
         on: yes
         corner.radius: 0
         mark: dot
+        accent: #e8eef5
+        font: mono
     check check1 (C9)
-        text: Запомнить
+        text: Мягкие тени 4×4
         on: yes
     check check2 (D9)
-        text: Запомнить
+        text: Мягкие тени 4×4
         on: yes
-        corner.radius: 10
+        corner.radius: 12
         mark: dot
+        accent: #34e0a1
     check check3 (E9)
-        text: Запомнить
+        text: Мягкие тени 4×4
         on: yes
         corner.radius: 4
         mark: cross
-    note (A10)
-        text: ползунок
+        accent: #00ffd5
     slider slider0 (B10)
         min: 0
-        max: 100
-        value: 60
+        max: 50
+        value: 24
         corner.radius: 0
         knob: square
+        accent: #e8eef5
+        font: mono
     slider slider1 (C10)
         min: 0
-        max: 100
-        value: 60
+        max: 50
+        value: 24
     slider slider2 (D10)
         min: 0
-        max: 100
-        value: 60
+        max: 50
+        value: 24
         thick: 14
         knob: none
+        accent: #34e0a1
     slider slider3 (E10)
         min: 0
-        max: 100
-        value: 60
+        max: 50
+        value: 24
         thick: 2
         knob: line
-    note (A11)
-        text: полоска
+        accent: #00ffd5
     progress bar0 (B11)
         look: bar
         value: 64
         corner.radius: 0
-        thick: 6
+        thick: 5
+        accent: #e8eef5
+        font: mono
     progress bar1 (C11)
         look: bar
         value: 64
+        thick: 5
     progress bar2 (D11)
         look: bar
         value: 64
         thick: 14
+        accent: #34e0a1
     progress bar3 (E11)
         look: bar
         value: 64
         corner.radius: 1
-        thick: 3
-    note (A12)
-        text: кольцо
+        thick: 2
+        accent: #00ffd5
     progress ring0 (B12)
         value: 72
         text: 72%
         thick: 3
+        font: mono
+        accent: #e8eef5
+        font: mono
     progress ring1 (C12)
         value: 72
         text: 72%
+        thick: 5
     progress ring2 (D12)
         value: 72
         text: 72%
-        thick: 14
+        thick: 9
+        accent: #34e0a1
     progress ring3 (E12)
         value: 72
         text: 72%
         thick: 2
-    note (A13)
-        text: метка
+        accent: #00ffd5
     chip (B13)
-        text: Новое
+        text: 16 бит
         corner.radius: 0
+        corner.width: 1
+        font: mono
+        accent: #e8eef5
     chip (C13)
-        text: Новое
+        text: Metal
     chip (D13)
-        text: Новое
+        text: Vulkan
         corner.radius: 14
+        accent: #34e0a1
     chip (E13)
-        text: Новое
+        text: GPU
         corner.radius: 4
         corner.width: 1
+        accent: #00ffd5
+    note (A14)
+        text: свой бегунок
+    slider custom0 (B14)
+        min: 0
+        max: 50
+        value: 30
+        knob: square
+        knob.size: 12
+        corner.radius: 0
+        track: rgba(255, 255, 255, 0.12)
+        accent: #e8eef5
+    slider custom1 (C14)
+        min: 0
+        max: 50
+        value: 30
+        thick: 8
+        knob.size: 26
+        knob.color: #dff9f5
+        track: rgba(255, 255, 255, 0.16)
+    switch custom2 (D14)
+        text: Ночной свет
+        on: yes
+        thick: 12
+        knob.size: 27
+        knob.color: #fff3c4
+        accent: #34e0a1
+        font: rounded bold
+    check custom3 (E14)
+        text: Неон 16 бит
+        on: yes
+        corner.radius: 6
+        mark.color: #00ffd5
+        accent: rgba(0, 255, 213, 0.18)

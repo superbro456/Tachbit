@@ -5,7 +5,7 @@ use view
 func main()
     a = args()
     window_sharp()
-    try window_open(1180, 860, "Формы вещей .tbs")
+    try window_open(1180, 900, "Формы вещей .tbs")
     u = ui.start()
     v = view.file("forms.tbs")
     frames = 0
