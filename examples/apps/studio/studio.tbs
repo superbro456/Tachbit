@@ -9,7 +9,7 @@ style glass from card
     corner.width: 0
     shadow: 0 6 28 rgba(5, 8, 18, 0.29)
     hover.shadow: 0 6 28 rgba(5, 8, 18, 0.43)
-    transition: 200
+    motion: smooth 70
     padding: 0
     animate: fade-in
     animate.time: 0.55s
@@ -41,7 +41,7 @@ style label from text
 style plate from card
     backcolor: rgba(255, 255, 255, 0.063)
     hover.backcolor: rgba(255, 255, 255, 0.12)
-    transition: 150
+    motion: spring 500 40
     cursor: hand
     corner.radius: 16
     corner.width: 0

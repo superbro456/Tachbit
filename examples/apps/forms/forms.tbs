@@ -1,0 +1,228 @@
+// Все вещи .tbs в четырёх формах. Цвет один и тот же — меняется только вид:
+// скругление (corner.radius, shape), рамка (corner.width), черта вместо плашки (corner.style: line),
+// бегунок (knob: square / line / none), отметка галочки (mark: dot / cross / fill), толщина дорожки (thick).
+// Названия knob и mark временные.
+
+screen forms 5x13
+    theme: solid
+    cols: 150 * * * *
+    rows: 40 * * * * * * * * * * * *
+    pad: 28
+    gap: 14
+    caps (B1)
+        text: Острая
+    caps (C1)
+        text: Мягкая (как сейчас)
+    caps (D1)
+        text: Таблетка
+    caps (E1)
+        text: Контур
+    note (A2)
+        text: кнопка главная
+    btn btn0 (B2)
+        text: Сохранить
+        look: main
+        corner.radius: 0
+    btn btn1 (C2)
+        text: Сохранить
+        look: main
+    btn btn2 (D2)
+        text: Сохранить
+        look: main
+        corner.radius: 18
+    btn btn3 (E2)
+        text: Сохранить
+        look: main
+        corner.radius: 6
+        corner.width: 2
+    note (A3)
+        text: кнопка обычная
+    btn btn20 (B3)
+        text: Отмена
+        corner.radius: 0
+    btn btn21 (C3)
+        text: Отмена
+    btn btn22 (D3)
+        text: Отмена
+        corner.radius: 18
+    btn btn23 (E3)
+        text: Отмена
+        corner.radius: 6
+        corner.width: 2
+    note (A4)
+        text: значок
+    icon icon0 (B4)
+        text: ×
+        corner.radius: 0
+        corner.width: 1
+    icon icon1 (C4)
+        text: ×
+    icon icon2 (D4)
+        text: ×
+        corner.radius: 18
+        corner.width: 1
+    icon icon3 (E4)
+        text: ×
+        corner.radius: 6
+        corner.width: 2
+    note (A5)
+        text: поле
+    field field0 (B5)
+        hint: name@mail.com
+        corner.style: line
+    field field1 (C5)
+        hint: name@mail.com
+    field field2 (D5)
+        hint: name@mail.com
+        corner.radius: 18
+    field field3 (E5)
+        hint: name@mail.com
+        corner.radius: 6
+        corner.width: 2
+    note (A6)
+        text: выбор
+    pick pick0 (B6)
+        items: Один | Два | Три
+        value: 1
+        corner.radius: 0
+    pick pick1 (C6)
+        items: Один | Два | Три
+        value: 1
+    pick pick2 (D6)
+        items: Один | Два | Три
+        value: 1
+        corner.radius: 18
+    pick pick3 (E6)
+        items: Один | Два | Три
+        value: 1
+        corner.radius: 6
+        corner.width: 2
+    note (A7)
+        text: вкладки
+    tabs tabs0 (B7)
+        items: День | Неделя | Месяц
+        value: 0
+        corner.style: line
+    tabs tabs1 (C7)
+        items: День | Неделя | Месяц
+        value: 0
+    tabs tabs2 (D7)
+        items: День | Неделя | Месяц
+        value: 0
+        corner.radius: 18
+    tabs tabs3 (E7)
+        items: День | Неделя | Месяц
+        value: 0
+        corner.radius: 6
+    note (A8)
+        text: переключатель
+    switch switch0 (B8)
+        text: Тёмная тема
+        on: yes
+        corner.radius: 0
+        knob: square
+    switch switch1 (C8)
+        text: Тёмная тема
+        on: yes
+    switch switch2 (D8)
+        text: Тёмная тема
+        on: yes
+    switch switch3 (E8)
+        text: Тёмная тема
+        on: yes
+        thick: 8
+        knob: line
+    note (A9)
+        text: галочка
+    check check0 (B9)
+        text: Запомнить
+        on: yes
+        corner.radius: 0
+        mark: dot
+    check check1 (C9)
+        text: Запомнить
+        on: yes
+    check check2 (D9)
+        text: Запомнить
+        on: yes
+        corner.radius: 10
+        mark: dot
+    check check3 (E9)
+        text: Запомнить
+        on: yes
+        corner.radius: 4
+        mark: cross
+    note (A10)
+        text: ползунок
+    slider slider0 (B10)
+        min: 0
+        max: 100
+        value: 60
+        corner.radius: 0
+        knob: square
+    slider slider1 (C10)
+        min: 0
+        max: 100
+        value: 60
+    slider slider2 (D10)
+        min: 0
+        max: 100
+        value: 60
+        thick: 14
+        knob: none
+    slider slider3 (E10)
+        min: 0
+        max: 100
+        value: 60
+        thick: 2
+        knob: line
+    note (A11)
+        text: полоска
+    progress bar0 (B11)
+        look: bar
+        value: 64
+        corner.radius: 0
+        thick: 6
+    progress bar1 (C11)
+        look: bar
+        value: 64
+    progress bar2 (D11)
+        look: bar
+        value: 64
+        thick: 14
+    progress bar3 (E11)
+        look: bar
+        value: 64
+        corner.radius: 1
+        thick: 3
+    note (A12)
+        text: кольцо
+    progress ring0 (B12)
+        value: 72
+        text: 72%
+        thick: 3
+    progress ring1 (C12)
+        value: 72
+        text: 72%
+    progress ring2 (D12)
+        value: 72
+        text: 72%
+        thick: 14
+    progress ring3 (E12)
+        value: 72
+        text: 72%
+        thick: 2
+    note (A13)
+        text: метка
+    chip (B13)
+        text: Новое
+        corner.radius: 0
+    chip (C13)
+        text: Новое
+    chip (D13)
+        text: Новое
+        corner.radius: 14
+    chip (E13)
+        text: Новое
+        corner.radius: 4
+        corner.width: 1

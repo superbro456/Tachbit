@@ -167,6 +167,7 @@ func main()
     pick = 0
     active_tab = -1
     pill_x = -1.0
+    wave_t = 0.0
     switch_t = -10.0
     ms = 0.57
     ms_t = 0.0
@@ -182,7 +183,7 @@ func main()
         frames += 1
         dt = frame_ms() / 1000.0
         t += dt
-        ease = clamp(dt * 10, 0.0, 1.0)
+        wave_t += dt * (1 + hover[1] * 0.6)   // фаза волны копится: при наведении волна ускоряется без скачка
         w = window_w()
         h = window_h()
         if w != glow_w                       // растянуть пятна один раз (и заново, если окно поменяло ширину), не каждый кадр
@@ -207,7 +208,7 @@ func main()
             target = 0.0
             if cw > 0 and over(mx, my, x, y, cw, ch)
                 target = 1.0
-            hover[ci] = lerp(hover[ci], target, ease)
+            hover[ci] = ui.move_to(u, "hov" + ci, target, "smooth 70")   // остывание к цели: τ = 70 мс
         // появление: первые полсекунды весь экран поверх фона проступает вместе (стекло, пилюля, .tbs, волна, кольца)
         intro = clamp(t * 1.8, 0.0, 1.0)
         if intro < 1.0
@@ -265,9 +266,7 @@ func main()
         // пилюля выбранной вкладки едет к ней (поверх стекла панели, чтобы цвет был чистым)
         tx, ty, tw, th = place(v, "tab" + pick)
         if tw > 0
-            if pill_x < 0
-                pill_x = tx * 1.0
-            pill_x = lerp(pill_x, tx * 1.0, clamp(dt * 14, 0.0, 1.0))
+            pill_x = ui.move_to(u, "pill", tx * 1.0, "spring 300 26")   // пружина: чуть перелетает и встаёт
             draw_shadow(round(pill_x), ty + 3 * s, tw, th, th / 2, 10 * s, rgba(47, 160, 230, 70))
             draw_gradient(round(pill_x), ty, tw, th, th / 2, rgb(47, 209, 191), rgb(56, 130, 246), 90)
             // надпись выбранной вкладки поверх пилюли (тем же шрифтом, что у вкладок)
@@ -282,7 +281,7 @@ func main()
         c1_x, c1_y, c1_w, c1_h = place(v, "wave")
         if c1_w > 0
             clip_round(c1_x, c1_y, c1_w, c1_h, 28 * s)
-            draw_wave(c1_x, c1_y + 235 * s, c1_w, c1_y + c1_h, t * (1 + hover[1] * 0.6), k, 1 + hover[1] * 0.5)
+            draw_wave(c1_x, c1_y + 235 * s, c1_w, c1_y + c1_h, wave_t, k, 1 + hover[1] * 0.5)
             clip_end()
         // свет за мышью внутри карточки, на которую навели
         count ci from 1 to 3

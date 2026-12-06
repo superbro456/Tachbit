@@ -4,11 +4,14 @@
 // полоска дёргается — это видно глазами. Ниже — время каждого кадра за последние 4 секунды
 // (столбики) и линии 60 и 120 Гц. «Опоздал» — кадр дольше обычного в 1,5 раза и больше;
 // счёт — по тем же 4 секундам, что на графике. Пробел — начать график заново. SHOT=кадр.png — снять кадр и выйти.
+// Столбик разбит на части (frame_part): программа (свой код и рисование), показ окна (события и отправка
+// видеокарте), ожидание экрана или видеокарты, пауза (сами держали частоту). Ниже — средние части и
+// разбор последнего опоздавшего кадра; каждый опоздавший кадр ещё и печатается в терминал.
 use ui
 
 func main()
     window_sharp()
-    try window_open(900, 560, "Tachbit — тест плавности")
+    try window_open(960, 680, "Tachbit — тест плавности")
     u = ui.start()
     big = ui.font_named(u, "bold")
     mono = ui.font_named(u, "mono")
@@ -17,6 +20,16 @@ func main()
     hist = [16.7]                           // время кадров, мс: по кругу, последние N
     count i from 1 to N - 1
         hist.add(16.7)
+    pw = [0.0]                              // части кадра: программа, показ (без ожидания), ожидание, пауза
+    ps = [0.0]
+    pc = [0.0]
+    pp = [0.0]
+    count i from 1 to N - 1
+        pw.add(0.0)
+        ps.add(0.0)
+        pc.add(0.0)
+        pp.add(0.0)
+    last_late = "пока не было"
     at = 0                                  // куда писать следующий
     have = 0                                // сколько уже записано (до N)
     frames = 0
@@ -26,8 +39,17 @@ func main()
     repeat while window_alive()
         frames += 1
         dt = frame_ms()
+        fw = frame_part("work")
+        fsh = frame_part("show")
+        fsc = frame_part("screen")
+        fsl = frame_part("sleep")
+        fg = frame_part("gpu")
         if frames > 5                       // первые кадры — запуск окна, их не считаем
             hist[at] = dt
+            pw[at] = fw
+            pc[at] = fsc
+            ps[at] = max(fsh - fsc, 0.0)
+            pp[at] = fsl
             at = (at + 1) % N
             if have < N
                 have += 1
@@ -58,6 +80,12 @@ func main()
                 late += 1
             if m > worst
                 worst = m
+        if have > 10 and dt > norm * 1.5   // опоздал: разбор — на экран и в терминал
+            gtxt = "не знаем"
+            if fg >= 0
+                gtxt = "" + round(fg * 100) / 100.0
+            last_late = "кадр " + frames + ": " + round(dt * 10) / 10.0 + " мс = программа " + round(fw * 10) / 10.0 + " + показ " + round((fsh - fsc) * 10) / 10.0 + " + ожидание " + round(fsc * 10) / 10.0 + " + пауза " + round(fsl * 10) / 10.0 + "   видеокарта " + gtxt
+            print("опоздал " + last_late)
         if key_down("space")
             have = 0
         w = window_w()
@@ -90,22 +118,64 @@ func main()
             verdict = "есть рывки: часть кадров опоздала"
             vc = rgb(255, 120, 110)
         draw_font(big, pad, ty + round(76 * k), verdict, round(16 * k), vc)
-        // график: столбик на кадр, высота — время кадра (40 мс = вся высота)
+        // средние части за график
+        aw = 0.0
+        as2 = 0.0
+        ac = 0.0
+        ap = 0.0
+        count j from 0 to have - 1
+            q = (at - have + j + N) % N
+            aw += pw[q]
+            as2 += ps[q]
+            ac += pc[q]
+            ap += pp[q]
+        if have > 0
+            aw = aw / have
+            as2 = as2 / have
+            ac = ac / have
+            ap = ap / have
+        pcol = [rgb(47, 209, 191), rgb(90, 150, 255), rgb(125, 95, 200), rgb(60, 66, 92)]
+        pname = ["программа", "показ", "ожидание экрана", "пауза"]
+        pval = [aw, as2, ac, ap]
+        ly2 = ty + round(112 * k)
+        lx = pad
+        count i from 0 to 3
+            draw_round(lx, ly2 + round(4 * k), round(12 * k), round(12 * k), round(3 * k), "", pcol[i])
+            t2 = pname[i] + " " + round(pval[i] * 100) / 100.0 + " мс"
+            draw_font(mono, lx + round(18 * k), ly2, t2, round(13 * k), rgb(185, 195, 215))
+            lx += round(18 * k) + text_width(mono, t2, round(13 * k)) + round(26 * k)
+        gtxt2 = "видеокарта рисует кадр: "
+        if fg >= 0
+            gtxt2 += "" + round(fg * 100) / 100.0 + " мс"
+        else
+            gtxt2 += "не меряем на этой системе"
+        draw_font(mono, pad, ly2 + round(26 * k), gtxt2, round(13 * k), rgb(150, 160, 185))
+        draw_font(mono, pad, ly2 + round(50 * k), "последний опоздавший: " + last_late, round(13 * k), rgb(255, 150, 140))
+        // график: столбик на кадр из частей, высота — время кадра (40 мс = вся высота); опоздавший — красная шапка
         gx = pad
-        gy = ty + round(120 * k)
+        gy = ty + round(190 * k)
         gw = w - 2 * pad
         gh = h - gy - pad
         if gh > 20
             draw_round(gx, gy, gw, gh, round(10 * k), "", rgb(20, 24, 38))
             bw = gw * 1.0 / N
             count j from 0 to have - 1
-                m = hist[(at - have + j + N) % N]
-                bh = round(clamp_d(m / 40.0, 0.0, 1.0) * (gh - 8))
-                c = rgb(47, 209, 191)
-                if m > norm * 1.5
-                    c = rgb(255, 120, 110)
+                q = (at - have + j + N) % N
+                m = hist[q]
                 bx = gx + round(j * bw)
-                draw_rect(bx, gy + gh - 4 - bh, round(bw) + 1 - round(bw / 4), bh, c)
+                bww = round(bw) + 1 - round(bw / 4)
+                parts = [pw[q], ps[q], pc[q], pp[q]]
+                base = gy + gh - 4
+                acc = 0.0
+                count i from 0 to 3
+                    y0 = base - round(clamp_d((acc + parts[i]) / 40.0, 0.0, 1.0) * (gh - 8))
+                    y1 = base - round(clamp_d(acc / 40.0, 0.0, 1.0) * (gh - 8))
+                    if y1 > y0
+                        draw_rect(bx, y0, bww, y1 - y0, pcol[i])
+                    acc += parts[i]
+                bh = round(clamp_d(m / 40.0, 0.0, 1.0) * (gh - 8))
+                if m > norm * 1.5
+                    draw_rect(bx, base - bh, bww, round(4 * k), rgb(255, 90, 80))
             each g in [16.67, 8.33]          // линии 60 и 120 Гц
                 ly = gy + gh - 4 - round(g / 40.0 * (gh - 8))
                 draw_rect(gx, ly, gw, 1, rgba(255, 255, 255, 60))

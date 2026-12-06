@@ -123,6 +123,17 @@ obj Ui
     cr: int              // скругление карточек, окон, всплывающих списков
     // плавность и спокойный режим
     anim: dict text int  // наведение у каждой кнопки: 0..100, меняется плавно
+    ax: dict text dec    // движение (motion): где сейчас (0..1, пружина может чуть перелететь)
+    av: dict text dec    // и с какой скоростью (в секунду) — прерванная анимация едет дальше без рывка
+    motion: text         // движение по умолчанию: "spring 400 32" (пружина), "smooth 60" (остывание, τ мс), "none"
+    dt: dec              // сколько секунд шёл прошлый кадр (не больше 0,05: после зависания без скачка)
+    // форма (не цвет) переключателей, галочек, ползунков, вкладок, полей — из .tbs; по умолчанию всё как было
+    fr: int              // скругление своей формы (точки), −1 — как задумано (пилюля, круг, 5 точек у галочки)
+    knob: text           // бегунок: "" круг, "square" — квадрат (скругление fr), "line" — черта, "none" — без бегунка
+    mark: text           // отметка галочки: "" ✓, "dot" — точка, "cross" — ×, "fill" — просто заливка
+    thick: int           // толщина дорожки (ползунок, переключатель), 0 — как задумано
+    bw: int              // толщина рамки, 0 — 1 точка
+    under: bool          // поле и вкладки — только черта снизу (без плашки)
     busy_ms: int         // когда что-то происходило последний раз (мышь, клавиши, анимация)
     calm_fps: int        // спокойный режим: столько кадров в секунду, пока ничего не происходит (0 — выключен)
     fps_now: int
@@ -165,7 +176,7 @@ obj Box
     rev: bool            // после ui.at_end: куски идут с конца (справа налево, снизу вверх)
 
 modpub func start() gives u: Ui
-    u = Ui(active: "", font: -1, bold: -1, mono: -1, serif: -1, display: -1, rounded: -1, rounded_bold: -1, k: 1.0, pop_pick: -1, win_i: -1, cursor_now: "arrow", calm_fps: 10)
+    u = Ui(active: "", font: -1, bold: -1, mono: -1, serif: -1, display: -1, rounded: -1, rounded_bold: -1, k: 1.0, pop_pick: -1, win_i: -1, cursor_now: "arrow", calm_fps: 10, fr: -1)
     if window_scale() > 1.0
         u.k = window_scale()
     u.sys_keys = text_keys_native()
@@ -731,6 +742,9 @@ modpub func px(u: Ui, n: int)
 // в начале кадра: мышь, клавиши, раскладка
 modpub func frame(u: Ui)
     u.tick += 1
+    u.dt = min(max(frame_ms() / 1000.0, 0.0), 0.05)
+    if u.motion == ""
+        u.motion = "spring 400 32"
     // Tab в прошлом кадре: фокус к соседнему полю
     u.fields_was.clear()
     each f in u.fields_now
@@ -815,19 +829,91 @@ func calm(u: Ui)
 modpub func stay_awake(u: Ui)
     u.busy_ms = time_ms()
 
-// плавное наведение: у места id число 0..100 растёт к 100, пока on, и падает к 0 — примерно за 0,12 с
+// плавное наведение: у места id число 0..100 идёт к 100, пока on, и к 0 — движением u.motion (пружина)
 modpub func ease_to(u: Ui, id: text, on: bool) gives p: int
-    p = 0
-    if u.anim.has(id)
-        p = u.anim[id]
-    step = max(8, min(100, round(frame_ms() * 100.0 / 120.0)))
-    if on and p < 100
-        p = min(100, p + step)
-        u.busy_ms = time_ms()
-    else if not on and p > 0
-        p = max(0, p - step)
-        u.busy_ms = time_ms()
+    p = ease_to_m(u, id, on, "")
+
+// то же со своим движением spec (motion из .tbs); "" — u.motion
+modpub func ease_to_m(u: Ui, id: text, on: bool, spec: text) gives p: int
+    goal = 0.0
+    if on
+        goal = 1.0
+    x = move_to(u, id, goal, spec)
+    p = max(0, min(100, round(x * 100)))
     u.anim[id] = p
+
+// ---------- движение (motion): число идёт к цели плавно и одинаково при любой частоте кадров ----------
+// spring K C — пружина: x'' = −K·(x − цель) − C·x' (K — жёсткость: быстрее; C — затухание: 2·√K — без перелёта,
+//   меньше — чуть пружинит). Шаг считается точной формулой (e и синус), а не шагами: на 30, 60 и 120 Гц путь один.
+// smooth T — остывание (как чай): до цели остаётся e^(−t/T), T в мс. none — сразу.
+// Отдаёт, где число сейчас; скорость помнит — новая цель посреди движения подхватывается без рывка.
+modpub func move_to(u: Ui, id: text, goal: dec, spec: text) gives x: dec
+    if spec == ""
+        spec = u.motion
+    x = goal
+    if u.ax.has(id)
+        x = u.ax[id]
+    v = 0.0
+    if u.av.has(id)
+        v = u.av[id]
+    dt = u.dt
+    w = split(trim(lower(spec)), " ")
+    kind = w[0]
+    if kind == "none" or dt <= 0.0
+        if kind == "none"
+            x = goal
+            v = 0.0
+    else if kind == "smooth"
+        T = 60.0
+        if len(w) > 1
+            T = max(1.0, to_dec(replace(w[1], "ms", "")) or 60.0)
+        f = exp(-dt * 1000.0 / T)
+        x = goal + (x - goal) * f
+        v = 0.0
+    else
+        K = 400.0
+        C = 32.0
+        if len(w) > 1
+            K = max(1.0, to_dec(w[1]) or 400.0)
+        if len(w) > 2
+            C = max(0.0, to_dec(w[2]) or 32.0)
+        x, v = spring_step(x - goal, v, dt, K, C)
+        x += goal
+    if abs(x - goal) < 0.0005 and abs(v) < 0.005
+        x = goal
+        v = 0.0
+    else
+        u.busy_ms = time_ms()               // идёт движение — не уходить в спокойный режим
+    u.ax[id] = x
+    u.av[id] = v
+
+// точный шаг пружины на dt секунд: отклонение d от цели, скорость v → новые
+func spring_step(d: dec, v: dec, dt: dec, K: dec, C: dec) gives d2: dec, v2: dec
+    w0 = sqrt(K)
+    z = C / (2.0 * w0)                      // доля затухания: 1 — ровно без перелёта
+    if z < 0.999
+        wd = w0 * sqrt(1.0 - z * z)
+        a = z * w0
+        e = exp(-a * dt)
+        B = (v + a * d) / wd
+        cs = cos(wd * dt)
+        sn = sin(wd * dt)
+        d2 = e * (d * cs + B * sn)
+        v2 = e * ((B * wd - a * d) * cs - (a * B + d * wd) * sn)
+    else if z <= 1.001
+        e = exp(-w0 * dt)
+        B = v + w0 * d
+        d2 = e * (d + B * dt)
+        v2 = e * (B - w0 * (d + B * dt))
+    else
+        r1 = -w0 * (z - sqrt(z * z - 1.0))
+        r2 = -w0 * (z + sqrt(z * z - 1.0))
+        c2 = (v - r1 * d) / (r2 - r1)
+        c1 = d - c2
+        e1 = exp(r1 * dt)
+        e2 = exp(r2 * dt)
+        d2 = c1 * e1 + c2 * e2
+        v2 = c1 * r1 * e1 + c2 * r2 * e2
 
 func spot(x: int, y: int)
     return "" + x + "," + y
@@ -1098,6 +1184,8 @@ modpub func rframe(u: Ui, x: int, y: int, w: int, h: int, fill: int, border: int
 // то же со своим скруглением r
 modpub func rframe_r(u: Ui, x: int, y: int, w: int, h: int, r: int, fill: int, border: int)
     t = max(1, round(u.k))
+    if u.bw > 0
+        t = u.bw
     rbox(u, x, y, w, h, r, border)
     rbox(u, x + t, y + t, w - 2 * t, h - 2 * t, r - t, fill)
 // панель: заливка и рамка
@@ -1179,8 +1267,13 @@ modpub func button_icon(u: Ui, x: int, y: int, size: int, s: text) gives hit: bo
         u.want_cursor = "hand"
     t = ease_to(u, "icon" + spot(x, y), over)
     hit = over and u.press
-    if t > 0
-        rbox(u, x, y, size, size, size / 2, alpha_of(u.ink, 24 * t / 100))
+    ir = size / 2
+    if u.fr >= 0
+        ir = min(u.fr, size / 2)
+    if u.bw > 0                         // своя рамка (corner.width): значок в контуре
+        rframe_r(u, x, y, size, size, ir, mix(u.bg, u.ink, 10 * t / 100), mix(u.line, u.dim, 40 * t / 100))   // рамка поверх фона окна
+    else if t > 0
+        rbox(u, x, y, size, size, ir, alpha_of(u.ink, 24 * t / 100))
     styled_in(u, x + (size - style_w(u, s, "sub")) / 2, y, size, s, "sub", mix(u.dim, u.ink, t))
 // кнопка, которую не нажать (серая)
 modpub func button_off(u: Ui, x: int, y: int, w: int, h: int, s: text)
@@ -1208,15 +1301,29 @@ modpub func check(u: Ui, x: int, y: int, s: text, on: bool) gives now: bool
     w = px(u, 28) + text_w(u, s)
     over = free(u) and inside(u, x, y, w, px(u, 20))
     t = ease_to(u, "chk" + spot(x, y), on)
-    if t > 0
-        rbox(u, x, y + 1, b, b, px(u, 5), mix(u.fieldbg, u.accent, t))
-        if t > 50
+    cr = px(u, 5)
+    if u.fr >= 0
+        cr = min(u.fr, b / 2)
+    border = u.dim
+    if over
+        border = u.accent
+    if u.mark == "dot"                  // рамка всегда, внутри растёт точка той же формы
+        rframe_r(u, x, y + 1, b, b, cr, u.fieldbg, mix(border, u.accent, t))
+        d = (b - px(u, 8)) * t / 100
+        if d > 0
+            rbox(u, x + (b - d) / 2, y + 1 + (b - d) / 2, d, d, cr * d / b, u.accent)
+    else if t > 0
+        rbox(u, x, y + 1, b, b, cr, mix(u.fieldbg, u.accent, t))
+        if t > 50 and u.mark == "cross"
+            lw = max(2, px(u, 2))
+            q = b * 5 / 16
+            count kk from 0 to lw - 1
+                draw_line(x + b / 2 - q + kk - lw / 2, y + 1 + b / 2 - q, x + b / 2 + q + kk - lw / 2, y + 1 + b / 2 + q, u.on_accent)
+                draw_line(x + b / 2 + q + kk - lw / 2, y + 1 + b / 2 - q, x + b / 2 - q + kk - lw / 2, y + 1 + b / 2 + q, u.on_accent)
+        else if t > 50 and u.mark != "fill"
             tick_mark(u, x + b / 2, y + 1 + b / 2, b, u.on_accent)
     else
-        border = u.dim
-        if over
-            border = u.accent
-        rframe_r(u, x, y + 1, b, b, px(u, 5), u.fieldbg, border)
+        rframe_r(u, x, y + 1, b, b, cr, u.fieldbg, border)
     if over
         u.want_cursor = "hand"
     txt(u, x + px(u, 28), y + 2, s, u.ink)
@@ -1233,15 +1340,34 @@ modpub func switch_at(u: Ui, x: int, y: int, s: text, on: bool) gives now: bool
     if over
         u.want_cursor = "hand"
     t = ease_to(u, "sw" + spot(x, y), on)
+    // дорожка: обычная — во всю высоту; thick — тонкая посередине, бегунок крупнее её (как в Material)
+    ty0 = y
+    tk = th
+    if u.thick > 0 and u.thick < th
+        tk = u.thick
+        ty0 = y + (th - tk) / 2
+    tr = tk / 2
+    if u.fr >= 0
+        tr = min(u.fr, tk / 2)
     if t == 0
-        rframe_r(u, x, y, tw, th, th / 2, u.raised, mix(u.line, u.dim, 40))
+        rframe_r(u, x, ty0, tw, tk, tr, u.raised, mix(u.line, u.dim, 40))
     else
-        rbox(u, x, y, tw, th, th / 2, mix(u.raised, u.accent, t))
+        rbox(u, x, ty0, tw, tk, tr, mix(u.raised, u.accent, t))
     g = px(u, 3)
+    if tk < th
+        g = 0
     kd = th - 2 * g
-    kx = x + g + (tw - 2 * g - kd) * t / 100
-    draw_shadow(kx, y + g + px(u, 1), kd, kd, kd / 2, px(u, 3), rgba(0, 0, 0, 90))
-    rbox(u, kx, y + g, kd, kd, kd / 2, rgb(255, 255, 255))
+    kw = kd
+    if u.knob == "line"
+        kw = max(px(u, 4), kd / 3)
+    kr = kw / 2
+    if u.fr >= 0 or u.knob == "square"
+        kr = min(max(0, tr - g), kw / 2)
+        if u.knob == "square" and u.fr < 0
+            kr = px(u, 3)
+    kx = x + g + (tw - 2 * g - kw) * t / 100
+    draw_shadow(kx, y + g + px(u, 1), kw, kd, kr, px(u, 3), rgba(0, 0, 0, 90))
+    rbox(u, kx, y + g, kw, kd, kr, rgb(255, 255, 255))
     txt(u, x + tw + px(u, 12), y + (th - u.line_h) / 2, s, u.ink)
     if over and u.press
         now = not on
@@ -1772,10 +1898,19 @@ modpub func field(u: Ui, id: text, x: int, y: int, w: int, h: int, value: text, 
 func field_frame(u: Ui, x: int, y: int, w: int, h: int, mine: bool, over: bool)
     border = u.line
     if mine
-        draw_shadow(x, y, w, h, u.radius, px(u, 5), alpha_of(u.accent, 70))
+        if not u.under
+            draw_shadow(x, y, w, h, u.radius, px(u, 5), alpha_of(u.accent, 70))
         border = u.accent
     else if over
         border = mix(u.line, u.dim, 50)
+    if u.under                          // только черта снизу (с фокусом — толще)
+        lt = max(1, round(u.k))
+        if u.bw > 0
+            lt = u.bw
+        if mine
+            lt = max(lt * 2, px(u, 2))
+        draw_rect(x, y + h - lt, w, lt, border)
+        return
     rframe(u, x, y, w, h, u.fieldbg, border)
 
 // какая буква под мышью: dx — сколько точек от начала текста
@@ -1872,16 +2007,32 @@ modpub func slider(u: Ui, id: text, x: int, y: int, w: int, h: int, value: int, 
     if over and u.wheel != 0
         v = max(lo, min(hi, v + u.wheel))
     t = px(u, 4)
+    if u.thick > 0
+        t = u.thick
+    tr = t / 2
+    if u.fr >= 0
+        tr = min(u.fr, t / 2)
     cy = y + h / 2
-    rbox(u, x, cy - t / 2, w, t, t / 2, u.raised)
+    rbox(u, x, cy - t / 2, w, t, tr, u.raised)
     kx = x + (v - lo) * w / span
-    rbox(u, x, cy - t / 2, kx - x, t, t / 2, u.accent)
+    rbox(u, x, cy - t / 2, kx - x, t, tr, u.accent)
+    if u.knob == "none"                 // без бегунка: только заливка дорожки (как громкость на iPhone)
+        return
     r = px(u, 9)
+    kw = 2 * r
+    kr = r
+    if u.knob == "line"
+        kw = px(u, 5)
+        kr = kw / 2
+    else if u.knob == "square"
+        kr = px(u, 3)
+        if u.fr >= 0
+            kr = min(u.fr, r)
     e = ease_to(u, "sl" + id, over or u.active == id)
     if e > 0
-        rbox(u, kx - r - px(u, 5), cy - r - px(u, 5), 2 * r + px(u, 10), 2 * r + px(u, 10), r + px(u, 5), alpha_of(u.accent, 60 * e / 100))
-    draw_shadow(kx - r, cy - r + px(u, 1), 2 * r, 2 * r, r, px(u, 4), rgba(0, 0, 0, 100))
-    rbox(u, kx - r, cy - r, 2 * r, 2 * r, r, rgb(255, 255, 255))
+        rbox(u, kx - kw / 2 - px(u, 5), cy - r - px(u, 5), kw + px(u, 10), 2 * r + px(u, 10), kr + px(u, 5), alpha_of(u.accent, 60 * e / 100))
+    draw_shadow(kx - kw / 2, cy - r + px(u, 1), kw, 2 * r, kr, px(u, 4), rgba(0, 0, 0, 100))
+    rbox(u, kx - kw / 2, cy - r, kw, 2 * r, kr, rgb(255, 255, 255))
 
 // выбор одного из списка: кнопка со стрелкой, по щелчку — список поверх всего. Отдаёт номер
 modpub func choose(u: Ui, id: text, x: int, y: int, w: int, h: int, items: list text, current: int) gives sel: int
@@ -1977,14 +2128,20 @@ modpub func tabs_at(u: Ui, x: int, y: int, w: int, h: int, names: list text, cur
     each nm in names
         total += style_w(u, nm, "strong") + px(u, 28)
     total = min(total, w)
-    rbox(u, x, y, total, h, u.radius, u.fieldbg)
+    if u.under
+        draw_rect(x, y + h - max(1, round(u.k)), total, max(1, round(u.k)), u.line)
+    else
+        rbox(u, x, y, total, h, u.radius, u.fieldbg)
     tx = x + g
     count i from 0 to len(names) - 1
         tw = style_w(u, names[i], "strong") + px(u, 28)
         over = free(u) and inside(u, tx, y, tw, h)
         t = ease_to(u, "tab" + spot(tx, y), over)
         color = mix(u.dim, u.ink, t)
-        if i == current
+        if i == current and u.under     // выбранная — черта снизу
+            draw_rect(tx + px(u, 8), y + h - max(2, px(u, 2)), tw - px(u, 16), max(2, px(u, 2)), u.accent)
+            color = u.ink
+        else if i == current
             draw_shadow(tx, y + g + px(u, 1), tw, h - 2 * g, u.radius - g, px(u, 4), rgba(0, 0, 0, 80))
             rbox(u, tx, y + g, tw, h - 2 * g, u.radius - g, u.raised)
             color = u.ink

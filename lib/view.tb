@@ -419,7 +419,7 @@ func needs_id(k: text)
 
 func known_prop(k0: text)
     pre, k = peel(k0)
-    each w in ["text", "color", "backcolor", "corner.radius", "corner.color", "corner.width", "size", "font", "align", "look", "hint", "value", "on", "min", "max", "items", "style", "accent", "width", "height", "scale", "padding", "margin", "opacity", "shadow", "visible", "cursor", "tip", "disabled", "spacing", "transform", "decoration", "wrap", "line.height", "min.width", "max.width", "min.height", "max.height", "layer", "src", "fit", "narrow", "order", "span", "backimage", "backfit", "backdim", "blur", "glow", "text.shadow", "transition", "from", "icon", "icon.color", "icon.side", "arrow", "shape", "spot", "spot.at", "ring", "status", "badge", "thick", "track", "overflow", "animate", "animate.time", "animate.delay", "corner.style"]
+    each w in ["text", "color", "backcolor", "corner.radius", "corner.color", "corner.width", "size", "font", "align", "look", "hint", "value", "on", "min", "max", "items", "style", "accent", "width", "height", "scale", "padding", "margin", "opacity", "shadow", "visible", "cursor", "tip", "disabled", "spacing", "transform", "decoration", "wrap", "line.height", "min.width", "max.width", "min.height", "max.height", "layer", "src", "fit", "narrow", "order", "span", "backimage", "backfit", "backdim", "blur", "glow", "text.shadow", "transition", "from", "icon", "icon.color", "icon.side", "arrow", "shape", "spot", "spot.at", "ring", "status", "badge", "thick", "track", "overflow", "animate", "animate.time", "animate.delay", "corner.style", "motion", "knob", "mark"]
         if w == k
             return true
     return false
@@ -1132,13 +1132,33 @@ func alpha_mul(c: int, op: int)
         return c
     return ui.alpha_of(bit_and(c, 16777215), alpha_of_c(c) * op / 100)
 
-// transition: 200 — свойства hover.* меняются плавно. Отдаёт 0..100: насколько сейчас «наведено»
+// transition: 200 или motion: spring 400 32 / smooth 60 — свойства hover.* меняются плавно.
+// Отдаёт 0..100: насколько сейчас «наведено»
 func hover_p(u: Ui, v: TbsView, it: TbsItem)
-    if prop_raw(v, it, "transition") == "" or prop_raw(v, it, "transition") == "none"
+    m = motion_of(v, it)
+    if m == "none"
         if v.hov
             return 100
         return 0
-    return ui.ease_to(u, "tbs" + it.line, v.hov)
+    return ui.ease_to_m(u, "tbs" + it.line, v.hov, m)
+
+// движение вещи: motion (spring K C, smooth T, none); без него transition: N мс → остывание с T = N / 3
+// (за N мс пройдено 95 % пути); нет ни того ни другого — none (hover сразу)
+func motion_of(v: TbsView, it: TbsItem)
+    m = trim(lower(prop_raw(v, it, "motion")))
+    if m != ""
+        return m
+    t = trim(lower(prop_raw(v, it, "transition")))
+    if t == "" or t == "none"
+        return "none"
+    n = 200.0
+    if ends_with(t, "ms")
+        n = to_dec(replace(t, "ms", "")) or 200.0
+    else if ends_with(t, "s")
+        n = (to_dec(replace(t, "s", "")) or 0.2) * 1000.0
+    else
+        n = to_dec(t) or 200.0
+    return "smooth " + max(1.0, n / 3.0)
 
 // цвет свойства с плавным переходом к hover.*
 func hover_color(u: Ui, v: TbsView, it: TbsItem, key: text, dflt: int)
@@ -1165,7 +1185,7 @@ func hover_spec(u: Ui, v: TbsView, it: TbsItem, key: text)
     hv = prop_raw(v, it, "hover." + key)
     if hv != "" and (is_gradient(hv) or is_gradient(prop_raw(v, it, key)))
         return prop(v, it, key)
-    if hv != "" and prop_raw(v, it, "transition") != ""
+    if hv != "" and motion_of(v, it) != "none"
         // плавный переход: отдаём готовый цвет как #rrggbbaa
         return hex_of(hover_color(u, v, it, key, u.panel))
     return prop(v, it, key)
@@ -1907,6 +1927,12 @@ func restore(u: Ui, k: TbsKeep)
     u.bold = k.bold
     u.k = k.k
     u.line_h = k.line_h
+    u.fr = -1                    // форма — только у своей вещи
+    u.knob = ""
+    u.mark = ""
+    u.thick = 0
+    u.bw = 0
+    u.under = false
 
 func apply(u: Ui, v: TbsView, it: TbsItem, look: text)
     // scale: вся вещь крупнее или мельче — буквы, высота, скругления (1.5 или 150%)
@@ -1939,6 +1965,16 @@ func apply(u: Ui, v: TbsView, it: TbsItem, look: text)
         u.accent = u.line        // рамка поля с фокусом рисуется цветом accent
     if prop(v, it, "corner.radius") != ""
         u.radius = ui.px(u, num(v, it, "corner.radius", 10))
+        u.fr = u.radius
+    // форма переключателей, галочек, ползунков, вкладок, полей (не цвет): knob, mark, thick, corner.width, corner.style: line
+    u.knob = lower(prop(v, it, "knob"))
+    u.mark = lower(prop(v, it, "mark"))
+    if it.kind != "progress" and prop(v, it, "thick") != ""
+        u.thick = ui.px(u, num(v, it, "thick", 4))
+    if prop(v, it, "corner.width") != ""
+        u.bw = ui.px(u, num(v, it, "corner.width", 1))
+    cs = lower(prop(v, it, "corner.style"))
+    u.under = cs == "line" or cs == "underline" or cs == "bottom"
     if prop(v, it, "size") != ""
         u.fs = ui.px(u, num(v, it, "size", 14))
     fnt = prop(v, it, "font")
@@ -2162,7 +2198,7 @@ func grad_btn(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int, s:
     over = ui.free(u) and ui.inside(u, x, y, w, h)
     if over
         ui.cursor(u, "hand")
-    t = ui.ease_to(u, "tbsg" + it.line, over)
+    t = ui.ease_to_m(u, "tbsg" + it.line, over, prop_raw(v, it, "motion"))
     hit = over and u.press
     dy = 0
     if over and u.down
@@ -2255,9 +2291,12 @@ func draw_progress(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: in
     if lk == "bar" or lk == "line"
         th = ui.px(u, num(v, it, "thick", 8))
         by = y + (h - th) / 2
-        ui.rbox(u, x, by, w, th, th / 2, tr)
+        br = th / 2
+        if u.fr >= 0
+            br = min(u.fr, th / 2)
+        ui.rbox(u, x, by, w, th, br, tr)
         if val > 0
-            ui.rbox(u, x, by, max(th, w * val / 100), th, th / 2, ac)
+            ui.rbox(u, x, by, max(th, w * val / 100), th, br, ac)
         return
     d = min(w, h)
     th = ui.px(u, num(v, it, "thick", max(4, d / ui.px(u, 9))))
@@ -2361,7 +2400,13 @@ func draw_text_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: i
             bh = ui.px(u, 20)
             bw = ui.style_w(u, s, "caption") + ui.px(u, 16)
             by = y + (h - bh) / 2
-            ui.rbox(u, x, by, bw, bh, bh / 2, color(u, prop(v, it, "backcolor"), ui.alpha_of(cc, 45)))
+            cr = bh / 2
+            if u.fr >= 0
+                cr = min(u.fr, bh / 2)
+            if u.bw > 0                 // метка-контур
+                ui.rframe_r(u, x, by, bw, bh, cr, color(u, prop(v, it, "backcolor"), ui.mix(u.bg, cc, 12)), cc)
+            else
+                ui.rbox(u, x, by, bw, bh, cr, color(u, prop(v, it, "backcolor"), ui.alpha_of(cc, 45)))
             ui.styled_in(u, x + ui.px(u, 8), by, bh, s, "caption", cc)
             return
         // крупная метка: size, height, icon, font

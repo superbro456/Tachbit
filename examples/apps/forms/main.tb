@@ -1,0 +1,23 @@
+// Все вещи .tbs в четырёх формах (вид, а не цвет): tb run main.tb [кадр.png]
+use ui
+use view
+
+func main()
+    a = args()
+    window_sharp()
+    try window_open(1180, 860, "Формы вещей .tbs")
+    u = ui.start()
+    v = view.file("forms.tbs")
+    frames = 0
+    repeat while window_alive()
+        ui.frame(u)
+        clear_window(u.bg)
+        view.screen(u, v, "forms")
+        ui.end_frame(u)
+        frames += 1
+        if len(a) > 0 and frames == 40
+            save_frame(a[0])
+        if len(a) > 0 and frames > 42
+            return
+    each e in v.errors
+        print(e)

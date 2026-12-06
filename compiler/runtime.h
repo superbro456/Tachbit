@@ -6580,6 +6580,9 @@ TB_API void tb_clip_reset(void) {
 typedef struct { int32_t x0, y0, x1, y1, ox, oy; uint32_t c, m; } tb_ginst;   // 32 байта
 enum { TB_GI_CAP = 65536 };
 TB_API int tb_gpu_on = 0, tb_gpu_check = 0, tb_gpu_first = 1;
+// замер кадра по частям (frame_part): мкс прошлого кадра. scr — ждали экран или видеокарту (кадр окна, прошлые кадры),
+// gpu — сколько видеокарта рисовала кадр (Metal; на Vulkan −1: не меряем); tb_fp_scr_acc копится в tb_gpu_flush
+TB_API long long tb_fp_work = 0, tb_fp_show = 0, tb_fp_sleep = 0, tb_fp_scr = 0, tb_fp_scr_acc = 0, tb_fp_gpu = -1;
 TB_API tb_ginst *tb_gi = 0;            // память экземпляров (видна видеокарте)
 TB_API int tb_gin = 0;
 // 3D: глубина. У треугольника сетки своя «плоскость глубины» A, B, C (целые числа, см. tb_tri3_depth);
@@ -12073,7 +12076,9 @@ TB_API void tb_gpu_flush(int present) {
     uint32_t idx = 0;
     int shown = 0;
     if (present) {
+        long long w0 = tb_time_us();
         VkResult r = tb_vk.sc ? tbvk_AcquireNextImageKHR(tb_vk.dev, tb_vk.sc, ~0ULL, tb_vk.sem_get[s], 0, &idx) : -1000001004;
+        tb_fp_scr_acc += tb_time_us() - w0;
         if (r == -1000001004 || (!tb_vk.sc && r < 0)) { tb_vk_swapchain(); }   // OUT_OF_DATE: окно поменялось
         else if (r >= 0) shown = 1;
     }
@@ -12108,14 +12113,14 @@ TB_API void tb_gpu_flush(int present) {
     }
     // TB_GPU_CHECK: дождаться этого кадра, чтобы сверить; иначе видеокарта рисует, а мы идём дальше
     if (present && tb_gpu_back) {
-        tbvk_WaitForFences(tb_vk.dev, 1, &tb_vk.fence[s], 1, ~0ULL);
+        { long long w0 = tb_time_us(); tbvk_WaitForFences(tb_vk.dev, 1, &tb_vk.fence[s], 1, ~0ULL); tb_fp_scr_acc += tb_time_us() - w0; }
         if (tb_hdr16) tb_h16_to8(tb_gpu_back, (long long)tb_gw * tb_gh);
         tb_gpu_compare();
     }
     if (shown && tb_vk.sc_w == 0) { tbvk_DeviceWaitIdle(tb_vk.dev); tb_vk_swapchain(); }
     // следующий набор: ждём, только если видеокарта ещё рисует из него кадр трёхкадровой давности
     tb_gslot = (s + 1) % TB_GSLOTS;
-    tbvk_WaitForFences(tb_vk.dev, 1, &tb_vk.fence[tb_gslot], 1, ~0ULL);
+    { long long w0 = tb_time_us(); tbvk_WaitForFences(tb_vk.dev, 1, &tb_vk.fence[tb_gslot], 1, ~0ULL); tb_fp_scr_acc += tb_time_us() - w0; }
     tbvk_ResetFences(tb_vk.dev, 1, &tb_vk.fence[tb_gslot]);
     tb_gi = (tb_ginst *)tb_vk.imap[tb_gslot];
     tb_gin = 0;
@@ -13290,7 +13295,9 @@ TB_API void tb_gpu_flush(int present) {
         if (now - last_show < 4000) present = 0; else last_show = now;
     }
     if (present) {
+        long long w0 = tb_time_us();
         id drw = TB_MSG(id, tb_mtl.layer, "nextDrawable");
+        tb_fp_scr_acc += tb_time_us() - w0;
         id dt = drw ? TB_MSG(id, drw, "texture") : 0;
         if (dt && (TB_MSG(unsigned long, dt, "width") != (unsigned long)tb_gw || TB_MSG(unsigned long, dt, "height") != (unsigned long)tb_gh)) dt = 0;
         if (tb_mtl_h16 && (dt || tb_gpu_back)) {   // кадр 16 бит: в окно — с шумом, в save_frame — точно
@@ -13328,7 +13335,14 @@ TB_API void tb_gpu_flush(int present) {
     // следующий набор: ждём, только если видеокарта ещё рисует из него кадр трёхкадровой давности
     tb_gslot = (tb_gslot + 1) % TB_GSLOTS;
     id old = tb_mtl.cbs[tb_gslot];
-    if (old) { TB_MSG(void, old, "waitUntilCompleted"); TB_MSG(void, old, "release"); tb_mtl.cbs[tb_gslot] = 0; }
+    if (old) {
+        long long w0 = tb_time_us();
+        TB_MSG(void, old, "waitUntilCompleted");
+        tb_fp_scr_acc += tb_time_us() - w0;
+        double g0 = TB_MSG(double, old, "GPUStartTime"), g1 = TB_MSG(double, old, "GPUEndTime");   // секунды
+        if (g1 > g0 && g0 > 0) tb_fp_gpu = (long long)((g1 - g0) * 1e6);
+        TB_MSG(void, old, "release"); tb_mtl.cbs[tb_gslot] = 0;
+    }
     tb_gi = (tb_ginst *)TB_MSG(void *, tb_mtl.ibuf[tb_gslot], "contents");
     tb_gin = 0;
     memcpy(tb_kstart, tb_krec, sizeof tb_kstart);   // следующий набор начинается с того скругления, что записано
@@ -14481,6 +14495,18 @@ TB_API void tb_set_fps(long long n) {
     if (nosync != tb_gpu_nosync) { tb_gpu_nosync = nosync; if (tb_gpu_on) tb_gpu_vsync(); }
 }
 TB_API double tb_frame_ms(void) { return tb_frame_ms_v; }
+// часть прошлого кадра, мс: "work" — программа (свой код и рисование), "show" — показ окна (события, отправка
+// видеокарте, ожидание), "screen" — из них ждали экран или видеокарту, "sleep" — сами держали частоту,
+// "gpu" — видеокарта рисовала (Mac; −1 — не знаем)
+TB_API double tb_frame_part(const char *s) {
+    if (!s) return 0;
+    if (!strcmp(s, "work")) return tb_fp_work / 1000.0;
+    if (!strcmp(s, "show")) return tb_fp_show / 1000.0;
+    if (!strcmp(s, "screen")) return tb_fp_scr / 1000.0;
+    if (!strcmp(s, "sleep")) return tb_fp_sleep / 1000.0;
+    if (!strcmp(s, "gpu")) return tb_fp_gpu < 0 ? -1.0 : tb_fp_gpu / 1000.0;
+    return 0;
+}
 TB_API long long tb_fps(void) { return tb_fps_v ? tb_fps_v : tb_frame_ms_v > 0 ? (long long)(1000 / tb_frame_ms_v) : 0; }
 // показать кадр, принять клавиши и мышь, держать частоту кадров; false — окно закрыли
 // TB_HUD=1: полоска замеров в углу окна — кадров в секунду, сколько мс кадр считала программа (процессор),
@@ -14509,6 +14535,8 @@ static void tb_hud_draw(void) {
     tb_draw_text(x + 6, y + 6, line, 1, tb_hud_work_avg > 16 ? 0xFF6B6B : tb_hud_work_avg > 8 ? 0xF6C343 : 0x7CE0B0);
 }
 TB_API int tb_window_alive(void) {
+    long long fp0 = tb_time_us();
+    tb_fp_work = tb_hud_back_us ? fp0 - tb_hud_back_us : 0;   // программа: от прошлого window_alive до этого
     tb_lay_reset();    // забытые слои закрываются: рисуем снова на экран
     if (tb_wn > 1) tb_windows_show();
     if (!tb_px || tb_gclosed) return 0;
@@ -14516,7 +14544,11 @@ TB_API int tb_window_alive(void) {
     tb_clip_reset();   // обрезка живёт один кадр: забытый clip_end не обрежет следующий
     if (tb_hud_on) tb_hud_draw();
     TB_SCENE();        // сцена 3D, которая ждала (тени, прозрачные) — в этот кадр
+    long long fp1 = tb_time_us();
+    tb_fp_scr_acc = 0;
     tb_gfx_events();   // здесь показывается прошлый кадр
+    tb_fp_show = tb_time_us() - fp1;
+    tb_fp_scr = tb_fp_scr_acc;
     if (tb_wn > 1) tb_windows_after();
     tb_zclr = tb_gzclr = 1;   // новый кадр: глубина 3D начинается заново
     tb_apply_resize();
@@ -14533,7 +14565,8 @@ TB_API int tb_window_alive(void) {
     // окно свёрнуто (и частоту не задали своим set_fps) — 10 кадров в секунду: игра идёт, сеть отвечает, а
     // процессор и видеокарта не греются зря
     if (tb_hidden && !free_fps && tb_fps_want < 0) period = 100000;
-    if (period && now - tb_last_us < period) { usleep((useconds_t)(period - (now - tb_last_us))); now = tb_time_us(); }
+    tb_fp_sleep = 0;
+    if (period && now - tb_last_us < period) { usleep((useconds_t)(period - (now - tb_last_us))); long long n2 = tb_time_us(); tb_fp_sleep = n2 - now; now = n2; }
     tb_frame_ms_v = (now - tb_last_us) / 1000.0;
     tb_last_us = now;
     if (!tb_fps_t0) tb_fps_t0 = now;
@@ -19101,6 +19134,7 @@ TB_B(_Bool, text_keys_native, (int line), tb_text_keys_native())
 TB_BV(window_sharp, (int line), tb_window_sharp())
 TB_B(double, window_scale, (int line), tb_window_scale())
 TB_B(double, frame_ms, (int line), tb_frame_ms())
+TB_B(double, frame_part, (const char *s, int line), tb_frame_part(s))
 TB_B(long long, fps, (int line), tb_fps())
 TB_BV(set_fps, (long long n, int line), tb_set_fps(n))
 TB_B(long long, window_w, (int line), tb_window_w())
