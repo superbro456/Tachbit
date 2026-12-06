@@ -1,0 +1,184 @@
+// Tachbit Studio — стеклянная панель: фон с параллаксом, три карточки из матового стекла,
+// живая волна, кольца нагрузки, вкладки с наведением. Дизайн автора, исправлены только ошибки.
+//   tb run examples/apps/studio/main.tb
+
+func clamp(v: dec, lo: dec, hi: dec) gives r: dec
+    r = v
+    if v < lo
+        r = lo
+    if v > hi
+        r = hi
+
+func lerp(a: dec, b: dec, t: dec) gives r: dec
+    r = a + (b - a) * t
+
+// мышь над прямоугольником
+func over(mx: int, my: int, x: int, y: int, w: int, h: int)
+    return mx >= x and mx <= x + w and my >= y and my <= y + h
+
+// фон рисуется один раз в картинку: градиент, два светящихся пятна, сетка
+func build_backdrop(w: int, h: int) gives tex: int
+    tex = try image_new(w, h)
+    draw_into(tex)
+    draw_gradient(0, 0, w, h, 0, rgb(10, 14, 26), rgb(22, 16, 42), 145)
+    count i from 0 to 17
+        r = 260 - i * 12
+        a = 4 + i
+        draw_circle(w * 22 / 100, h * 28 / 100, r, rgba(45, 195, 185, a))
+        draw_circle(w * 78 / 100, h * 72 / 100, r * 115 / 100, rgba(125, 85, 245, a))
+    gx = 48
+    repeat while gx < w
+        draw_line(gx, 0, gx, h, rgba(255, 255, 255, 8))
+        gx += 48
+    gy = 48
+    repeat while gy < h
+        draw_line(0, gy, w, gy, rgba(255, 255, 255, 8))
+        gy += 48
+    draw_into(-1)
+
+// размытая копия фона — для матового стекла (blur_rect внутри draw_into работает везде)
+func build_frost(bg: int, w: int, h: int) gives tex: int
+    tex = try image_new(w, h)
+    draw_into(tex)
+    draw_image(bg, 0, 0)
+    blur_rect(0, 0, w, h, 24)
+    draw_into(-1)
+
+// карточка из стекла: тень, размытый фон под ней, светлая заливка, цветной отлив, блик сверху
+func draw_glass_card(frost: int, fx: int, fy: int, x: int, y: int, w: int, h: int, r: int, accent: list int, hover_t: dec)
+    draw_shadow(x, y + 6, w, h, r, 28, rgba(5, 8, 18, round(75 + hover_t * 35)))
+    clip_round(x, y, w, h, r)
+    draw_image_turn(frost, fx, fy, 0, 1.06)
+    draw_round(x, y, w, h, r, "all", rgba(255, 255, 255, round(18 + hover_t * 14)))
+    draw_gradient(x, y, w, h, r, rgba(accent[0], accent[1], accent[2], round(24 + hover_t * 28)), rgba(15, 20, 35, 0), 135)
+    draw_rect(x, y, w, 2, rgba(255, 255, 255, round(55 + hover_t * 45)))
+    clip_end()
+
+func main()
+    window_sharp()
+    try window_open(1120, 700, "Tachbit Studio — Visual Canvas")
+    k = window_scale()                       // на Retina всё вдвое больше точек
+    w = window_w()
+    h = window_h()
+    bg = try build_backdrop(w, h)
+    frost = try build_frost(bg, w, h)
+    hover = [0.0, 0.0, 0.0]
+    tabs = ["Обзор движка", "Шейдеры GPU", "Сцена 3D", "Анимация"]
+    badges = ["RGBA16F", "Blur Pass", "Clip Mask", "SDF Shadows", "Aniso 16x"]
+    active_tab = 0
+    t = 0.0
+    shot = env("SHOT")                       // SHOT=кадр.png — сохранить кадр и выйти
+    frames = 0
+    repeat while window_alive()
+        frames += 1
+        dt = frame_ms() / 1000.0
+        t += dt
+        mx = mouse_x()
+        my = mouse_y()
+        ease = clamp(dt * 10, 0.0, 1.0)
+
+        // фон чуть плывёт за мышью (параллакс)
+        fx = round(w / 2 + (mx - w / 2) * -0.025)
+        fy = round(h / 2 + (my - h / 2) * -0.025)
+        clear_window(rgb(10, 14, 26))
+        draw_image_turn(bg, fx, fy, 0, 1.06)
+
+        // появление: первые полсекунды всё проступает (слой только пока он нужен)
+        intro = clamp(t * 1.8, 0.0, 1.0)
+        layer = intro < 1.0
+        if layer
+            group_begin(round(intro * 255))
+
+        // ---- вкладки ----
+        s = round(k)
+        nav_w = 540 * s
+        nav_x = (w - nav_w) / 2
+        draw_glass_card(frost, fx, fy, nav_x, 28 * s, nav_w, 54 * s, 27 * s, [47, 209, 191], 0.2)
+        count ti from 0 to 3
+            tx = nav_x + (14 + ti * 130) * s
+            ty = 35 * s
+            tw = 122 * s
+            th = 40 * s
+            is_hover = over(mx, my, tx, ty, tw, th)
+            if is_hover and mouse_down()
+                active_tab = ti
+            if active_tab == ti
+                draw_gradient(tx, ty, tw, th, th / 2, rgb(47, 209, 191), rgb(56, 130, 246), 90)
+                draw_text(tx + 18 * s, ty + 12 * s, tabs[ti], 1 * s, rgb(10, 15, 25))
+            else
+                if is_hover
+                    draw_round(tx, ty, tw, th, th / 2, "all", rgba(255, 255, 255, 22))
+                draw_text(tx + 18 * s, ty + 12 * s, tabs[ti], 1 * s, rgb(210, 220, 235))
+
+        // ---- левая карточка: живая волна ----
+        c1_x = 64 * s
+        c1_y = 116 * s
+        c1_w = 620 * s
+        c1_h = 340 * s
+        target = 0.0
+        if over(mx, my, c1_x, c1_y, c1_w, c1_h)
+            target = 1.0
+        hover[0] = lerp(hover[0], target, ease)
+        draw_glass_card(frost, fx, fy, c1_x, c1_y, c1_w, c1_h, 28 * s, [47, 209, 191], hover[0])
+        clip_round(c1_x, c1_y, c1_w, c1_h, 28 * s)
+        draw_text(c1_x + 32 * s, c1_y + 28 * s, "TACHBIT RENDER PIPELINE", 1 * s, rgb(110, 235, 220))
+        draw_text(c1_x + 32 * s, c1_y + 54 * s, "16-Bit HDR + Fibonacci TAA", 2 * s, rgb(255, 255, 255))
+        prev_y = 0
+        wx = 0
+        repeat while wx < c1_w
+            sx = c1_x + wx
+            wave = sin(wx / k * 0.018 + t * 2.6) * 28 + cos(wx / k * 0.04 - t * 1.4) * 14
+            sy = c1_y + 235 * s + round(wave * k)
+            draw_line(sx, sy, sx, c1_y + c1_h, rgba(47, 209, 191, 26))
+            if wx > 0
+                draw_line(sx - 2 * s, prev_y, sx, sy, rgb(85, 245, 225))
+            prev_y = sy
+            wx += 2 * s
+        clip_end()
+
+        // ---- правая карточка: кольца нагрузки ----
+        c2_x = 708 * s
+        c2_y = 116 * s
+        c2_w = 348 * s
+        c2_h = 340 * s
+        target = 0.0
+        if over(mx, my, c2_x, c2_y, c2_w, c2_h)
+            target = 1.0
+        hover[1] = lerp(hover[1], target, ease)
+        draw_glass_card(frost, fx, fy, c2_x, c2_y, c2_w, c2_h, 28 * s, [145, 95, 255], hover[1])
+        cx = c2_x + c2_w / 2
+        cy = c2_y + 185 * s
+        draw_arc(cx, cy, 86 * s, 12 * s, 0, 360, rgba(255, 255, 255, 18))
+        draw_arc(cx, cy, 62 * s, 12 * s, 0, 360, rgba(255, 255, 255, 18))
+        ang1 = round(240 + sin(t * 1.5) * 35)
+        ang2 = round(175 + cos(t * 1.2) * 45)
+        draw_arc(cx, cy, 86 * s, 12 * s, 0, ang1, rgb(165, 115, 255))   // 0 — сверху, по часовой
+        draw_arc(cx, cy, 62 * s, 12 * s, 0, ang2, rgb(47, 209, 191))
+        draw_text(c2_x + 28 * s, c2_y + 28 * s, "GPU LOAD & BUDGET", 1 * s, rgb(195, 165, 255))
+        draw_text(cx - 28 * s, cy - 10 * s, "0.57 ms", 1 * s, rgb(255, 255, 255))
+
+        // ---- нижняя панель: слои композиции ----
+        c3_x = 64 * s
+        c3_y = 480 * s
+        c3_w = 992 * s
+        c3_h = 164 * s
+        target = 0.0
+        if over(mx, my, c3_x, c3_y, c3_w, c3_h)
+            target = 1.0
+        hover[2] = lerp(hover[2], target, ease)
+        draw_glass_card(frost, fx, fy, c3_x, c3_y, c3_w, c3_h, 28 * s, [56, 145, 255], hover[2])
+        draw_text(c3_x + 32 * s, c3_y + 28 * s, "АКТИВНЫЕ СЛОИ КОМПОЗИЦИИ", 1 * s, rgb(140, 190, 255))
+        count bi from 0 to 4
+            bx = c3_x + (32 + bi * 188) * s
+            by = c3_y + 68 * s
+            draw_round(bx, by, 172 * s, 64 * s, 16 * s, "all", rgba(255, 255, 255, 16))
+            draw_circle(bx + 22 * s, by + 32 * s, 6 * s, rgb(47, 209, 191))
+            draw_text(bx + 38 * s, by + 24 * s, badges[bi], 1 * s, rgb(240, 245, 255))
+
+        if layer
+            group_end()
+        if shot != ""
+            if frames == 40
+                save_frame(shot)
+            if frames > 42
+                stop

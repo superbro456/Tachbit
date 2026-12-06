@@ -1,0 +1,172 @@
+// Tachbit Studio: вещи и текст — в studio.tbs, здесь то, что разметка не умеет (как в main.tb):
+// фон с пятнами света и сеткой (с параллаксом за мышью), матовое стекло под карточками,
+// блик сверху карточек, живая волна и кольца нагрузки.
+//   tb run examples/apps/studio/studio.tb
+use ui
+use view
+
+func clamp(v: dec, lo: dec, hi: dec) gives r: dec
+    r = v
+    if v < lo
+        r = lo
+    if v > hi
+        r = hi
+
+func lerp(a: dec, b: dec, t: dec) gives r: dec
+    r = a + (b - a) * t
+
+// фон один раз в картинку: градиент, два светящихся пятна, сетка (как у автора)
+func build_backdrop(w: int, h: int) gives tex: int
+    tex = try image_new(w, h)
+    draw_into(tex)
+    draw_gradient(0, 0, w, h, 0, rgb(10, 14, 26), rgb(22, 16, 42), 145)
+    count i from 0 to 17
+        r = 260 - i * 12
+        a = 4 + i
+        draw_circle(w * 22 / 100, h * 28 / 100, r, rgba(45, 195, 185, a))
+        draw_circle(w * 78 / 100, h * 72 / 100, r * 115 / 100, rgba(125, 85, 245, a))
+    gx = 48
+    repeat while gx < w
+        draw_line(gx, 0, gx, h, rgba(255, 255, 255, 8))
+        gx += 48
+    gy = 48
+    repeat while gy < h
+        draw_line(0, gy, w, gy, rgba(255, 255, 255, 8))
+        gy += 48
+    draw_into(-1)
+
+// размытая копия фона — матовое стекло (blur_rect внутри draw_into работает везде)
+func build_frost(bg: int, w: int, h: int) gives tex: int
+    tex = try image_new(w, h)
+    draw_into(tex)
+    draw_image(bg, 0, 0)
+    blur_rect(0, 0, w, h, 24)
+    draw_into(-1)
+
+// где вещь с этим id нарисована в последнем кадре (настоящие точки)
+func place(v: TbsView, id: text) gives x: int, y: int, w: int, h: int
+    each s in v.screens
+        each it in s.items
+            if it.id == id and it.shown
+                x = it.ex
+                y = it.ey
+                w = it.ew
+                h = it.eh
+
+func over(mx: int, my: int, x: int, y: int, w: int, h: int)
+    return mx >= x and mx <= x + w and my >= y and my <= y + h
+
+func main()
+    window_sharp()
+    try window_open(1120, 700, "Tachbit Studio — Visual Canvas")
+    u = ui.start()
+    v = view.file("studio.tbs")
+    k = window_scale()
+    s = round(k)
+    bw = 0
+    bh = 0
+    bg = -1
+    frost = -1
+    ids = ["navback", "wave", "gpu", "layers"]
+    hover = [0.2, 0.0, 0.0, 0.0]
+    active_tab = -1
+    pick = 0
+    t = 0.0
+    shot = env("SHOT")                       // SHOT=кадр.png — сохранить кадр и выйти
+    frames = 0
+    repeat while window_alive()
+        frames += 1
+        dt = frame_ms() / 1000.0
+        t += dt
+        ease = clamp(dt * 10, 0.0, 1.0)
+        w = window_w()
+        h = window_h()
+        mx = mouse_x()
+        my = mouse_y()
+        if w != bw or h != bh                // окно поменяло размер — фон заново
+            bg = try build_backdrop(w, h)
+            frost = try build_frost(bg, w, h)
+            bw = w
+            bh = h
+        ui.frame(u)
+        // фон чуть плывёт за мышью (параллакс)
+        fx = round(w / 2 + (mx - w / 2) * -0.025)
+        fy = round(h / 2 + (my - h / 2) * -0.025)
+        clear_window(rgb(10, 14, 26))
+        draw_image_turn(bg, fx, fy, 0, 1.06)
+        intro = clamp(t * 1.8, 0.0, 1.0)
+        // матовое стекло под каждой карточкой (места — из прошлого кадра)
+        count ci from 0 to 3
+            x, y, cw, ch = place(v, ids[ci])
+            if cw > 0
+                r = 28 * s
+                if ci == 0
+                    r = 27 * s
+                clip_round(x, y, cw, ch, r)
+                draw_image_turn(frost, fx, fy, 0, 1.06)
+                clip_end()
+        // вкладки: нажатая становится выбранной (градиент, тёмный текст)
+        count ti from 0 to 3
+            if view.pressed(v, "tab" + ti)
+                pick = ti
+        if pick != active_tab
+            count ti from 0 to 3
+                bc = ""
+                tc = "#d2dceb"
+                if ti == pick
+                    bc = "gradient(to right, #2fd1bf, #3882f6)"
+                    tc = "#0a0f19"
+                view.put_prop(v, "tab" + ti, "backcolor", bc)
+                view.put_prop(v, "tab" + ti, "color", tc)
+            active_tab = pick
+        view.screen(u, v, "studio")
+        if intro < 1.0
+            group_begin(round(intro * 255))
+        // блик сверху карточек: 2 точки белого, ярче при наведении
+        count ci from 0 to 3
+            x, y, cw, ch = place(v, ids[ci])
+            if cw > 0
+                if ci > 0
+                    target = 0.0
+                    if over(mx, my, x, y, cw, ch)
+                        target = 1.0
+                    hover[ci] = lerp(hover[ci], target, ease)
+                r = 28 * s
+                if ci == 0
+                    r = 27 * s
+                clip_round(x, y, cw, ch, r)
+                draw_rect(x, y, cw, 2 * s, rgba(255, 255, 255, round(55 + hover[ci] * 45)))
+                clip_end()
+        // живая волна внизу левой карточки
+        c1_x, c1_y, c1_w, c1_h = place(v, "wave")
+        if c1_w > 0
+            clip_round(c1_x, c1_y, c1_w, c1_h, 28 * s)
+            prev_y = 0
+            wx = 0
+            repeat while wx < c1_w
+                sx = c1_x + wx
+                wave = sin(wx / k * 0.018 + t * 2.6) * 28 + cos(wx / k * 0.04 - t * 1.4) * 14
+                sy = c1_y + 235 * s + round(wave * k)
+                draw_line(sx, sy, sx, c1_y + c1_h, rgba(47, 209, 191, 26))
+                if wx > 0
+                    draw_line(sx - 2 * s, prev_y, sx, sy, rgb(85, 245, 225))
+                prev_y = sy
+                wx += 2 * s
+            clip_end()
+        // кольца нагрузки в правой карточке (0 — сверху, по часовой)
+        c2_x, c2_y, c2_w, c2_h = place(v, "gpu")
+        if c2_w > 0
+            cx = c2_x + c2_w / 2
+            cy = c2_y + 185 * s
+            draw_arc(cx, cy, 86 * s, 12 * s, 0, 360, rgba(255, 255, 255, 18))
+            draw_arc(cx, cy, 62 * s, 12 * s, 0, 360, rgba(255, 255, 255, 18))
+            draw_arc(cx, cy, 86 * s, 12 * s, 0, round(240 + sin(t * 1.5) * 35), rgb(165, 115, 255))
+            draw_arc(cx, cy, 62 * s, 12 * s, 0, round(175 + cos(t * 1.2) * 45), rgb(47, 209, 191))
+        if intro < 1.0
+            group_end()
+        ui.end_frame(u)
+        if shot != ""
+            if frames == 40
+                save_frame(shot)
+            if frames > 42
+                stop

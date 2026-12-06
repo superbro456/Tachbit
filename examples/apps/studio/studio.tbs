@@ -1,0 +1,111 @@
+// Tachbit Studio в разметке .tbs — тот же дизайн, что в main.tb: вкладки, три стеклянные карточки, слои.
+// Места — в точках, как у автора (окно 1120×700). Фон с параллаксом, матовое стекло под карточками,
+// блик сверху, живую волну и кольца нагрузки рисует studio.tb — разметка рисует вещи и текст.
+
+// стекло: белая заливка 0.07 (18 из 255) + цветной отлив 0.094 (24 из 255), сведённые в один градиент;
+// при наведении белая 0.125 и отлив 0.2, тень плотнее — как в draw_glass_card
+style glass from card
+    corner.radius: 28
+    corner.width: 0
+    shadow: 0 6 28 rgba(5, 8, 18, 0.29)
+    hover.shadow: 0 6 28 rgba(5, 8, 18, 0.43)
+    transition: 200
+    padding: 0
+    animate: fade-in
+    animate.time: 0.55s
+
+// вкладка: 122×40, текст слева; какая выбрана — решает studio.tb (backcolor/color)
+style tab from btn
+    look: ghost
+    height: 40
+    color: #d2dceb
+    corner.radius: 20
+    align: left
+    font: regular
+    animate: fade-in
+    animate.time: 0.55s
+
+style label from text
+    size: 13
+    font: bold
+    animate: fade-in
+    animate.time: 0.55s
+
+// плашка слоя 172×64 и метка с точкой внутри неё
+style plate from card
+    backcolor: rgba(255, 255, 255, 0.063)
+    corner.radius: 16
+    corner.width: 0
+    shadow: none
+    padding: 0
+
+style layer from chip
+    backcolor: rgba(255, 255, 255, 0)
+    color: #f0f5ff
+    icon: dot
+    icon.color: #2fd1bf
+    height: 16
+    size: 14
+    font: regular
+
+screen studio 1x1
+    theme: solid
+
+    // ---- вкладки ----
+    glass navback (290, 28, 540, 54)
+        backcolor: gradient(135deg, rgba(131, 227, 217, 0.16), rgba(255, 255, 255, 0.07))
+        corner.radius: 27
+    tab tab0 (304, 35, 122, 40)
+        text: Обзор движка
+    tab tab1 (434, 35, 122, 40)
+        text: Шейдеры GPU
+    tab tab2 (564, 35, 122, 40)
+        text: Сцена 3D
+    tab tab3 (694, 35, 122, 40)
+        text: Анимация
+
+    // ---- левая карточка: живая волна (её рисует studio.tb) ----
+    glass wave (64, 116, 620, 340)
+        backcolor: gradient(135deg, rgba(131, 227, 217, 0.16), rgba(255, 255, 255, 0.07))
+        hover.backcolor: gradient(135deg, rgba(116, 224, 212, 0.3), rgba(255, 255, 255, 0.125))
+    label (96, 144)
+        text: TACHBIT RENDER PIPELINE
+        color: #6eebdc
+    label (96, 170)
+        text: 16-Bit HDR + Fibonacci TAA
+        color: white
+        size: 28
+
+    // ---- правая карточка: кольца нагрузки (их рисует studio.tb) ----
+    glass gpu (708, 116, 348, 340)
+        backcolor: gradient(135deg, rgba(189, 159, 255, 0.16), rgba(255, 255, 255, 0.07))
+        hover.backcolor: gradient(135deg, rgba(182, 148, 255, 0.3), rgba(255, 255, 255, 0.125))
+    label (736, 144)
+        text: GPU LOAD & BUDGET
+        color: #c3a5ff
+    label (854, 291)
+        text: 0.57 ms
+        color: white
+
+    // ---- нижняя панель: слои композиции ----
+    glass layers (64, 480, 992, 164)
+        backcolor: gradient(135deg, rgba(136, 189, 255, 0.16), rgba(255, 255, 255, 0.07))
+        hover.backcolor: gradient(135deg, rgba(122, 182, 255, 0.3), rgba(255, 255, 255, 0.125))
+    label (96, 508)
+        text: АКТИВНЫЕ СЛОИ КОМПОЗИЦИИ
+        color: #8cbeff
+    plate (96, 548, 172, 64)
+    layer (106, 572, 150, 16)
+        text: RGBA16F
+    plate (284, 548, 172, 64)
+    layer (294, 572, 150, 16)
+        text: Blur Pass
+    plate (472, 548, 172, 64)
+    layer (482, 572, 150, 16)
+        text: Clip Mask
+    plate (660, 548, 172, 64)
+    layer (670, 572, 150, 16)
+        text: SDF Shadows
+    plate (848, 548, 172, 64)
+    layer (858, 572, 150, 16)
+        text: Aniso 16x
