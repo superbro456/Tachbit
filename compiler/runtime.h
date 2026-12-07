@@ -15237,6 +15237,11 @@ TB_API void tb_blur_rect(long long x, long long y, long long w, long long h, lon
     long long W = x1 - x0, H = y1 - y0;
     if (W <= 1 || H <= 1) return;
     long long R = tb_blur_R(r), M = (W > H ? W : H) + 4 * R;
+    if (tb_gpu_on) {   // видеокарта: два прохода, перед каждым — копия места кадра (m = 12 по строкам, 13 по столбцам)
+        tb_gpu_add(x0 * 16, y0 * 16, x1 * 16, y1 * 16, x0 * 16, y1 * 16, (uint32_t)R, 12u);
+        tb_gpu_add(x0 * 16, y0 * 16, x1 * 16, y1 * 16, x0 * 16, y1 * 16, (uint32_t)R, 13u);
+    }
+    if (!TB_CPU_DRAW) return;   // кадр рисует только видеокарта: размывать копию на процессоре незачем (было ~всё время кадра студии)
     uint32_t *ext = malloc((size_t)M * 8);
     if (!ext) return;
     uint32_t *b1 = ext + M;
@@ -15251,10 +15256,6 @@ TB_API void tb_blur_rect(long long x, long long y, long long w, long long h, lon
     }
     free(keep);
     free(ext);
-    if (tb_gpu_on) {   // видеокарта: два прохода, перед каждым — копия места кадра (m = 12 по строкам, 13 по столбцам)
-        tb_gpu_add(x0 * 16, y0 * 16, x1 * 16, y1 * 16, x0 * 16, y1 * 16, (uint32_t)R, 12u);
-        tb_gpu_add(x0 * 16, y0 * 16, x1 * 16, y1 * 16, x0 * 16, y1 * 16, (uint32_t)R, 13u);
-    }
 }
 TB_API void tb_draw_circle(long long cx, long long cy, long long r, long long c) {
     TB_SCENE();
