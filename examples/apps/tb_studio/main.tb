@@ -1,11 +1,19 @@
-// Tachbit Studio: редактор сцены на .tbs (studio.tbs) с настоящим 3D-островом внутри.
+// Tachbit Studio: редактор сцены на .tbs (studio.tbs) с живым 3D-островом в сумерках.
 //   tb run main.tb            — окно
-//   tb run main.tb кадр.png   — снять кадр и выйти
-// Разметка — в studio.tbs. Здесь логика: остров, график кадра, шкала времени, строчки консоли.
-// view.rect_of(v, "viewport") говорит, где на экране окно сцены, туда и смотрит 3D.
+//   tb run main.tb кадр.png   — снять кадр и выйти (SHOT_TAB=1 — вкладка «Узлы шейдера»)
+// Разметка — в studio.tbs. Здесь логика и то, чего разметка не умеет:
+//   фон со светом как в старой студии (examples/apps/studio): тёмно-синий, бирюзовое и фиолетовое пятна плывут;
+//   светлая кромка стекла у панелей, пилюля выбранной вкладки, значки SVG (папка icons);
+//   3D: остров, дом, маяк с лучом, светящиеся кристаллы, море с волнами, светлячки, звёзды;
+//   шар материала, шкала времени и узлы шейдера, кольца времени кадра.
+// view.rect_of(v, id) говорит, где на экране вещь из разметки (с прошлого кадра).
 use ui
 use view
 use mood
+use svg
+use shaders
+
+// ---------- 3D: сетки ----------
 
 func box(m: int, x0: dec, y0: dec, z0: dec, x1: dec, y1: dec, z1: dec, c: int)
     mesh_add(m, x0, y1, z0, x0, y1, z1, x1, y1, z1, c)
@@ -19,7 +27,7 @@ func box(m: int, x0: dec, y0: dec, z0: dec, x1: dec, y1: dec, z1: dec, c: int)
     mesh_add(m, x1, y0, z0, x1, y0, z1, x1, y1, z1, c)
     mesh_add(m, x1, y0, z0, x1, y1, z1, x1, y1, z0, c)
 
-// остров из кубиков: высота падает к краю, у воды песок, сверху трава
+// остров из кубиков: высота падает к краю, у воды песок, сверху трава с бирюзовым отливом
 func island() gives m: int
     m = mesh_new()
     N = 18
@@ -32,152 +40,195 @@ func island() gives m: int
                 skip
             hgt = round(floor(3.6 - d * 0.42 + sin(i * 0.9 + j * 0.7) * 0.5))
             hgt = max(0, hgt)
-            x = dx
-            z = dz
-            box(m, x - 0.5, -1.0, z - 0.5, x + 0.5, hgt * 0.5, z + 0.5, rgb(122, 96, 70))
-            top = rgb(92 + (i * 7 + j * 3) % 20, 150 + (i * 5 + j * 11) % 24, 72)
+            box(m, dx - 0.5, -1.0, dz - 0.5, dx + 0.5, hgt * 0.5, dz + 0.5, rgb(168, 132, 128))
+            top = rgb(72 + (i * 7 + j * 3) % 18, 168 + (i * 5 + j * 11) % 26, 120 + (i * 3 + j * 5) % 16)
             if d > 6.8 or hgt == 0
-                top = rgb(226, 204, 150)
-            box(m, x - 0.5, hgt * 0.5, z - 0.5, x + 0.5, hgt * 0.5 + 0.18, z + 0.5, top)
+                top = rgb(214, 196, 168)
+            box(m, dx - 0.5, hgt * 0.5, dz - 0.5, dx + 0.5, hgt * 0.5 + 0.18, dz + 0.5, top)
 
 func house() gives m: int
     m = mesh_new()
-    box(m, -1.4, 0.0, -1.1, 1.4, 1.5, 1.1, rgb(214, 190, 150))
-    box(m, -0.35, 0.0, 1.1, 0.35, 0.95, 1.16, rgb(110, 70, 45))
-    box(m, -1.1, 0.7, 1.1, -0.6, 1.1, 1.14, rgb(255, 214, 140))
-    box(m, 0.6, 0.7, 1.1, 1.1, 1.1, 1.14, rgb(255, 214, 140))
-    // крыша: два ската
-    r = rgb(150, 70, 52)
+    box(m, -1.4, 0.0, -1.1, 1.4, 1.5, 1.1, rgb(220, 206, 196))
+    box(m, -0.35, 0.0, 1.1, 0.35, 0.95, 1.16, rgb(92, 64, 70))
+    r = rgb(118, 84, 150)
     mesh_add(m, -1.6, 1.5, -1.3, -1.6, 1.5, 1.3, 1.6, 1.5, 1.3, r)
     count s from 0 to 1
         sx = -1.6 + s * 3.2
         mesh_add(m, sx, 1.5, -1.3, sx, 2.6, -1.3, sx, 2.6, 1.3, r)
         mesh_add(m, sx, 1.5, -1.3, sx, 2.6, 1.3, sx, 1.5, 1.3, r)
-    mesh_add(m, -1.6, 1.5, -1.3, 1.6, 1.5, -1.3, 0.0, 2.6, -1.3, rgb(196, 160, 120))
-    mesh_add(m, -1.6, 1.5, 1.3, 0.0, 2.6, 1.3, 1.6, 1.5, 1.3, rgb(196, 160, 120))
-    box(m, -1.7, 1.45, -1.4, 1.7, 1.55, 1.4, rgb(120, 60, 45))
+    mesh_add(m, -1.6, 1.5, -1.3, 1.6, 1.5, -1.3, 0.0, 2.6, -1.3, rgb(200, 186, 178))
+    mesh_add(m, -1.6, 1.5, 1.3, 0.0, 2.6, 1.3, 1.6, 1.5, 1.3, rgb(200, 186, 178))
+    box(m, -1.7, 1.45, -1.4, 1.7, 1.55, 1.4, rgb(90, 62, 110))
     box(m, -0.1, 2.55, -1.4, 0.1, 2.75, 1.4, r)
+    box(m, 0.7, 2.0, -0.6, 1.05, 3.0, -0.25, rgb(150, 120, 120))
+
+// тёплые окна дома — светятся сами
+func windows() gives m: int
+    m = mesh_new()
+    box(m, -1.1, 0.7, 1.1, -0.6, 1.15, 1.15, rgb(255, 196, 120))
+    box(m, 0.6, 0.7, 1.1, 1.1, 1.15, 1.15, rgb(255, 196, 120))
+    box(m, 1.4, 0.7, -0.3, 1.45, 1.15, 0.3, rgb(255, 196, 120))
+    mesh_glow(m, 1.0)
+    mesh_shadow(m, false)
+
+// маяк: белая башня с полосами, сверху комната с огнём
+func lighthouse() gives m: int
+    m = mesh_new()
+    count i from 0 to 5
+        a = 0.95 - i * 0.08
+        c = rgb(236, 232, 240)
+        if i % 2 == 1
+            c = rgb(126, 96, 170)
+        box(m, -a, i * 0.9, -a, a, i * 0.9 + 0.9, a, c)
+    box(m, -0.8, 5.4, -0.8, 0.8, 5.55, 0.8, rgb(60, 56, 80))
+    box(m, -0.62, 6.35, -0.62, 0.62, 6.5, 0.62, rgb(60, 56, 80))
+    mesh_add(m, -0.7, 6.5, -0.7, 0.7, 6.5, -0.7, 0.0, 7.2, 0.0, rgb(126, 96, 170))
+    mesh_add(m, 0.7, 6.5, -0.7, 0.7, 6.5, 0.7, 0.0, 7.2, 0.0, rgb(126, 96, 170))
+    mesh_add(m, 0.7, 6.5, 0.7, -0.7, 6.5, 0.7, 0.0, 7.2, 0.0, rgb(126, 96, 170))
+    mesh_add(m, -0.7, 6.5, 0.7, -0.7, 6.5, -0.7, 0.0, 7.2, 0.0, rgb(126, 96, 170))
+
+func lantern() gives m: int
+    m = mesh_new()
+    box(m, -0.5, 5.55, -0.5, 0.5, 6.35, 0.5, rgb(170, 255, 240))
+    mesh_glow(m, 1.0)
+    mesh_shadow(m, false)
+
+// луч маяка: длинный плоский клин из огня, светится и просвечивает; крутится вместе с углом
+func beam() gives m: int
+    m = mesh_new()
+    L = 26.0
+    c = rgb(150, 255, 236)
+    mesh_add(m, 0.0, 0.0, 0.0, L, -0.9, -2.2, L, -0.9, 2.2, c)
+    mesh_add(m, 0.0, 0.0, 0.0, L, 0.9, 2.2, L, 0.9, -2.2, c)
+    mesh_add(m, 0.0, 0.0, 0.0, L, 0.9, -2.2, L, -0.9, -2.2, c)
+    mesh_add(m, 0.0, 0.0, 0.0, L, -0.9, 2.2, L, 0.9, 2.2, c)
+    mesh_glow(m, 1.0)
+    mesh_alpha(m, 0.16)
+    mesh_shadow(m, false)
+
+// кристалл: вытянутый восьмигранник, светится своим цветом
+func crystal(c: int, hgt: dec) gives m: int
+    m = mesh_new()
+    r = hgt * 0.2
+    pts = [r, 0.0, 0.0, r, -r, 0.0, 0.0, -r]
+    count i from 0 to 3
+        x0 = pts[i * 2]
+        z0 = pts[i * 2 + 1]
+        x1 = pts[(i * 2 + 2) % 8]
+        z1 = pts[(i * 2 + 3) % 8]
+        mesh_add(m, x0, 0.0, z0, x1, 0.0, z1, 0.0, hgt * 0.62, 0.0, c)
+        mesh_add(m, x0, 0.0, z0, 0.0, -hgt * 0.38, 0.0, x1, 0.0, z1, c)
+    mesh_glow(m, 0.6)
 
 func add_tree(m: int, x: dec, z: dec, y: dec, s: dec)
-    box(m, x - 0.15, y, z - 0.15, x + 0.15, y + 1.1 * s, z + 0.15, rgb(110, 78, 50))
-    box(m, x - 0.7 * s, y + 0.9 * s, z - 0.7 * s, x + 0.7 * s, y + 1.9 * s, z + 0.7 * s, rgb(70, 132, 62))
-    box(m, x - 0.45 * s, y + 1.9 * s, z - 0.45 * s, x + 0.45 * s, y + 2.5 * s, z + 0.45 * s, rgb(88, 150, 70))
+    box(m, x - 0.15, y, z - 0.15, x + 0.15, y + 1.1 * s, z + 0.15, rgb(96, 72, 66))
+    box(m, x - 0.7 * s, y + 0.9 * s, z - 0.7 * s, x + 0.7 * s, y + 1.9 * s, z + 0.7 * s, rgb(52, 128, 104))
+    box(m, x - 0.45 * s, y + 1.9 * s, z - 0.45 * s, x + 0.45 * s, y + 2.5 * s, z + 0.45 * s, rgb(70, 150, 118))
 
-func main()
-    a = args()
-    window_sharp()
-    try window_open(1440, 900, "Tachbit Studio")
-    u = ui.start()
-    v = view.file("studio.tbs")
-    k = window_scale()
-    mono = ui.font_named(u, "mono")
-    land = island()
-    home = house()
-    trees = mesh_new()
-    add_tree(trees, -4.0, -2.0, 1.0, 1.0)
-    add_tree(trees, -2.6, 2.8, 1.0, 0.8)
-    add_tree(trees, 3.6, -3.0, 0.5, 1.1)
-    add_tree(trees, 4.2, 2.0, 0.5, 0.9)
-    add_tree(trees, 0.8, -4.6, 0.5, 0.7)
-    water = mesh_new()
-    box(water, -80.0, -1.2, -80.0, 80.0, -0.05, 80.0, rgb(52, 110, 150))
-    lamp = mesh_new()
-    box(lamp, -0.12, 0.0, -0.12, 0.12, 0.35, 0.12, rgb(255, 190, 110))
-    mesh_glow(lamp, 1.0)
-    // фото за студией: грузим один раз, под размер окна масштабируем «как cover» (только когда окно меняется)
-    photo = try load_image("back.jpg")
-    bg = 0
-    bgw = 0
-    bgh = 0
-    bx = 0
-    by = 0
-    sc = mood.start("закат")
-    shadows(30)
-    hist = list dec
-    log = list text
-    frames = 0
-    t = 0.0
-    playing = true
-    repeat while window_alive()
-        ui.frame(u)
-        dt = frame_ms() / 1000.0
-        if len(a) > 0
-            dt = 1.0 / 60.0
-        if playing
-            t += dt
-        frames += 1
-        // кадр: время для графика (последние 120 кадров)
-        hist.add(frame_ms() * 1.0)
-        if len(hist) > 120
-            hist = drop_first(hist)
-        mood.update(sc, dt)
-        // 3D в рамке окна сцены (место — с прошлого кадра разметки), камера кружит вокруг острова
-        vx, vy, vw, vh = view.rect_of(v, "viewport")
-        scene_rect(vx, vy, vw, vh)
-        ang = 0.6 + t * 0.12
-        cx = sin(ang) * 17.0
-        cz = cos(ang) * 17.0
-        camera(cx, 7.5, cz, 0.0, 1.2, 0.0)
-        clear_window(rgb(30, 28, 40))
-        mood.draw_sky(sc, cx, 7.5, cz)
-        draw_mesh(water, 0.0, 0.0, 0.0, 0.0)
-        draw_mesh(land, 0.0, 0.0, 0.0, 0.0)
-        draw_mesh(home, 0.6, 1.1, 0.4, 20.0)
-        draw_mesh(trees, 0.0, 0.0, 0.0, 0.0)
-        draw_mesh(lamp, 0.9, 1.1, 1.8, 0.0)
-        // эффекты кадра и TAA — только для 3D, до панелей: иначе сглаживание по кадрам смазало бы буквы
-        mood.post(sc)
-        // вокруг окна сцены — тёмный фон редактора (3D видно только в окне)
-        W = window_w()
-        H = window_h()
-        if W != bgw or H != bgh
-            s = max(W * 1.0 / image_w(photo), H * 1.0 / image_h(photo))
-            iw = round(image_w(photo) * s + 0.5)
-            ih = round(image_h(photo) * s + 0.5)
-            bg = try image_scaled(photo, iw, ih)
-            bx = (W - iw) / 2
-            by = (H - ih) / 2
-            bgw = W
-            bgh = H
-        if vw > 0
-            backdrop(bg, bx, by, 0, 0, W, vy)
-            backdrop(bg, bx, by, 0, vy + vh, W, H - vy - vh)
-            backdrop(bg, bx, by, 0, vy, vx, vh)
-            backdrop(bg, bx, by, vx + vw, vy, W - vx - vw, vh)
-            corners(bg, bx, by, vx, vy, vw, vh, round(18 * k))
-        else
-            backdrop(bg, bx, by, 0, 0, W, H)
-        view.screen(u, v, "studio")
-        if vw > 0
-            overlay(u, vx, vy, vw, vh, k, mono, hist, ang)
-        tx, ty, tw, th = view.rect_of(v, "tl")
-        if tw > 0
-            playing = timeline(u, tx, ty, tw, th, k, mono, t, playing)
-        gx, gy, gw, gh = view.rect_of(v, "chart")
-        if gw > 0
-            chart(u, gx, gy, gw, gh, k, mono, hist)
-        if frames % 30 == 1
-            log.add("кадр " + frames + ": " + round(frame_ms() * 100.0) / 100.0 + " мс")
-            if len(log) > 3
-                log = drop_first_t(log)
-            view.put_prop(v, "log", "text", join(log, "\n"))
-        if view.pressed(v, "build")
-            log.add("сцена собрана: остров, дом, 5 деревьев")
-        ui.end_frame(u)
-        if len(a) > 0 and frames == 50
-            save_frame(a[0])
-        if len(a) > 0 and frames > 52
-            return
-    each e in v.errors
-        print(e)
+// море: сетка клеток, волны и блики делает шейдер sea_waves / sea_water из lib/shaders.tb
+func sea() gives m: int
+    m = mesh_new()
+    S = 1.6
+    count i from -22 to 21
+        count j from -22 to 21
+            x = i * S
+            z = j * S
+            c = rgb(46, 132, 184)
+            mesh_add(m, x, -0.25, z, x, -0.25, z + S, x + S, -0.25, z + S, c)
+            mesh_add(m, x, -0.25, z, x + S, -0.25, z + S, x + S, -0.25, z, c)
+    mesh_shader(m, "sea_waves")
+    mesh_shader(m, "sea_water")
+    shader_set(m, "height", 0.07)
+    shader_set(m, "speed", 1.0)
+    shader_set(m, "length", 4.0)
+    shader_set(m, "foam", 0.35)
+    shader_set(m, "clear", 0.0)
+    mesh_shadow(m, false)
 
-// закрыть углы окна сцены фоном: снаружи скругления — фото, внутри — 3D.
-// По строчке: полоска от края до дуги (пиксель берём, если дуга закрывает его больше чем наполовину)
-func corners(img: int, ix: int, iy: int, x: int, y: int, w: int, h: int, r: int)
+// звёзды: крошечные светящиеся плашки на большой полусфере вокруг камеры
+func stars() gives m: int
+    m = mesh_new()
+    count i from 0 to 220
+        a = i * 2.39996
+        hgt = 0.12 + (i * 37 % 100) / 115.0
+        cy = hgt
+        rr = sqrt(max(0.0, 1.0 - cy * cy))
+        x = cos(a) * rr * 300.0
+        z = sin(a) * rr * 300.0
+        y = cy * 300.0
+        s = 0.5 + (i * 13 % 7) * 0.12
+        c = rgb(220, 230, 255)
+        if i % 9 == 0
+            c = rgb(170, 255, 240)
+        mesh_add(m, x - s, y, z, x + s, y, z, x, y + s * 1.6, z, c)
+        mesh_add(m, x - s, y, z, x, y - s * 1.6, z, x + s, y, z, c)
+    mesh_glow(m, 1.0)
+    mesh_shadow(m, false)
+
+func firefly() gives m: int
+    m = mesh_new()
+    box(m, -0.05, -0.05, -0.05, 0.05, 0.05, 0.05, rgb(255, 232, 150))
+    mesh_glow(m, 1.0)
+    mesh_shadow(m, false)
+
+// сумерки под цвет студии: синее небо, к горизонту сиреневое; луна слабая, свет дают кристаллы и маяк
+func dusk() gives m: Mood
+    m = mood.preset("вечер")
+    m.name = "сумерки"
+    m.sun_x = 0.6
+    m.sun_y = 0.55
+    m.sun_z = -0.7
+    m.amb = 0.42
+    m.power = 0.55
+    m.top_r = 0.03
+    m.top_g = 0.05
+    m.top_b = 0.16
+    m.hor_r = 0.36
+    m.hor_g = 0.26
+    m.hor_b = 0.58
+    m.clouds = 0.35
+    m.haze_near = 22.0
+    m.haze_far = 150.0
+    m.exposure = 1.4
+    m.warmth = -0.15
+    m.saturation = 1.15
+    m.bloom = 0.85
+    m.threshold = 0.55
+    m.bloom_size = 40.0
+
+// ---------- фон студии (как в старой студии) ----------
+
+// пятно света: мягкий круг в картинке 300×300, на экране растягивается — круглое и на Retina
+func make_glow(c: int) gives img: int
+    img = try image_new(300, 300)
+    draw_into(img)
+    draw_shadow(140, 140, 20, 20, 10, 140, c)
+    draw_into(-1)
+
+// градиент и два пятна (бирюзовое слева сверху, фиолетовое справа снизу) медленно плывут
+func draw_backdrop(g1: int, g2: int, w: int, h: int, t: dec)
+    draw_gradient(0, 0, w, h, 0, rgb(10, 14, 26), rgb(22, 16, 42), 145)
+    q = w / 1440.0
+    x1 = w * 20 / 100 + round(sin(t * 0.31) * 70 * q)
+    y1 = h * 24 / 100 + round(cos(t * 0.23) * 45 * q)
+    draw_image_alpha(g1, x1 - image_w(g1) / 2, y1 - image_h(g1) / 2)
+    x2 = w * 80 / 100 + round(cos(t * 0.27) * 80 * q)
+    y2 = h * 74 / 100 + round(sin(t * 0.19) * 50 * q)
+    draw_image_alpha(g2, x2 - image_w(g2) / 2, y2 - image_h(g2) / 2)
+
+// фон только в полосе (x, y, w, h): вокруг окна сцены
+func backdrop_in(g1: int, g2: int, W: int, H: int, t: dec, x: int, y: int, w: int, h: int)
+    if w <= 0 or h <= 0
+        return
+    clip_rect(x, y, w, h)
+    draw_backdrop(g1, g2, W, H, t)
+    clip_end()
+
+// закрыть углы окна сцены фоном: снаружи скругления — фон, внутри — 3D (по строчкам)
+func corners(g1: int, g2: int, W: int, H: int, t: dec, x: int, y: int, w: int, h: int, r: int)
     count q from 0 to 3
         count j from 0 to r - 1
             oy = r - j - 0.5
-            // ширина «снаружи дуги» в этой строке
             n = round(r - sqrt(max(0.0, r * r - oy * oy)) + 0.5)
             if n <= 0
                 skip
@@ -187,100 +238,523 @@ func corners(img: int, ix: int, iy: int, x: int, y: int, w: int, h: int, r: int)
             rx = x
             if q % 2 == 1
                 rx = x + w - n
-            backdrop(img, ix, iy, rx, ry, n, 1)
+            backdrop_in(g1, g2, W, H, t, rx, ry, n, 1)
 
-// поверх 3D: цифры кадра слева сверху, оси справа сверху
-func overlay(u: Ui, x: int, y: int, w: int, h: int, k: dec, mono: int, hist: list dec, ang: dec)
-    P = round(14 * k)
-    bw = round(150 * k)
-    bh = round(64 * k)
-    ui.rbox(u, x + P, y + P, bw, bh, round(10 * k), rgba(8, 10, 16, 150))
-    last = 0.0
-    if len(hist) > 0
-        last = hist[len(hist) - 1]
-    fps = 0
-    if last > 0.0
-        fps = round(1000.0 / last)
-    draw_font(mono, x + P + round(12 * k), y + P + round(10 * k), "" + min(fps, 999) + " кадров/с", round(12 * k), rgb(230, 236, 250))
-    draw_font(mono, x + P + round(12 * k), y + P + round(34 * k), "" + round(last * 100.0) / 100.0 + " мс", round(12 * k), rgb(150, 160, 185))
-    // оси: X красная, Y зелёная, Z синяя — поворачиваются с камерой
-    ox = x + w - round(60 * k) * 1.0
-    oy = y + round(62 * k) * 1.0
-    L = 30.0 * k
-    ui.smooth_line(ox, oy, ox, oy - L, 3.0 * k, rgb(90, 220, 120))
-    ui.smooth_line(ox, oy, ox + cos(ang) * L, oy + sin(ang) * L * 0.4, 3.0 * k, rgb(255, 90, 90))
-    ui.smooth_line(ox, oy, ox - sin(ang) * L, oy + cos(ang) * L * 0.4, 3.0 * k, rgb(90, 140, 255))
-    draw_round(round(ox) - round(5 * k), round(oy) - round(5 * k), round(10 * k), round(10 * k), round(5 * k), "", rgb(240, 240, 250))
+// край стекла: сверху светлая тонкая кайма (свет падает сверху), по бокам гаснет, снизу тёмная
+func glass_edge(x: int, y: int, w: int, h: int, r: int, t: int)
+    m = r - t / 2
+    lit = rgba(255, 255, 255, 60)
+    draw_rect(x + r, y, w - 2 * r, t, lit)
+    draw_arc(x + r, y + r, m, t, 270, 90, lit)
+    draw_arc(x + w - r, y + r, m, t, 0, 90, lit)
+    draw_gradient(x, y + r, t, h - 2 * r, 0, rgba(255, 255, 255, 40), rgba(255, 255, 255, 4), 180)
+    draw_gradient(x + w - t, y + r, t, h - 2 * r, 0, rgba(255, 255, 255, 40), rgba(255, 255, 255, 4), 180)
+    dark = rgba(0, 0, 0, 50)
+    draw_rect(x + r, y + h - t, w - 2 * r, t, dark)
+    draw_arc(x + r, y + h - r, m, t, 180, 90, dark)
+    draw_arc(x + w - r, y + h - r, m, t, 90, 90, dark)
 
-// шкала времени: деления, подписи, ключи-ромбики, бегунок; щелчок по ▶ — пауза
-func timeline(u: Ui, x: int, y: int, w: int, h: int, k: dec, mono: int, t: dec, playing: bool) gives p: bool
-    p = playing
-    bs = round(28 * k)
-    // кнопки
-    names = ["left", "pause", "right"]
-    if not playing
-        names[1] = "play"
-    count i from 0 to 2
-        bx = x + i * (bs + round(6 * k))
-        over = ui.free(u) and ui.inside(u, bx, y, bs, bs)
-        // прозрачный акрил: светлая плоская заливка и тонкий светлый край, без выпуклого блеска
-        ui.rframe_r(u, bx, y, bs, bs, round(8 * k), rgba(255, 255, 255, 26 + 22 * bool_int(over)), rgba(255, 255, 255, 90))
-        ui.icon(names[i], (bx + round(5 * k)) * 1.0, (y + round(5 * k)) * 1.0, (bs - round(10 * k)) * 1.0, rgb(220, 226, 240))
-        if over and u.press and i == 1
-            p = not playing
-    rx = x + 3 * (bs + round(6 * k)) + round(10 * k)
-    rw = x + w - rx
-    ry = y + round(8 * k)
-    // деления: каждые 10 кадров подпись, между — короткие
-    count i from 0 to 120
-        lx = rx + rw * i / 120
-        th = round(4 * k)
-        if i % 10 == 0
-            th = round(9 * k)
-            draw_font(mono, lx + round(2 * k), ry - round(6 * k), "" + i, round(9 * k), rgb(120, 130, 155))
-        draw_rect(lx, ry + round(10 * k), max(1, round(k)), th, rgba(200, 210, 235, 90))
-    // дорожки с ключами
-    cols = [rgb(124, 108, 255), rgb(58, 214, 193), rgb(255, 182, 72)]
-    count tr from 0 to 2
-        ty = ry + round((30 + tr * 18) * k)
-        ui.rbox(u, rx, ty, rw, round(10 * k), round(5 * k), rgba(255, 255, 255, 14))
-        count q from 0 to 4
-            kx = rx + rw * ((q * 23 + tr * 11) % 120) / 120
-            d = round(8 * k)
-            ui.mark(u, "plus", kx - d / 2, ty + round(5 * k) - d / 2, d, 2.0 * k, cols[tr])
-    // бегунок времени
-    fr = round(t * 24.0) % 120
-    hx = rx + rw * fr / 120
-    draw_rect(hx, ry, max(2, round(2 * k)), h - round(8 * k), rgb(255, 90, 120))
-    draw_round(hx - round(5 * k), ry - round(2 * k), round(12 * k), round(12 * k), round(6 * k), "", rgb(255, 90, 120))
+// ---------- значки SVG (папка icons): основной цвет #2fd1bf и opacity="1" подменяются ----------
+
+func hex2(n: int) gives res: text
+    d = "0123456789abcdef"
+    res = cut(d, n / 16, n / 16) + cut(d, n % 16, n % 16)
+
+func hex_rgb(c: int) gives res: text
+    res = "#" + hex2(bit_and(shift_right(c, 16), 255)) + hex2(bit_and(shift_right(c, 8), 255)) + hex2(bit_and(c, 255))
+
+func icon_svg(cache: dict text Svg, name: text, x: int, y: int, size: int, c: int)
+    key = name + "|" + c
+    if not cache.has(key)
+        src = read_file("icons/" + name + ".svg") else err
+            return
+        src = replace(src, "#2fd1bf", hex_rgb(c))
+        cache[key] = svg.from_text(src)
+    svg.draw(cache[key], x, y, size, size)
+
+// число с двумя знаками после точки: 0.57
+func two(x: dec) gives res: text
+    n = round(x * 100)
+    res = "" + n / 100 + "."
+    if n % 100 < 10
+        res += "0"
+    res += "" + n % 100
 
 func bool_int(b: bool)
     if b
         return 1
     return 0
 
-// график времени кадра: линия и заливка под ней, линия 16,7 мс (60 Гц)
-func chart(u: Ui, x: int, y: int, w: int, h: int, k: dec, mono: int, hist: list dec)
+func clamp(v: dec, lo: dec, hi: dec) gives r: dec
+    r = v
+    if v < lo
+        r = lo
+    if v > hi
+        r = hi
+
+// ---------- программа ----------
+
+func main()
+    a = args()
+    window_sharp()
+    try window_open(1440, 900, "Tachbit Studio")
+    u = ui.start()
+    v = view.file("studio.tbs")
+    k = window_scale()
+    s = round(k)
+    mono = ui.font_named(u, "mono")
+    round_bold = ui.font_named(u, "rounded bold")
+    icons = dict text Svg
+    g1 = try make_glow(rgba(45, 195, 185, 190))      // бирюзовое пятно
+    g2 = try make_glow(rgba(125, 85, 245, 200))      // фиолетовое
+    b1 = g1
+    b2 = g2
+    glow_w = 0
+    // 3D
+    land = island()
+    home = house()
+    lit_windows = windows()
+    tower = lighthouse()
+    fire = lantern()
+    ray = beam()
+    c_teal = crystal(rgb(20, 225, 200), 3.0)
+    c_violet = crystal(rgb(150, 80, 255), 3.6)
+    c_small = crystal(rgb(70, 150, 255), 2.0)
+    trees = mesh_new()
+    add_tree(trees, -4.0, -2.0, 1.0, 1.0)
+    add_tree(trees, -2.6, 2.8, 1.0, 0.8)
+    add_tree(trees, 3.6, -3.0, 0.5, 1.1)
+    add_tree(trees, 0.8, -4.6, 0.5, 0.7)
+    water = sea()
+    sky_stars = stars()
+    fly = firefly()
+    lamp = mesh_new()
+    box(lamp, -0.12, 0.0, -0.12, 0.12, 0.35, 0.12, rgb(255, 190, 110))
+    mesh_glow(lamp, 1.0)
+    sc = mood.start("вечер")
+    m = dusk()
+    sc.now = m
+    sc.from = m
+    sc.to = m
+    shadows(30)
+    // интерфейс
+    nav_names = ["Сцена 3D", "Шейдеры GPU", "Анимация", "Обзор движка"]
+    nav_icons = ["scene", "shaders", "anim", "engine"]
+    nav = 0
+    pill_x = -1.0
+    mat_pick = 0
+    hist = list dec
+    log = list text
+    log.add("tb: открыт остров.tbw")
+    log.add("шейдеры: море, сумерки — готово")
+    log.add("GPU: Vulkan, RGBA16F, TAA 34")
+    view.put_prop(v, "log", "text", join(log, "\n"))
+    frames = 0
+    t = 0.0
+    playing = true
+    shot_tab = env("SHOT_TAB")
+    if shot_tab == "1"
+        view.put_number(v, "btabs", 1)
+    repeat while window_alive()
+        ui.frame(u)
+        dt = frame_ms() / 1000.0
+        if len(a) > 0
+            dt = 1.0 / 60.0
+        if playing
+            t += dt
+        frames += 1
+        hist.add(frame_ms() * 1.0)
+        if len(hist) > 120
+            hist = drop_first(hist)
+        W = window_w()
+        H = window_h()
+        if W != glow_w
+            glow_w = W
+            q = W / 1440.0
+            b1 = image_scaled(g1, round(820 * q), round(820 * q)) or g1
+            b2 = image_scaled(g2, round(900 * q), round(900 * q)) or g2
+        mood.update(sc, dt)
+        // ---- 3D в рамке окна сцены ----
+        vx, vy, vw, vh = view.rect_of(v, "viewport")
+        scene_rect(vx, vy, vw, vh)
+        ang = 0.9 + t * 0.10
+        cx = sin(ang) * 15.5
+        cz = cos(ang) * 15.5
+        camera(cx, 5.0, cz, 0.0, 2.3, 0.0)
+        clear_window(rgb(12, 14, 30))
+        // свет: кристаллы, фонарь у двери, луч маяка
+        bob = sin(t * 1.6) * 0.18
+        point_light(0, -3.2, 2.6 + bob, 1.4, rgb(60, 240, 215), 12.0)
+        point_light(1, 2.6, 2.4 - bob, -2.2, rgb(170, 120, 255), 12.0)
+        point_light(2, 0.9, 1.6, 1.9, rgb(255, 180, 100), 5.0)
+        ba = t * 40.0
+        bx = cos(ba * 3.14159 / 180.0)
+        bz = -sin(ba * 3.14159 / 180.0)
+        spot_light(3, -5.0, 7.3, -1.5, -5.0 + bx * 10.0, 3.0, -1.5 + bz * 10.0, 22.0, rgb(150, 255, 236), 30.0)
+        mood.draw_sky(sc, cx, 5.0, cz)
+        draw_mesh(sky_stars, cx, 0.0, cz, 0.0)
+        draw_mesh(water, 0.0, 0.0, 0.0, 0.0)
+        draw_mesh(land, 0.0, 0.0, 0.0, 0.0)
+        draw_mesh(home, 1.2, 1.1, 1.0, 20.0)
+        draw_mesh(lit_windows, 1.2, 1.1, 1.0, 20.0)
+        draw_mesh(tower, -5.0, 1.0, -1.5, 0.0)
+        draw_mesh(fire, -5.0, 1.0, -1.5, 0.0)
+        draw_mesh(trees, 0.0, 0.0, 0.0, 0.0)
+        draw_mesh(lamp, 1.6, 1.1, 2.4, 0.0)
+        draw_mesh(c_teal, -3.2, 2.2 + bob, 1.4, t * 30.0)
+        draw_mesh(c_violet, 2.6, 2.0 - bob, -2.2, -t * 24.0)
+        draw_mesh(c_small, -1.0, 2.1 + bob * 0.7, -3.2, t * 40.0)
+        count i from 0 to 13
+            fa = i * 2.4 + t * (0.3 + (i % 3) * 0.1)
+            fr = 2.5 + (i % 5) * 0.9
+            draw_mesh(fly, sin(fa) * fr, 2.2 + sin(t * 1.3 + i) * 0.6 + (i % 4) * 0.3, cos(fa) * fr, 0.0)
+        draw_mesh(ray, -5.0, 6.95, -1.5, ba)
+        // эффекты кадра и TAA — только для 3D, до панелей: иначе сглаживание по кадрам смазало бы буквы
+        mood.post(sc)
+        // ---- фон студии вокруг окна сцены ----
+        if vw > 0
+            backdrop_in(b1, b2, W, H, t, 0, 0, W, vy)
+            backdrop_in(b1, b2, W, H, t, 0, vy + vh, W, H - vy - vh)
+            backdrop_in(b1, b2, W, H, t, 0, vy, vx, vh)
+            backdrop_in(b1, b2, W, H, t, vx + vw, vy, W - vx - vw, vh)
+            corners(b1, b2, W, H, t, vx, vy, vw, vh, 20 * s)
+        else
+            draw_backdrop(b1, b2, W, H, t)
+        // ---- вкладки: нажатая выбрана; текст выбранной тёмный (он поверх пилюли) ----
+        count i from 0 to 3
+            if view.pressed(v, "nav" + i)
+                nav = i
+            tc = "#d2dceb"
+            if i == nav
+                tc = "rgba(0, 0, 0, 0)"
+            view.put_prop(v, "nav" + i, "color", tc)
+        view.put_prop(v, "r0", "icon.color", "#6eebdc")
+        view.screen(u, v, "studio")
+        // ---- светлая кромка стекла у панелей ----
+        ids = ["bar", "rail", "hier", "insp", "cons", "tlc", "chc"]
+        each id in ids
+            px, py, pw, ph = view.rect_of(v, id)
+            if pw > 0
+                r = 20 * s
+                if id == "bar"
+                    r = 18 * s
+                glass_edge(px, py, pw, ph, r, s)
+        nx, ny, nw, nh = view.rect_of(v, "navback")
+        if nw > 0
+            glass_edge(nx, ny, nw, nh, nh / 2, s)
+        // ---- пилюля выбранной вкладки: пружиной едет к ней, бирюза → синий, свечение ----
+        fs = round(13 * k)
+        isz = fs * 5 / 4
+        tx, ty, tw, th = view.rect_of(v, "nav" + nav)
+        if tw > 0
+            pill_x = ui.move_to(u, "pill", tx * 1.0, "spring 300 26")
+            draw_shadow(round(pill_x), ty + 3 * s, tw, th, th / 2, 12 * s, rgba(47, 160, 230, 80))
+            draw_gradient(round(pill_x), ty, tw, th, th / 2, rgb(47, 209, 191), rgb(56, 130, 246), 90)
+        count i from 0 to 3
+            bx2, by2, bw2, bh2 = view.rect_of(v, "nav" + i)
+            if bw2 > 0
+                c = rgb(210, 220, 235)
+                if i == nav
+                    c = rgb(10, 15, 25)
+                tw2 = text_width(u.bold, nav_names[i], fs) + isz + fs / 2
+                lx = bx2 + (bw2 - tw2) / 2
+                icon_svg(icons, nav_icons[i], lx, by2 + (bh2 - isz) / 2, isz, c)
+                if i == nav
+                    draw_font(u.bold, lx + isz + fs / 2, by2 + (bh2 - fs * 5 / 4) / 2, nav_names[i], fs, c)
+        // ---- значки у подписей панелей ----
+        labs = ["lab_h", "lab_i", "lab_c", "lab_t", "lab_g"]
+        lab_ic = ["stack", "scene", "wave", "anim", "chip"]
+        lab_c = [rgb(110, 235, 220), rgb(195, 165, 255), rgb(110, 235, 220), rgb(140, 190, 255), rgb(195, 165, 255)]
+        count i from 0 to 4
+            lx2, ly2, lw2, lh2 = view.rect_of(v, labs[i])
+            if lw2 > 0
+                z = round(16 * k)
+                icon_svg(icons, lab_ic[i], lx2 - round(23 * k), ly2 + (lh2 - z) / 2, z, lab_c[i])
+        // выбранный значок на полоске слева: бирюзовая черта у края
+        rx, ry, rw, rh = view.rect_of(v, "r0")
+        if rw > 0
+            draw_round(rx - 6 * s, ry + rh / 4, 3 * s, rh / 2, s, "", rgb(47, 209, 191))
+        // ---- поверх 3D ----
+        if vw > 0
+            overlay(u, vx, vy, vw, vh, k, mono, hist, ang)
+        // ---- шар материала ----
+        mx, my, mw, mh = view.rect_of(v, "mat")
+        if mw > 0
+            mat_pick = material(u, mx, my, mw, mh, k, mono, round_bold, mat_pick, t)
+        // ---- шкала времени или узлы шейдера ----
+        tlx, tly, tlw, tlh = view.rect_of(v, "tl")
+        if tlw > 0
+            if view.number_of(v, "btabs") == 1
+                nodes(u, tlx, tly, tlw, tlh, k, mono, t)
+            else
+                playing = timeline(u, tlx, tly, tlw, tlh, k, mono, t, playing)
+        // ---- кольца кадра ----
+        gx, gy, gw, gh = view.rect_of(v, "rings")
+        if gw > 0
+            rings(u, gx, gy, gw, gh, k, mono, round_bold, hist, t)
+        // ---- строка состояния: зелёная точка «готово» и живые цифры ----
+        sx, sy, sw, sh = view.rect_of(v, "st_left")
+        if sw > 0
+            d = 6 * s
+            draw_round(sx - 12 * s, sy + (sh - d) / 2, d, d, d / 2, "", rgb(80, 230, 150))
+        if frames % 15 == 1
+            last = 16.7
+            if len(hist) > 0
+                last = hist[len(hist) - 1]
+            fps = 0
+            if last > 0.0
+                fps = min(999, round(1000.0 / last))
+            view.put_prop(v, "st_right", "text", "кадр " + two(last) + " мс  ·  " + fps + " к/с  ·  Tachbit 1.4")
+        if frames % 45 == 1 and frames > 1
+            log.add("кадр " + frames + ": " + two(frame_ms()) + " мс")
+            if len(log) > 4
+                log = drop_first_t(log)
+            view.put_prop(v, "log", "text", join(log, "\n"))
+        if view.pressed(v, "build")
+            log.add("сцена собрана: остров, маяк, 3 кристалла")
+            view.put_prop(v, "log", "text", join(log, "\n"))
+        ui.end_frame(u)
+        if len(a) > 0 and frames == 50
+            save_frame(a[0])
+        if len(a) > 0 and frames > 52
+            return
+    each e in v.errors
+        print(e)
+
+// поверх 3D: стеклянная плашка с кадрами слева сверху, камера слева снизу, оси справа сверху
+func overlay(u: Ui, x: int, y: int, w: int, h: int, k: dec, mono: int, hist: list dec, ang: dec)
+    P = round(14 * k)
+    bw = round(132 * k)
+    bh = round(54 * k)
+    last = 0.0
+    if len(hist) > 0
+        last = hist[len(hist) - 1]
+    fps = 0
+    if last > 0.0
+        fps = round(1000.0 / last)
+    chip(x + P, y + P, bw, bh, k)
+    draw_font(mono, x + P + round(12 * k), y + P + round(9 * k), "" + min(fps, 999) + " к/с", round(13 * k), rgb(255, 255, 255))
+    draw_font(mono, x + P + round(12 * k), y + P + round(30 * k), two(last) + " мс", round(11 * k), rgba(200, 215, 240, 160))
+    // камера
+    cw = round(170 * k)
+    ch = round(30 * k)
+    chip(x + P, y + h - P - ch, cw, ch, k)
+    draw_round(x + P + round(12 * k), y + h - P - ch / 2 - round(3 * k), round(6 * k), round(6 * k), round(3 * k), "", rgb(255, 90, 120))
+    draw_font(mono, x + P + round(24 * k), y + h - P - ch + round(8 * k), "Камера · 35 мм", round(11 * k), rgb(225, 232, 245))
+    // оси
+    ox = x + w - round(48 * k) * 1.0
+    oy = y + round(48 * k) * 1.0
+    R = round(34 * k)
+    draw_round(round(ox) - R, round(oy) - R, 2 * R, 2 * R, R, "", rgba(10, 14, 26, 110))
+    L = 24.0 * k
+    ui.smooth_line(ox, oy, ox, oy - L, 2.5 * k, rgb(110, 235, 160))
+    ui.smooth_line(ox, oy, ox + cos(ang) * L, oy + sin(ang) * L * 0.4, 2.5 * k, rgb(255, 110, 130))
+    ui.smooth_line(ox, oy, ox - sin(ang) * L, oy + cos(ang) * L * 0.4, 2.5 * k, rgb(110, 160, 255))
+    d = round(7 * k)
+    draw_round(round(ox) - d / 2, round(oy) - d / 2, d, d, d / 2, "", rgb(240, 240, 250))
+
+// тёмная стеклянная плашка поверх 3D с тонкой светлой кромкой
+func chip(x: int, y: int, w: int, h: int, k: dec)
+    r = round(10 * k)
+    draw_round(x, y, w, h, r, "", rgba(10, 14, 26, 150))
+    glass_edge(x, y, w, h, r, round(k))
+
+// шар материала (свет сверху слева, бирюзовый отсвет снизу справа), имя, числа и 4 образца — щелчок выбирает
+func material(u: Ui, x: int, y: int, w: int, h: int, k: dec, mono: int, rb: int, pick: int, t: dec) gives p: int
+    p = pick
+    names = ["Камень заката", "Стекло моря", "Металл маяка", "Кристалл"]
+    c1 = [rgb(206, 170, 200), rgb(140, 230, 240), rgb(225, 228, 240), rgb(190, 150, 255)]
+    c2 = [rgb(70, 40, 90), rgb(20, 70, 120), rgb(60, 66, 90), rgb(60, 30, 140)]
+    nums = ["rough 0.60  metal 0.0", "rough 0.05  glass 0.4", "rough 0.25  metal 1.0", "glow 0.85  rough 0.1"]
+    D = min(h - round(8 * k), round(96 * k))
+    sx = x
+    sy = y + (h - D) / 2
+    // тень под шаром
+    draw_shadow(sx + D / 6, sy + D - D / 8, D * 2 / 3, D / 6, D / 12, round(10 * k), rgba(0, 0, 0, 120))
+    clip_round(sx, sy, D, D, D / 2)
+    draw_gradient(sx, sy, D, D, D / 2, c1[pick], c2[pick], 135)
+    hl = D / 3
+    draw_shadow(sx + D / 5, sy + D / 6, hl, hl * 2 / 3, hl / 3, D / 5, rgba(255, 255, 255, 150))
+    draw_shadow(sx + D * 3 / 5, sy + D * 3 / 4, D / 2, D / 3, D / 6, D / 5, rgba(47, 209, 191, 110))
+    clip_end()
+    tx = sx + D + round(14 * k)
+    draw_font(rb, tx, y + round(4 * k), names[pick], round(16 * k), rgb(255, 255, 255))
+    draw_font(mono, tx, y + round(28 * k), nums[pick], round(11 * k), rgba(200, 215, 240, 150))
+    // образцы
+    d = round(22 * k)
+    gap = round(8 * k)
+    count i from 0 to 3
+        ox = tx + i * (d + gap)
+        oy = y + h - d - round(8 * k)
+        if i == pick
+            draw_arc(ox + d / 2, oy + d / 2, d / 2 + round(3 * k), max(1, round(1.5 * k)), 0, 360, rgb(195, 165, 255))
+        draw_gradient(ox, oy, d, d, d / 2, c1[i], c2[i], 135)
+        if ui.free(u) and u.press and ui.inside(u, ox, oy, d, d)
+            p = i
+
+// шкала времени: кнопки, деления с подписями, дорожки с ключами, бегунок; щелчок по ▶ — пауза
+func timeline(u: Ui, x: int, y: int, w: int, h: int, k: dec, mono: int, t: dec, playing: bool) gives p: bool
+    p = playing
+    bs = round(28 * k)
+    names = ["left", "pause", "right"]
+    if not playing
+        names[1] = "play"
+    count i from 0 to 2
+        bx = x + i * (bs + round(6 * k))
+        over = ui.free(u) and ui.inside(u, bx, y, bs, bs)
+        if i == 1
+            draw_gradient(bx, y, bs, bs, round(8 * k), rgb(47, 209, 191), rgb(56, 130, 246), 90)
+            ui.icon(names[i], (bx + round(6 * k)) * 1.0, (y + round(6 * k)) * 1.0, (bs - round(12 * k)) * 1.0, rgb(10, 15, 25))
+        else
+            ui.rframe_r(u, bx, y, bs, bs, round(8 * k), rgba(255, 255, 255, 20 + 22 * bool_int(over)), rgba(255, 255, 255, 60))
+            ui.icon(names[i], (bx + round(6 * k)) * 1.0, (y + round(6 * k)) * 1.0, (bs - round(12 * k)) * 1.0, rgb(220, 226, 240))
+        if over and u.press and i == 1
+            p = not playing
+    // дорожки: имя слева, ключи справа
+    tracks = ["Камера", "Луч маяка", "Кристаллы"]
+    cols = [rgb(140, 190, 255), rgb(47, 209, 191), rgb(195, 165, 255)]
+    lw = round(84 * k)
+    rx = x + lw
+    rw = w - lw
+    ry = y + bs + round(10 * k)
+    count i from 0 to 120
+        lx = rx + rw * i / 120
+        tk = round(3 * k)
+        if i % 10 == 0
+            tk = round(7 * k)
+            draw_font(mono, lx + round(3 * k), ry - round(2 * k), "" + i, round(9 * k), rgba(200, 215, 240, 120))
+        draw_rect(lx, ry + round(12 * k), max(1, round(k)), tk, rgba(200, 215, 240, 60))
+    count tr from 0 to 2
+        ty = ry + round((28 + tr * 20) * k)
+        draw_font(u.font, x, ty - round(2 * k), tracks[tr], round(11 * k), rgba(210, 220, 235, 190))
+        ui.rbox(u, rx, ty, rw, round(12 * k), round(6 * k), rgba(255, 255, 255, 12))
+        count q from 0 to 4
+            k0 = (q * 23 + tr * 11) % 120
+            k1 = ((q + 1) * 23 + tr * 11) % 120
+            if k1 > k0
+                // полоска между ключами — как отрезок анимации
+                draw_round(rx + rw * k0 / 120, ty + round(4 * k), rw * (k1 - k0) / 120, round(4 * k), round(2 * k), "", bit_or(bit_and(cols[tr], 16777215), shift_left(60, 24)))
+        count q from 0 to 4
+            kx = rx + rw * ((q * 23 + tr * 11) % 120) / 120
+            d = round(10 * k)
+            draw_round(kx - d / 2, ty + round(6 * k) - d / 2, d, d, round(3 * k), "", cols[tr])
+    fr = round(t * 24.0) % 120
+    hx = rx + rw * fr / 120
+    draw_rect(hx, ry, max(2, round(2 * k)), h - bs - round(10 * k), rgb(255, 110, 140))
+    draw_round(hx - round(6 * k) + round(k), ry - round(3 * k), round(12 * k), round(12 * k), round(6 * k), "", rgb(255, 110, 140))
+
+// узлы шейдера «море»: три узла, гладкие провода между гнёздами, по проводу бежит огонёк
+func nodes(u: Ui, x: int, y: int, w: int, h: int, k: dec, mono: int, t: dec)
+    nw = round(150 * k)
+    nh = h - round(14 * k)
+    gx = (w - 3 * nw) / 2
+    xs = [x, x + nw + gx, x + 2 * (nw + gx)]
+    heads = ["Шум волн", "Смешать", "Материал моря"]
+    hc = [rgb(47, 209, 191), rgb(140, 190, 255), rgb(195, 165, 255)]
+    rows0 = ["время", "масштаб 4.0", "→ высота"]
+    rows1 = ["глубина", "пена 0.35", "→ цвет"]
+    rows2 = ["цвет", "высота", "блеск 64"]
+    // провода (под узлами): кубическая кривая, отрезками
+    pins_y = y + round(38 * k) + 2 * round(18 * k)
+    count wi from 0 to 1
+        x0 = (xs[wi] + nw) * 1.0
+        x1 = xs[wi + 1] * 1.0
+        y0 = pins_y * 1.0
+        y1 = (y + round(38 * k) + wi * round(18 * k)) * 1.0
+        px = x0
+        py = y0
+        N = 24
+        count i from 1 to N
+            q = i * 1.0 / N
+            a0 = (1 - q) * (1 - q) * (1 - q)
+            a1 = 3 * (1 - q) * (1 - q) * q
+            a2 = 3 * (1 - q) * q * q
+            a3 = q * q * q
+            mx = x0 + (x1 - x0) * 0.5
+            qx = a0 * x0 + a1 * mx + a2 * mx + a3 * x1
+            qy = a0 * y0 + a1 * y0 + a2 * y1 + a3 * y1
+            ui.smooth_line(px, py, qx, qy, 2.0 * k, hc[wi])
+            px = qx
+            py = qy
+        // огонёк бежит по проводу
+        q = (t * 0.5 + wi * 0.5) - floor(t * 0.5 + wi * 0.5)
+        a0 = (1 - q) * (1 - q) * (1 - q)
+        a1 = 3 * (1 - q) * (1 - q) * q
+        a2 = 3 * (1 - q) * q * q
+        a3 = q * q * q
+        mx = x0 + (x1 - x0) * 0.5
+        qx = a0 * x0 + a1 * mx + a2 * mx + a3 * x1
+        qy = a0 * y0 + a1 * y0 + a2 * y1 + a3 * y1
+        g = round(5 * k)
+        draw_shadow(round(qx) - g, round(qy) - g, 2 * g, 2 * g, g, round(8 * k), bit_or(bit_and(hc[wi], 16777215), shift_left(160, 24)))
+        draw_round(round(qx) - g / 2, round(qy) - g / 2, g, g, g / 2, "", rgb(255, 255, 255))
+    count ni from 0 to 2
+        nx = xs[ni]
+        r = round(12 * k)
+        draw_shadow(nx, y + round(4 * k), nw, nh, r, round(14 * k), rgba(0, 0, 0, 90))
+        draw_round(nx, y, nw, nh, r, "", rgba(16, 20, 38, 220))
+        draw_gradient(nx, y, nw, round(28 * k), r, bit_or(bit_and(hc[ni], 16777215), shift_left(70, 24)), rgba(255, 255, 255, 6), 90)
+        glass_edge(nx, y, nw, nh, r, round(k))
+        draw_font(u.bold, nx + round(12 * k), y + round(7 * k), heads[ni], round(12 * k), rgb(255, 255, 255))
+        rws = rows0
+        if ni == 1
+            rws = rows1
+        if ni == 2
+            rws = rows2
+        count ri from 0 to 2
+            ry = y + round(38 * k) + ri * round(18 * k)
+            draw_font(mono, nx + round(14 * k), ry - round(7 * k), rws[ri], round(10 * k), rgba(210, 220, 235, 200))
+            d = round(8 * k)
+            // гнёзда: входы слева, выходы справа
+            if ni > 0
+                draw_round(nx - d / 2, ry - d / 2, d, d, d / 2, "", hc[ni - 1])
+            if ni < 2 and ri == 2
+                draw_round(nx + nw - d / 2, ry - d / 2, d, d, d / 2, "", hc[ni])
+
+// кольца кадра как в старой студии: внешнее — время кадра, внутреннее — загрузка видеокарты; справа график
+func rings(u: Ui, x: int, y: int, w: int, h: int, k: dec, mono: int, rb: int, hist: list dec, t: dec)
+    R = min(h / 2 - round(4 * k), round(62 * k))
+    cx = x + R + round(6 * k)
+    cy = y + h / 2
+    th = round(10 * k)
+    last = 16.7
+    if len(hist) > 0
+        last = hist[len(hist) - 1]
+    load = clamp(last / 33.4, 0.05, 1.0)
+    draw_arc(cx, cy, R, th, 0, 360, rgba(255, 255, 255, 18))
+    draw_arc(cx, cy, R - th - round(6 * k), th, 0, 360, rgba(255, 255, 255, 18))
+    draw_arc(cx, cy, R, th, 0, round(load * 360), rgb(165, 115, 255))
+    draw_arc(cx, cy, R - th - round(6 * k), th, 0, round(175 + cos(t * 1.2) * 45), rgb(47, 209, 191))
+    big = two(last)
+    fs = round(20 * k)
+    draw_font(rb, cx - text_width(rb, big, fs) / 2, cy - round(16 * k), big, fs, rgb(255, 255, 255))
+    fs2 = round(10 * k)
+    draw_font(mono, cx - text_width(mono, "мс/кадр", fs2) / 2, cy + round(8 * k), "мс/кадр", fs2, rgba(200, 215, 240, 150))
+    // график последних 120 кадров
+    gx = cx + R + round(18 * k)
+    gw = x + w - gx
+    gy = y + round(10 * k)
+    gh = h - round(20 * k)
     n = len(hist)
-    if n < 2
+    if n < 2 or gw < 20
         return
     top = 33.4
     each hv in hist
         top = max(top, hv * 1.15)
-    ly = y + h - round(16.7 / top * h)
-    draw_rect(x, ly, w, max(1, round(k)), rgba(255, 255, 255, 40))
-    draw_font(mono, x + w - round(52 * k), ly - round(14 * k), "16,7 мс", round(9 * k), rgb(130, 140, 165))
-    step = w * 1.0 / 119.0
-    px0 = x * 1.0
+    ly = gy + gh - round(16.7 / top * gh)
+    draw_rect(gx, ly, gw, max(1, round(k)), rgba(255, 255, 255, 30))
+    draw_font(mono, gx + gw - round(40 * k), ly - round(14 * k), "16,7", round(9 * k), rgba(200, 215, 240, 140))
+    step = gw * 1.0 / 119.0
+    px0 = gx * 1.0
     py0 = 0.0
     count i from 0 to n - 1
         vv = min(hist[i], top)
-        qx = x + i * step
-        qy = y + h - vv / top * h
+        qx = gx + i * step
+        qy = gy + gh - vv / top * gh
         cw = max(1, round(step) + 1)
-        draw_gradient(round(qx), round(qy), cw, y + h - round(qy), 0, rgba(68, 212, 255, 70), rgba(139, 123, 255, 0), 180)
+        draw_gradient(round(qx), round(qy), cw, gy + gh - round(qy), 0, rgba(165, 115, 255, 80), rgba(165, 115, 255, 0), 180)
         if i > 0
-            ui.smooth_line(px0, py0, qx, qy, 2.0 * k, rgb(110, 220, 255))
+            ui.smooth_line(px0, py0, qx, qy, 2.0 * k, rgb(195, 165, 255))
         px0 = qx
         py0 = qy
 
@@ -293,12 +767,3 @@ func drop_first_t(xs: list text) gives r: list text
     r.clear()
     count i from 1 to len(xs) - 1
         r.add(xs[i])
-
-// фон редактора: её фото (закат) под лёгким затемнением, только в полосе (x, y, w, h)
-func backdrop(img: int, ix: int, iy: int, x: int, y: int, w: int, h: int)
-    if w <= 0 or h <= 0
-        return
-    clip_rect(x, y, w, h)
-    draw_image(img, ix, iy)
-    draw_rect(x, y, w, h, rgba(10, 8, 24, 60))
-    clip_end()
