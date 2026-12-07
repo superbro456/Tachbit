@@ -90,6 +90,7 @@ screen main 4x7          // экран main: 4 столбца, 7 строк
 | `progress` | кольцо или полоска прогресса | `value: 64`, `look: ring` (так по умолчанию) или `bar`, `thick: 10` (толщина), `track` (цвет дорожки), `accent` (цвет заполнения), `text` (в середине кольца; `none` — без надписи) |
 | `avatar` | круглый аватар | `text` (буквы берутся из слов: «Айгерим Нурланова» → «АН»), `src` (картинка), `ring: accent` (кольцо вокруг), `status: online / away / busy / offline` (точка), `badge: camera` (значок в белом кружке) |
 | `line` | черта | |
+| `box` | пустая коробка, как div: фон, рамка и вещи внутри (см. «Коробки внутри коробок») | `flow`, `gap`, `justify`, `align.items` |
 | `image` | картинка | `src` (`.png`, `.jpg`, `.webp`, `.svg` — svg рисуется гладко под размер места), `fit` |
 | `tree` | дерево (иерархия сцены, папки) | `items: Сцена \| > [folder #5b8cff] Остров \| >> [cube] Дом` — `>` в начале = уровень вложенности, `[вид цвет]` — значок (folder, cube, scene, light, camera, file или имя из `icon`) и его цвет; `value` — выбранная строка, `accent`. Стрелка или двойной щелчок сворачивает ветку, колесо мыши прокручивает. Выбор: `view.number_of(v, id)` |
 
@@ -253,8 +254,121 @@ screen site 3x4
         animate: pulse
 ```
 
-Весь пример — `examples/apps/site_look/site.tbs`. Пока нет: flex-ряда (вещи по-прежнему стоят в сетке или в точках),
-прокрутки внутри карточки и выделения обычного текста мышью.
+Весь пример — `examples/apps/site_look/site.tbs`. Выделения обычного текста мышью пока нет.
+
+## Коробки внутри коробок (как div в div)
+
+Что написано под вещью с отступом **как вещь** (`вид имя`), лежит **внутри** неё. Так из маленьких
+кирпичей собирается любой блок: строка списка, карточка товара, шапка сайта. Самый простой кирпич —
+`box` (пустая коробка, как `div`): у неё нет своего рисунка, только фон, рамка и то, что внутри.
+
+```
+box top (A1)
+    flow: row
+    justify: between
+    align.items: center
+    padding: 10 18
+    text name
+        text: Tachbit
+    box links
+        flow: row
+        gap: 26
+        link l1
+            text: Цены
+        link l2
+            text: Книги
+    btn hi
+        text: Войти
+```
+
+Внутри коробки место в скобках не нужно: вещи раскладываются сами. Свойства раскладки (у той, что внутри лежит
+другие, — у «родителя»):
+
+| Свойство | Что | CSS |
+|---|---|---|
+| `flow` | `column` — сверху вниз (по умолчанию), `row` — в ряд, `wrap` — в ряд с переносом, `grid` — сеткой, `stack` — друг на друге | `display: flex`, `flex-direction`, `flex-wrap`, `display: grid` |
+| `gap` | расстояние между вещами | `gap`, `column-gap`, `row-gap` |
+| `justify` | вдоль ряда: `start`, `center`, `end`, `between`, `around`, `evenly` | `justify-content` |
+| `align.items` | поперёк: `stretch` (по умолчанию), `start`, `center`, `end` | `align-items` |
+| `padding` | отступ внутри | `padding` |
+| `overflow` | `hidden` / `clip` — обрезать по краю, `scroll` / `auto` — прокрутка колесом, `visible` — не обрезать | `overflow` |
+| `cols` | для `flow: grid`: число столбцов (`3`), размеры (`200 1* 2*`) или `fill 240` — сколько влезет по 240 | `grid-template-columns` (`repeat()`, `fr`, `minmax`, `auto-fill`) |
+| `rows` | для `flow: grid`: высоты строк (`auto`, `120`, `1*`) | `grid-template-rows` |
+
+Свойства у вещи внутри коробки:
+
+| Свойство | Что | CSS |
+|---|---|---|
+| `grow` | забрать свободное место (`1`, `2` — вдвое больше) | `flex-grow`, `flex: 1` |
+| `shrink` | уступать место, когда тесно (`0` — не сжиматься) | `flex-shrink` |
+| `basis` | начальный размер в ряду | `flex-basis` |
+| `align.self` | своё положение поперёк | `align-self` |
+| `span`, `span.rows` | в сетке: занять столбцов / строк | `grid-column: span 2` |
+| `order` | порядок | `order` |
+| `width`, `height` | свой размер; без них — по тому, что внутри | `width`, `height` |
+| `left`, `top`, `right`, `bottom` или место в скобках `(x, y, ш, в)` | стоит в точке внутри родителя, не в ряду | `position: absolute` + `top/left/...` |
+
+Нажатие на коробку с именем ловится как на кнопку: `view.pressed(v, "имя")`. Внутри коробки вещь можно найти по
+имени через точку, если коробка — готовый вид (см. ниже): `view.pressed(v, "buy.go")`.
+
+## Свои виды и библиотеки: kind и use
+
+Чтобы не собирать одно и то же с нуля, коробку описываешь один раз как **вид** и потом ставишь по имени,
+как `btn` или `card` (как компонент на сайте). `{имя}` внутри вида подставляется из свойств вещи, которую поставили;
+чего не написали — берётся значение по умолчанию из самого вида.
+
+```
+kind stat
+    flow: column
+    padding: 18 20
+    corner.radius: 18
+    label: Подпись          // значения по умолчанию
+    value: 0
+    caps label
+        text: {label}
+    text value
+        text: {value}
+        size: 30
+
+screen main 3x1
+    stat sales (A1)
+        label: Выручка
+        value: 128 400
+        backcolor: #1d2340   // свои свойства поверх вида тоже можно
+```
+
+`kind имя from другой` — вид на основе другого вида. Вещи, написанные внутри поставленного вида, добавляются после его
+собственных.
+
+**Библиотека** — это обычный файл `.tbs` с видами. `use basic.tbs` наверху своего файла берёт все его виды и стили.
+Файл ищется рядом с твоим `.tbs`, потом в `TB_LIB/tbs` и в `~/.tachbit/lib/tbs` (туда кладёт установщик).
+Готовая библиотека `lib/tbs/basic.tbs`: `badge` (метка с точкой), `stat` (плитка с числом), `row` (строка списка с
+аватаром), `price` (карточка тарифа с галочками), `glowbtn` (кнопка со свечением), `toast` (всплывающее сообщение).
+Поделиться своими видами — просто отдать свой `.tbs` файл.
+
+## Всё как в CSS: рамки, слои, маски, смешивание, фильтры
+
+Эти свойства работают у любой вещи, не только у `box`.
+
+| Свойство | Что | CSS |
+|---|---|---|
+| `corner.top`, `corner.right`, `corner.bottom`, `corner.left` | рамка только с одной стороны: `2 #6b5bff`, `1 dashed rgba(255,255,255,.3)` | `border-top` ... |
+| `corner.line` | рамка целиком одной строкой: `1 solid #fff` | `border` |
+| `backcolor: a, b, c` | фон из слоёв через запятую, первый — сверху: `gradient(...)`, `radial(цвет at top left)`, `url(файл.jpg)`, цвет | несколько `background` |
+| `mask` | маска: `gradient(to bottom, white, transparent)`, `circle`, `pill`, `round`, `box` или картинка `.png` | `mask-image` |
+| `mask.fit` | как растянуть картинку-маску | `mask-size` |
+| `blend` | как смешать с тем, что под вещью: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `add` | `mix-blend-mode` |
+| `filter` | `brightness(1.2) contrast(1.1) saturate(0) grayscale(1) sepia(1) invert(1) opacity(.5) hue(90deg)` — можно несколько | `filter` |
+| `blur` | размытие того, что под вещью | `backdrop-filter: blur()` |
+| `color: gradient(...)` | текст, залитый градиентом | `background-clip: text` |
+| `spacing` | расстояние между буквами (`2`, `0.1em`) | `letter-spacing` |
+| `before`, `after` | вещь до и после содержимого (вложенная `before` / `after` с `top`, `right` ...) | `::before`, `::after` |
+| `inset` | все четыре края сразу для вещи в точке | `inset` |
+
+`blend` смешивает с тем, что нарисовано **внутри того же родителя** (как `isolation: isolate` в CSS). В своём коде то же
+делают слова ядра `group_begin_in`, `group_mask`, `group_blend`, `group_filter` (см. guide.md).
+
+Пример всего этого — `examples/apps/boxes` (`cd examples/apps/boxes && tb run main.tb site`, экраны `site`, `kinds`, `fx`).
 
 ## Обрезка: картинки и карточки со скруглёнными углами
 

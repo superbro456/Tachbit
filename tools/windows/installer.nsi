@@ -73,6 +73,8 @@ Section "Tachbit (команда tb)" SecMain
   File "lib\fonts\*.*"
   SetOutPath "$INSTDIR\lib\back"
   File "lib\back\*.*"
+  SetOutPath "$INSTDIR\lib\tbs"
+  File "lib\tbs\*.*"
   RMDir /r "$INSTDIR\examples"
   SetOutPath "$INSTDIR\examples"
   File /r "examples\*.*"

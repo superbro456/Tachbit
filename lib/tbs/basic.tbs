@@ -1,0 +1,171 @@
+// basic.tbs — готовые виды для .tbs (как набор компонентов на сайте).
+// Взять в свой файл:  use basic.tbs   — и дальше писать вид по имени, как btn или card:
+//
+//   stat sales
+//       label: Выручка
+//       value: 128 400
+//       change: +12% за неделю
+//
+// {имя} внутри вида берётся у вещи, которую поставили (label, value ...). Чего не написали —
+// берётся отсюда (значение по умолчанию). Свои свойства поверх (backcolor, corner.radius ...) тоже можно.
+// Имена видов временные.
+
+// метка-таблетка с точкой: badge new / text: Новое / tone: #3ad6c1
+kind badge
+    flow: row
+    align.items: center
+    gap: 6
+    padding: 4 10
+    corner.radius: 999
+    backcolor: rgba(255, 255, 255, 0.10)
+    corner.color: rgba(255, 255, 255, 0.18)
+    tone: #3ad6c1
+    text: Метка
+    box dot
+        width: 7
+        height: 7
+        corner.radius: 4
+        backcolor: {tone}
+    text label
+        text: {text}
+        size: 12
+        font: bold
+        color: {tone}
+
+// плитка с числом: подпись, большое число, изменение
+kind stat
+    flow: column
+    gap: 4
+    padding: 18 20
+    corner.radius: 18
+    backcolor: rgba(255, 255, 255, 0.07)
+    corner.color: rgba(255, 255, 255, 0.14)
+    label: Подпись
+    value: 0
+    change:
+    tone: #3ad6c1
+    caps label
+        text: {label}
+    text value
+        text: {value}
+        size: 30
+        font: heavy
+    note change
+        text: {change}
+        color: {tone}
+
+// строка списка: кружок с буквами, имя и пометка, стрелка справа. Нажимается: view.pressed(v, "имя")
+kind row
+    flow: row
+    align.items: center
+    gap: 12
+    padding: 10 14
+    corner.radius: 14
+    cursor: hand
+    hover.backcolor: rgba(255, 255, 255, 0.08)
+    transition: 150
+    name: Имя
+    note: пометка
+    avatar pic
+        text: {name}
+        width: 40
+        height: 40
+    box words
+        grow: 1
+        flow: column
+        text title
+            text: {name}
+            font: bold
+        note sub
+            text: {note}
+    text go
+        text: ›
+        size: 22
+        color: dim
+
+// карточка тарифа: название, цена, три пункта, кнопка
+kind price
+    flow: column
+    gap: 14
+    padding: 26
+    corner.radius: 24
+    backcolor: rgba(255, 255, 255, 0.08)
+    corner.color: rgba(255, 255, 255, 0.16)
+    shadow: 0 20 40 rgba(0, 0, 0, 0.25)
+    name: Тариф
+    cost: 0
+    per: / мес
+    f1: Первый пункт
+    f2: Второй пункт
+    f3: Третий пункт
+    cta: Выбрать
+    caps name
+        text: {name}
+    box money
+        flow: row
+        align.items: end
+        gap: 6
+        text cost
+            text: {cost}
+            size: 40
+            font: heavy
+        note per
+            text: {per}
+    line
+    text f1
+        text: {f1}
+        icon: check
+        icon.color: #3ad6c1
+    text f2
+        text: {f2}
+        icon: check
+        icon.color: #3ad6c1
+    text f3
+        text: {f3}
+        icon: check
+        icon.color: #3ad6c1
+    btn go
+        text: {cta}
+        look: main
+        shape: pill
+        height: 44
+
+// кнопка-капсула с переливом и свечением (вся — одна коробка, её имя нажимается)
+kind glowbtn
+    flow: row
+    align.items: center
+    justify: center
+    gap: 8
+    padding: 12 22
+    corner.radius: 999
+    backcolor: gradient(to right, #ff6ea0, #6b5bff)
+    glow: #6b5bff
+    shine: yes
+    cursor: hand
+    hover.backcolor: gradient(to right, #ff86b0, #8073ff)
+    text: Кнопка
+    text label
+        text: {text}
+        font: bold
+        color: white
+
+// всплывающее сообщение: полоска цвета слева, заголовок и текст
+kind toast
+    flow: row
+    gap: 12
+    padding: 14 16
+    corner.radius: 14
+    backcolor: rgba(20, 24, 40, 0.92)
+    corner.left: 4 {tone}
+    shadow: 0 12 30 rgba(0, 0, 0, 0.35)
+    tone: #3ad6c1
+    head: Готово
+    body: Всё сохранено
+    box words
+        flow: column
+        gap: 2
+        text head
+            text: {head}
+            font: bold
+        note body
+            text: {body}

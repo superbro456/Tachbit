@@ -65,6 +65,12 @@ obj TbsItem
     kw: int
     kh: int
     kr: int
+    // вложенность (как div в div): вещь, написанная под другой вещью с отступом, лежит внутри неё
+    up: int                  // номер родителя + 1 (0 — прямо на экране)
+    kids: list int           // номера вещей внутри, по порядку
+    host: int                // вещь из своего вида (kind): номер вещи-хозяина + 1, у неё берутся {параметры}
+    kname: text              // свой вид, из которого сделана вещь (kind pcard from box → "pcard")
+    iso: bool                // внутри есть вещь с blend: рисуется отдельным слоем, чтобы смешивание видело фон
 
 obj TbsScreen
     name: text
@@ -84,11 +90,13 @@ obj TbsScreen
     bh: int
     gx: list int
     gy: list int
+    iso: bool                // на экране есть вещь с blend прямо на экране: весь экран — одним слоем
 
 obj TbsStyle
     name: text
     base: text               // style big from btn — сначала свои свойства, чего нет — берётся из btn
     props: dict text text
+    items: list TbsItem      // свой вид из вещей (kind): что лежит внутри (номера up — внутри этого списка)
 
 obj TbsView
     path: text
@@ -117,6 +125,10 @@ obj TbsView
     iop: int
     idx: int
     idy: int
+    cs: int                  // номер экрана, который сейчас рисуем (по нему ищутся вещи внутри вещей)
+    uses: list text          // библиотеки .tbs из use: путь
+    usrc: list text          // и их текст (поменяли файл библиотеки — окно перерисуется)
+    file_now: text           // какой файл сейчас читаем (для ошибок)
 
 // цвета и размеры ui, которые вещь меняет на время своего рисования
 obj TbsKeep
@@ -229,11 +241,26 @@ func parse(v: TbsView, src: text)
     v.styles.clear()
     v.errors.clear()
     v.bps.clear()
+    v.uses.clear()
+    v.usrc.clear()
     v.said = false
+    v.file_now = v.path
+    parse_part(v, src, 0)
+    each s in v.screens
+        unfold(v, s)
+        place_auto(s)
+        each it in s.items
+            if it.up > 0 and prop_one(v, it, "blend") != ""
+                s.items[it.up - 1].iso = true
+            else if it.up == 0 and prop_one(v, it, "blend") != ""
+                s.iso = true
+
+// одна часть: сам файл или библиотека из use (у библиотеки берутся стили, свои виды и экраны)
+func parse_part(v: TbsView, src: text, depth: int)
     lines = split(src, "\n")
     sc = -1
     st = -1
-    cur = -1                 // последняя вещь экрана (к ней идут свойства)
+    cur = -1                 // последняя вещь экрана или вида (к ней идут свойства)
     count n from 0 to len(lines) - 1
         raw = no_comment(lines[n])
         if trim(raw) == ""
@@ -245,12 +272,23 @@ func parse(v: TbsView, src: text)
             st = -1
             cur = -1
             words = split_words(body)
-            if words[0] == "style" and len(words) >= 2
+            if words[0] == "use" and len(words) >= 2
+                // use cards.tbs — взять стили и свои виды из библиотеки (рядом с файлом, потом lib/tbs)
+                use_lib(v, unquote(trim(cut(body, 3, len(body) - 1))), n, depth)
+            else if (words[0] == "style" or words[0] == "kind") and len(words) >= 2
                 base = ""
                 if len(words) >= 4 and words[2] == "from"
                     base = words[3]
+                else if words[0] == "kind"
+                    base = "box"
+                // тот же стиль ещё раз (например, свой поверх библиотечного) — новый заменяет старый
+                count i from 0 to len(v.styles) - 1
+                    if v.styles[i].name == words[1]
+                        v.styles[i].name = "#old " + words[1]
                 v.styles.add(TbsStyle(name: words[1], base: base))
                 st = len(v.styles) - 1
+                if words[0] == "kind"
+                    v.styles[st].props["@kind"] = "yes"
             else if words[0] == "screen" and len(words) >= 3
                 s = TbsScreen(name: words[1], gap: -1, pad: -1)
                 g = replace(replace(lower(words[2]), "(", ""), ")", "")
@@ -265,7 +303,7 @@ func parse(v: TbsView, src: text)
                 v.screens.add(s)
                 sc = len(v.screens) - 1
             else
-                oops(v, n, "строка без отступа начинается со style имя или screen имя 4x5")
+                oops(v, n, "строка без отступа начинается со style имя, kind имя, screen имя 4x5 или use файл.tbs")
             skip
         key = ""
         val = ""
@@ -277,31 +315,165 @@ func parse(v: TbsView, src: text)
             if colon + 1 <= len(body) - 1
                 val = unquote(trim(cut(body, colon + 1, len(body) - 1)))
             isprop = find(key, " ") < 0
+        // кому строка: ближайшей вещи выше, у которой отступ меньше (вещь в вещи — как div в div)
         if st >= 0
-            if not isprop
-                oops(v, n, "в стиле пишутся свойства: ключ: значение")
-                skip
-            key, val = canon(key, val)
-            note_bp(v, key)
-            v.styles[st].props[key] = val
-            skip
-        if sc < 0
-            oops(v, n, "строка с отступом стоит не внутри style или screen")
-            skip
-        s = v.screens[sc]
-        if isprop
-            if cur >= 0 and ind > s.items[cur].ind
+            t = v.styles[st]
+            p = cur
+            repeat while p >= 0 and t.items[p].ind >= ind
+                p = t.items[p].up - 1
+            if isprop
                 key, val = canon(key, val)
                 note_bp(v, key)
-                if not known_prop(key)
+                if p >= 0
+                    if not known_prop(key) and t.items[p].kname == ""
+                        oops(v, n, "такого свойства нет: " + key + " — все свойства в docs/tbs.md")
+                    t.items[p].props[key] = val
+                else
+                    t.props[key] = val
+                skip
+            it, ok = new_item(v, body, ind, n, 0, 0)
+            if ok
+                it.up = p + 1
+                t.items.add(it)
+                cur = len(t.items) - 1
+                if p >= 0
+                    t.items[p].kids.add(cur)
+            skip
+        if sc < 0
+            oops(v, n, "строка с отступом стоит не внутри style, kind или screen")
+            skip
+        s = v.screens[sc]
+        p = cur
+        repeat while p >= 0 and s.items[p].ind >= ind
+            p = s.items[p].up - 1
+        if isprop
+            if p >= 0
+                key, val = canon(key, val)
+                note_bp(v, key)
+                if not known_prop(key) and s.items[p].kname == ""
                     oops(v, n, "такого свойства нет: " + key + " — все свойства в docs/tbs.md")
-                s.items[cur].props[key] = val
+                s.items[p].props[key] = val
             else
                 screen_prop(v, s, key, val, n)
             skip
-        cur = item(v, s, body, ind, n)
-    each s in v.screens
-        place_auto(s)
+        cols = s.cols
+        if p >= 0
+            cols = 0             // вещь внутри вещи: клетки — сетки родителя (flow: grid), не экрана
+        it, ok = new_item(v, body, ind, n, cols, s.rows)
+        if ok
+            it.up = p + 1
+            s.items.add(it)
+            cur = len(s.items) - 1
+            if p >= 0
+                s.items[p].kids.add(cur)
+
+// use файл.tbs: где искать — рядом с главным файлом, как написано, в lib/tbs (из репозитория или ~/.tachbit/lib/tbs)
+func use_lib(v: TbsView, name: text, n: int, depth: int)
+    if depth > 6
+        oops(v, n, "use в use слишком глубоко (больше 6)")
+        return
+    nm = name
+    if not ends_with(lower(nm), ".tbs")
+        nm = nm + ".tbs"
+    found = ""
+    each cand in lib_places(v, nm)
+        if found == "" and file_exists(cand)
+            found = cand
+    if found == ""
+        oops(v, n, "use: не нашёл " + nm + " (искал рядом с файлом и в lib/tbs)")
+        return
+    each p in v.uses
+        if p == found
+            return               // уже взяли
+    src = read_file(found) else err
+        oops(v, n, "use: не могу прочитать " + found)
+        return
+    v.uses.add(found)
+    v.usrc.add(src)
+    was = v.file_now
+    v.file_now = found
+    parse_part(v, src, depth + 1)
+    v.file_now = was
+
+func lib_places(v: TbsView, nm: text) gives res: list text
+    d = dir_of(v.file_now)
+    if d != ""
+        res.add(d + nm)
+    res.add(nm)
+    tl = env("TB_LIB")
+    if tl != ""
+        res.add(tl + "/tbs/" + nm)
+    res.add("lib/tbs/" + nm)
+    hm = env("HOME")
+    if hm != ""
+        res.add(hm + "/.tachbit/lib/tbs/" + nm)
+
+// папка файла со слешем в конце: "a/b/c.tbs" → "a/b/"; без папки — ""
+func dir_of(path: text)
+    if path == ""
+        return ""
+    parts = split(path, "/")
+    if len(parts) < 2
+        return ""
+    d = ""
+    count i from 0 to len(parts) - 2
+        d += parts[i] + "/"
+    return d
+
+// свои виды (kind): у вещи pcard p1 появляются вещи из kind pcard — копии, их имена p1.имя.
+// Копия может сама быть своим видом: разворачивается дальше (не глубже 2000 вещей на экран)
+func unfold(v: TbsView, s: TbsScreen)
+    i = 0
+    repeat while i < len(s.items)
+        it = s.items[i]
+        if it.kname != ""
+            t = tmpl_of(v, it.kname)
+            if t >= 0 and len(s.items) + len(v.styles[t].items) > 2000
+                oops(v, it.line - 1, "свои виды разворачиваются слишком глубоко (вид внутри самого себя?)")
+                return
+            if t >= 0
+                tl = v.styles[t].items
+                base = len(s.items)
+                own = list int
+                each k in it.kids
+                    own.add(k)
+                it.kids.clear()
+                count j from 0 to len(tl) - 1
+                    tt = tl[j]
+                    c = TbsItem(kind: tt.kind, ind: tt.ind, line: tt.line, mode: tt.mode, c0: tt.c0, r0: tt.r0, c1: tt.c1, r1: tt.r1, px: tt.px, py: tt.py, pw: tt.pw, ph: tt.ph, kname: tt.kname)
+                    c.id = tt.id
+                    if tt.id != "" and it.id != ""
+                        c.id = it.id + "." + tt.id
+                    each key in tt.props.keys()
+                        c.props[key] = tt.props[key]
+                    c.host = i + 1
+                    if tt.up == 0
+                        c.up = i + 1
+                        it.kids.add(base + j)
+                    else
+                        c.up = base + tt.up
+                    each kk in tt.kids
+                        c.kids.add(base + kk)
+                    s.items.add(c)
+                each k in own
+                    it.kids.add(k)
+        i += 1
+
+// вид, из которого берутся вещи: kind pcard (или вид, из которого он сделан: kind big from pcard). −1 — нет вещей
+func tmpl_of(v: TbsView, name: text)
+    nm = name
+    count d from 0 to 8
+        count i from 0 to len(v.styles) - 1
+            if v.styles[i].name == nm and len(v.styles[i].items) > 0
+                return i
+        nb = ""
+        each st in v.styles
+            if st.name == nm
+                nb = st.base
+        if nb == "" or known(nb)
+            return -1
+        nm = nb
+    return -1
 
 // вещи без клеток встают по порядку в свободные клетки: слева направо, сверху вниз (как текст)
 func place_auto(s: TbsScreen)
@@ -309,12 +481,14 @@ func place_auto(s: TbsScreen)
     count i from 0 to s.cols * s.rows - 1
         busy.add(false)
     each it in s.items
-        if it.mode == "cell" and it.kind != "card"
+        if it.mode == "cell" and it.kind != "card" and it.up == 0
             count r from it.r0 to it.r1
                 count c from it.c0 to it.c1
                     busy[r * s.cols + c] = true
     at = 0
     each it in s.items
+        if it.up > 0
+            skip                 // вещь внутри вещи встаёт в своём родителе
         if it.mode == "cell" and it.kind != "card"
             at = max(at, it.r0 * s.cols + it.c0)
         if it.mode == "auto"
@@ -362,8 +536,10 @@ func screen_prop(v: TbsView, s: TbsScreen, key: text, val: text, n: int)
         else
             oops(v, n, "у экрана есть только cols, rows, gap, pad, space, narrow, theme и фон: backcolor, backimage, backfit, backblur, backdim; свойство вещи пиши под ней с отступом")
 
-// строка вещи: вид [имя] (клетки). Отдаёт номер вещи или −1
-func item(v: TbsView, s: TbsScreen, body: text, ind: int, n: int)
+// строка вещи: вид [имя] (клетки). cols = 0 — вещь внутри вещи (клетки не проверяем по экрану)
+func new_item(v: TbsView, body: text, ind: int, n: int, cols: int, rows: int) gives it: TbsItem, ok: bool
+    ok = false
+    it = TbsItem(kind: "", ind: ind, line: n + 1, mode: "cell")
     a = find(body, "(")
     b = find(body, ")")
     head = list text
@@ -373,14 +549,14 @@ func item(v: TbsView, s: TbsScreen, body: text, ind: int, n: int)
     else
         if b < a
             oops(v, n, "нет закрывающей скобки )")
-            return -1
+            return
         if a > 0
             head = split_words(trim(cut(body, 0, a - 1)))
         if b - 1 >= a + 1
             where = upper(replace(trim(cut(body, a + 1, b - 1)), " ", ""))
     if len(head) == 0
-        oops(v, n, "перед скобкой нужен вид вещи: btn, text, field ...")
-        return -1
+        oops(v, n, "перед скобкой нужен вид вещи: btn, text, box ...")
+        return
     kind = head[0]
     // свой вид из стиля, как obj в .tb: style pill from btn — и дальше пишешь «pill save (A1)»
     parent = ""
@@ -390,11 +566,13 @@ func item(v: TbsView, s: TbsScreen, body: text, ind: int, n: int)
             parent = kind
             kind = base
     if not known(kind)
-        oops(v, n, "такой вещи нет: " + kind + " (есть title, heading, subtitle, text, note, caps, code, chip, btn, link, icon, field, area, switch, check, slider, pick, tabs, card, line, image, progress, avatar — или свой: style имя from btn)")
-        return -1
-    it = TbsItem(kind: kind, ind: ind, line: n + 1, mode: "cell")
+        oops(v, n, "такой вещи нет: " + kind + " (есть box, title, heading, subtitle, text, note, caps, code, chip, btn, link, icon, field, area, switch, check, slider, pick, tabs, card, line, image, progress, avatar, tree, before, after — или свой: kind имя / style имя from btn)")
+        return
+    it.kind = kind
     if parent != ""
         it.props["style"] = parent
+        if tmpl_named(v, parent)
+            it.kname = parent
     if len(head) >= 2
         it.id = head[1]
     if where == ""
@@ -402,13 +580,13 @@ func item(v: TbsView, s: TbsScreen, body: text, ind: int, n: int)
     else if find(where, ",") >= 0
         it.mode = "xy"
         nums = split(where, ",")
-        ok = len(nums) == 2 or len(nums) == 4
+        good = len(nums) == 2 or len(nums) == 4
         each q in nums
             if not is_place(q)
-                ok = false
-        if not ok
+                good = false
+        if not good
             oops(v, n, "в скобках точки пишутся так: (x, y) или (x, y, ширина, высота); −20 — от правого края, 50% — половина окна")
-            return -1
+            return
         it.px = nums[0]
         it.py = nums[1]
         if len(nums) == 4
@@ -416,20 +594,30 @@ func item(v: TbsView, s: TbsScreen, body: text, ind: int, n: int)
             it.ph = nums[3]
     else if is_cell(where)
         cells(it, where)
-        if it.c1 >= s.cols or it.r1 >= s.rows
-            oops(v, n, "клетка за краем сетки " + s.cols + "x" + s.rows)
-            return -1
+        if cols > 0 and (it.c1 >= cols or it.r1 >= rows)
+            oops(v, n, "клетка за краем сетки " + cols + "x" + rows)
+            return
     else
         oops(v, n, "в скобках: клетки (A1) или (A1:C2), точки (40, 120), или пусто () — вещь сама встанет в свободную клетку")
-        return -1
+        return
     if needs_id(kind) and it.id == ""
         oops(v, n, kind + " без имени: напиши имя перед скобкой, например " + kind + " save (A1)")
-        return -1
-    s.items.add(it)
-    return len(s.items) - 1
+        return
+    ok = true
+
+// у вида name (или у вида, из которого он сделан) есть свои вещи внутри
+func tmpl_named(v: TbsView, name: text)
+    return tmpl_of(v, name) >= 0 or style_has_kind(v, name)
+
+// вид объявлен через kind (даже пустой): ему можно давать свои {параметры}
+func style_has_kind(v: TbsView, name: text)
+    each st in v.styles
+        if st.name == name and st.props.has("@kind")
+            return true
+    return false
 
 func known(k: text)
-    each w in ["title", "heading", "subtitle", "text", "note", "caps", "code", "chip", "btn", "link", "icon", "field", "area", "switch", "check", "slider", "pick", "tabs", "card", "line", "image", "progress", "avatar", "tree"]
+    each w in ["title", "heading", "subtitle", "text", "note", "caps", "code", "chip", "btn", "link", "icon", "field", "area", "switch", "check", "slider", "pick", "tabs", "card", "line", "image", "progress", "avatar", "tree", "box", "before", "after"]
         if w == k
             return true
     return false
@@ -442,7 +630,7 @@ func needs_id(k: text)
 
 func known_prop(k0: text)
     pre, k = peel(k0)
-    each w in ["text", "color", "backcolor", "corner.radius", "corner.color", "corner.width", "size", "font", "align", "look", "hint", "value", "on", "min", "max", "items", "style", "accent", "width", "height", "scale", "padding", "margin", "opacity", "shadow", "visible", "cursor", "tip", "disabled", "spacing", "transform", "decoration", "wrap", "line.height", "min.width", "max.width", "min.height", "max.height", "layer", "src", "fit", "narrow", "order", "span", "backimage", "backfit", "backdim", "blur", "glow", "text.shadow", "transition", "from", "icon", "icon.color", "icon.side", "arrow", "shape", "spot", "spot.at", "ring", "status", "badge", "thick", "track", "overflow", "animate", "animate.time", "animate.delay", "corner.style", "motion", "knob", "mark", "shine", "knob.size", "knob.color", "mark.color", "flat"]
+    each w in ["text", "color", "backcolor", "corner.radius", "corner.color", "corner.width", "size", "font", "align", "look", "hint", "value", "on", "min", "max", "items", "style", "accent", "width", "height", "scale", "padding", "margin", "opacity", "shadow", "visible", "cursor", "tip", "disabled", "spacing", "transform", "decoration", "wrap", "line.height", "min.width", "max.width", "min.height", "max.height", "layer", "src", "fit", "narrow", "order", "span", "backimage", "backfit", "backdim", "blur", "glow", "text.shadow", "transition", "from", "icon", "icon.color", "icon.side", "arrow", "shape", "spot", "spot.at", "ring", "status", "badge", "thick", "track", "overflow", "animate", "animate.time", "animate.delay", "corner.style", "motion", "knob", "mark", "shine", "knob.size", "knob.color", "mark.color", "flat", "flow", "gap", "justify", "align.items", "align.self", "grow", "shrink", "basis", "cols", "rows", "span.rows", "corner.top", "corner.right", "corner.bottom", "corner.left", "corner.line", "mask", "mask.fit", "blend", "filter", "inset", "left", "top", "right", "bottom"]
         if w == k
             return true
     return false
@@ -490,9 +678,85 @@ func canon(key: text, val: text) gives k: text, v: text
         v = url_of(v)
     else if k == "background-size" or k == "back.fit" or k == "object-fit"
         k = "backfit"
-    else if k == "backdrop-filter" or k == "filter" or k == "back.blur"
+    else if k == "backdrop-filter" or k == "back.blur"
         k = "blur"
         v = no_fn(v)
+    else if k == "filter"
+        // filter: blur(8px) — размытие под вещью (как раньше); brightness(1.2) saturate(0.5) ... — фильтры вещи
+        if starts_with(lower(trim(v)), "blur(") and len(words_top(v)) == 1
+            k = "blur"
+            v = no_fn(v)
+    else if k == "display"
+        // display: flex / grid / block / none
+        lv = lower(trim(v))
+        if lv == "none"
+            k = "visible"
+            v = "no"
+        else if lv == "flex" or lv == "inline-flex"
+            k = "flow"
+            v = "row"
+        else if lv == "grid" or lv == "inline-grid"
+            k = "flow"
+            v = "grid"
+        else
+            k = "flow"
+            v = "column"
+    else if k == "flex-direction" or k == "direction"
+        k = "flow"
+        if starts_with(lower(v), "row")
+            v = "row"
+        else
+            v = "column"
+    else if k == "flex-wrap"
+        k = "flow"
+        if lower(trim(v)) == "nowrap"
+            v = "row"
+        else
+            v = "wrap"
+    else if k == "justify-content"
+        k = "justify"
+        v = no_flex(v)
+    else if k == "align-items" or k == "align.content"
+        k = "align.items"
+        v = no_flex(v)
+    else if k == "align-self"
+        k = "align.self"
+        v = no_flex(v)
+    else if k == "flex-grow"
+        k = "grow"
+    else if k == "flex-shrink"
+        k = "shrink"
+    else if k == "flex-basis"
+        k = "basis"
+    else if k == "flex"
+        // flex: 1 → grow 1
+        k = "grow"
+        v = split_words(v)[0]
+    else if k == "grid-template-columns"
+        k = "cols"
+        v = grid_cols(v)
+    else if k == "grid-template-rows"
+        k = "rows"
+        v = grid_cols(v)
+    else if k == "grid-column"
+        k = "span"
+        lv = lower(v)
+        if find(lv, "span") >= 0
+            v = trim(cut(lv, find(lv, "span") + 4, len(lv) - 1))
+        else if find(lv, "1 / -1") >= 0
+            v = "all"
+    else if k == "column-gap" or k == "row-gap" or k == "grid-gap"
+        k = "gap"
+    else if k == "border"
+        k = "corner.line"
+    else if k == "border-top" or k == "border-right" or k == "border-bottom" or k == "border-left"
+        k = "corner." + cut(k, 7, len(k) - 1)
+    else if k == "mix-blend-mode"
+        k = "blend"
+    else if k == "mask-image" or k == "-webkit-mask-image"
+        k = "mask"
+    else if k == "mask-size"
+        k = "mask.fit"
     else if k == "back.dim"
         k = "backdim"
     else if k == "text-shadow"
@@ -523,13 +787,53 @@ func canon(key: text, val: text) gives k: text, v: text
             v = "no"
         else
             v = "yes"
-    else if k == "display" or k == "visibility"
+    else if k == "visibility"
         k = "visible"
         if v == "none" or v == "hidden"
             v = "no"
         else
             v = "yes"
     k = hov + k
+
+// flex-start → start, space-between → between
+func no_flex(v: text)
+    t = lower(trim(v))
+    if starts_with(t, "flex-")
+        t = cut(t, 5, len(t) - 1)
+    if starts_with(t, "space-")
+        t = cut(t, 6, len(t) - 1)
+    return t
+
+// repeat(3, 1fr) → 3; 1fr 2fr 200px → * 2* 200; repeat(auto-fill, minmax(160px, 1fr)) → fill 160
+func grid_cols(v: text)
+    t = lower(trim(v))
+    if starts_with(t, "repeat(")
+        inner = cut(t, 7, len(t) - 2)
+        ps = split_top(inner)
+        if len(ps) >= 2
+            a = trim(ps[0])
+            if a == "auto-fill" or a == "auto-fit"
+                q = trim(ps[1])
+                if starts_with(q, "minmax(")
+                    q = trim(split_top(cut(q, 7, len(q) - 2))[0])
+                return "fill " + no_px(q)
+            return a
+    res = ""
+    each w in words_top(t)
+        q = w
+        if ends_with(q, "fr")
+            n = cut(q, 0, len(q) - 3)
+            q = "*"
+            if n != "1" and n != ""
+                q = n + "*"
+        else if starts_with(q, "minmax(")
+            q = no_px(trim(split_top(cut(q, 7, len(q) - 2))[0])) + "+"
+        else
+            q = no_px(q)
+        if res != ""
+            res += " "
+        res += q
+    return res
 
 // приставки свойства: below.600. (узкое окно) и состояние hover. / active. / focus. (можно с двоеточием, как в CSS)
 // below.600.hover.color → pre = "below.600.hover.", k = "color"
@@ -682,7 +986,9 @@ func cells(it: TbsItem, w: text)
     it.r1 = max(0, max(ra, rb))
 
 func oops(v: TbsView, n: int, msg: text)
-    where = v.path
+    where = v.file_now
+    if where == ""
+        where = v.path
     if where == ""
         where = "tbs"
     v.errors.add(where + ", строка " + (n + 1) + ": " + msg)
@@ -763,6 +1069,16 @@ func screen_body(u: Ui, v: TbsView, name: text)
         ui.txt(u, bx + ui.px(u, 12), by + ui.px(u, 12), "в .tbs нет экрана " + name, u.red)
         return
     s = v.screens[si]
+    v.cs = si
+    if s.iso
+        // на экране есть вещь с blend: весь экран — одним слоем, чтобы смешивание видело фон
+        group_begin_in(bx, by, bw, bh, 255)
+        screen_inner(u, v, s, bx, by, bw, bh)
+        group_end()
+        return
+    screen_inner(u, v, s, bx, by, bw, bh)
+
+func screen_inner(u: Ui, v: TbsView, s: TbsScreen, bx: int, by: int, bw: int, bh: int)
     v.wpt = round(bw / u.k)
     s.bx = bx
     s.by = by
@@ -810,18 +1126,18 @@ func screen_body(u: Ui, v: TbsView, name: text)
         hi = max(hi, L)
     count L from lo to hi
         each it in s.items
-            if it.kind == "card" and num(v, it, "layer", 0) == L and not hidden_here(v, it, false)
+            if it.kind == "card" and it.up == 0 and num(v, it, "layer", 0) == L and not hidden_here(v, it, false)
                 x, y, w, h = place(u, v, xs, ys, it, bx, by, bw, bh)
                 draw_any(u, v, it, x, y, w, h)
         // вещи внутри карточки отходят от её краёв
         inset = ui.px(u, 16)
         each it in s.items
-            if it.kind != "card" and num(v, it, "layer", 0) == L and not hidden_here(v, it, false)
+            if it.kind != "card" and it.up == 0 and num(v, it, "layer", 0) == L and not hidden_here(v, it, false)
                 x, y, w, h = place(u, v, xs, ys, it, bx, by, bw, bh)
                 box = -1
                 count ci from 0 to len(s.items) - 1
                     c = s.items[ci]
-                    if c.kind == "card" and it.mode != "xy" and c.mode != "xy" and it.c0 >= c.c0 and it.c1 <= c.c1 and it.r0 >= c.r0 and it.r1 <= c.r1
+                    if c.kind == "card" and c.up == 0 and it.mode != "xy" and c.mode != "xy" and it.c0 >= c.c0 and it.c1 <= c.c1 and it.r0 >= c.r0 and it.r1 <= c.r1
                         box = ci
                         cin = num(v, c, "padding", 16)
                         inset = ui.px(u, cin)
@@ -845,7 +1161,7 @@ func card_around(v: TbsView, s: TbsScreen, x: int, y: int, w: int, h: int, L: in
     area = 0
     count ci from 0 to len(s.items) - 1
         c = s.items[ci]
-        if c.kind == "card" and c.kw > 0 and num(v, c, "layer", 0) <= L and x >= c.kx and y >= c.ky and x + w <= c.kx + c.kw and y + h <= c.ky + c.kh
+        if c.kind == "card" and c.up == 0 and c.kw > 0 and num(v, c, "layer", 0) <= L and x >= c.kx and y >= c.ky and x + w <= c.kx + c.kw and y + h <= c.ky + c.kh
             if best < 0 or c.kw * c.kh < area
                 best = ci
                 area = c.kw * c.kh
@@ -866,7 +1182,8 @@ func draw_in(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int, box
     v.inh = false
     clip_end()
 
-// общее для всех вещей: видна ли, margin, min/max размеры, наведение (hover.*), тень, курсор, подсказка
+// общее для всех вещей: видна ли, margin, min/max размеры, наведение (hover.*), тень, курсор, подсказка,
+// слои before/after, рамки по сторонам, вещи внутри, маска, фильтры, смешивание
 func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int)
     v.hov = false
     v.act = false
@@ -925,21 +1242,49 @@ func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int
         return
     x += adx
     y += ady
-    if aop < 255
-        group_begin(aop)
+    it.ex = x
+    it.ey = y
+    it.ew = w
+    it.eh = h
+    // эффекты слоем (как в CSS): mask, filter, mix-blend-mode, а ещё прозрачность при появлении.
+    // Вещь со всем, что внутри, рисуется в отдельный слой, и слой ложится на экран целиком
+    msk = prop(v, it, "mask")
+    flt = prop(v, it, "filter")
+    bld = lower(prop(v, it, "blend"))
+    if bld == "normal"
+        bld = ""
+    grp = aop < 255 or msk != "" or flt != "" or bld != "" or it.iso
+    if grp
+        room = ui.px(u, 64)          // тень и свечение выходят за край — слой чуть больше вещи
+        group_begin_in(x - room, y - room, w + 2 * room, h + 2 * room, aop)
+        if bld != ""
+            group_blend(bld)
+        each f in words_top(flt)
+            fn, amt = filter_of(f)
+            if fn != ""
+                group_filter(fn, amt)
+    hv = v.hov
+    ac = v.act
+    fc = v.foc
     if v.hov and prop(v, it, "cursor") != ""
         ui.cursor(u, prop(v, it, "cursor"))
     if prop(v, it, "tip") != ""
         ui.tip_at(u, x, y, w, h, prop(v, it, "tip"))
+    // коробку с именем (и свой вид) можно нажать, как кнопку: view.pressed(v, "имя")
+    if it.id != "" and (it.kind == "box" or it.kname != "")
+        tap(v, it.id, v.hov and u.press)
+    // ::before — слой под вещью
+    draw_side(u, v, it, x, y, w, h, "before")
+    v.hov = hv
+    v.act = ac
+    v.foc = fc
     sh = prop(v, it, "shadow")
     if sh == "" and it.kind == "card" and not u.glass
         sh = "small"
     gl = prop(v, it, "glow")
     if gl != "" and gl != "none" and gl != "no"
         // цветное свечение вокруг: glow: accent (или любой цвет)
-        r = ui.px(u, num(v, it, "corner.radius", 10))
-        if it.kind == "card"
-            r = ui.px(u, num(v, it, "corner.radius", 14))
+        r = fx_radius(u, v, it)
         gc = color(u, gl, u.accent)
         if gl == "yes"
             gc = u.accent
@@ -958,80 +1303,1178 @@ func draw_any(u: Ui, v: TbsView, it: TbsItem, x0: int, y0: int, w0: int, h0: int
             depth = 4
         else if is_number(sh)
             depth = to_int(sh) or 1
-        r = ui.px(u, num(v, it, "corner.radius", 10))
-        if it.kind == "card"
-            r = ui.px(u, num(v, it, "corner.radius", 14))
-        ui.shadow_under(u, x, y, w, h, r, depth)
+        ui.shadow_under(u, x, y, w, h, fx_radius(u, v, it), depth)
     // blur: то, что под вещью, размывается (матовое стекло, как backdrop-filter в CSS)
     bl = num(v, it, "blur", 0)
-    if it.kind == "card" and (is_gradient(prop(v, it, "backcolor")) or alpha_of_c(color(u, prop(v, it, "backcolor"), u.panel)) >= 255)
+    if is_boxy(it) and (is_paint(prop(v, it, "backcolor")) or alpha_of_c(color(u, prop(v, it, "backcolor"), box_fill(u, it))) >= 255)
         bl = 0               // сплошная заливка всё равно закроет размытое
     if bl > 0
         bx2, by2, bw2, bh2 = body_rect(u, it, x, y, w, h)
         // размываем только внутри скругления: иначе по углам видны квадраты размытого фона
-        br = ui.px(u, num(v, it, "corner.radius", 10))
-        if it.kind == "card"
-            br = ui.px(u, num(v, it, "corner.radius", 14))
+        br = fx_radius(u, v, it)
         if br > 0
             clip_round(bx2, by2, bw2, bh2, br)
         blur_rect(bx2, by2, bw2, bh2, ui.px(u, bl))
         if br > 0
             clip_end()
-    if it.kind == "card"
-        r = ui.px(u, num(v, it, "corner.radius", 14))
-        op = pct(prop(v, it, "opacity"), 100)
-        spec = hover_spec(u, v, it, "backcolor")
-        bw = ui.px(u, num(v, it, "corner.width", 1))
-        border = alpha_mul(hover_color(u, v, it, "corner.color", u.line), op)
-        if is_gradient(spec)
-            if bw > 0
-                ui.rbox(u, x, y, w, h, r, border)
-            gradient(u, x + bw, y + bw, w - 2 * bw, h - 2 * bw, max(0, r - bw), spec, op)
-        else
-            fill = alpha_mul(color(u, spec, u.panel), op)
-            cs = prop(v, it, "corner.style")
-            if (cs == "dashed" or cs == "dotted") and bw > 0
-                ui.rbox(u, x, y, w, h, r, fill)
-                dashes(x, y, w, h, r, bw, border, cs == "dotted")
-            else if alpha_of_c(fill) < 255
-                // полупрозрачная карточка: заливка отдельно, рамка тонким кольцом поверх
-                ui.rbox(u, x, y, w, h, r, fill)
-                if bw > 0
-                    ring(x, y, w, h, r, bw, border)
-            else
-                frame(u, x, y, w, h, r, bw, fill, border)
-        it.kx = x
-        it.ky = y
-        it.kw = w
-        it.kh = h
-        it.kr = r
-        // всё, что дальше внутри карточки, обрезано её скруглёнными краями (clip_round)
-        clip_round(x, y, w, h, r)
-        if prop(v, it, "backimage") != ""
-            fit = prop(v, it, "backfit")
-            if fit == ""
-                fit = "cover"
-            pic(u, v, prop(v, it, "backimage"), x, y, w, h, fit, 0)
-        if prop(v, it, "backdim") != ""
-            ui.rbox(u, x, y, w, h, r, rgba(0, 0, 0, pct(prop(v, it, "backdim"), 0) * 255 / 100))
-        if yes(prop(v, it, "shine"))
-            shine_edge(u, x, y, w, h, r)
-        // spot: мягкое пятно света внутри карточки (как radial-gradient), spot.at: top right / bottom left ...
-        if prop(v, it, "spot") != ""
-            at = prop(v, it, "spot.at")
-            if at == ""
-                at = "top right"
-            ui.light_spot(x, y, w, h, at, color(u, prop(v, it, "spot"), u.accent))
-        clip_end()
+    if is_boxy(it)
+        paint_box(u, v, it, x, y, w, h)
     else
         if prop(v, it, "backimage") != ""
             pic(u, v, prop(v, it, "backimage"), x, y, w, h, prop(v, it, "backfit"), 0)
         draw_item(u, v, it, x, y, w, h)
-    if aop < 255
+    v.hov = hv
+    v.act = ac
+    v.foc = fc
+    // рамки по сторонам: corner.top: 2 #fff (как border-top), у любой вещи
+    edges(u, v, it, x, y, w, h)
+    // вещи внутри: столбиком, в ряд, сеткой (flow), как div в div
+    if len(it.kids) > 0
+        draw_kids(u, v, it, x, y, w, h)
+        v.hov = hv
+        v.act = ac
+        v.foc = fc
+    // ::after — слой поверх вещи
+    draw_side(u, v, it, x, y, w, h, "after")
+    if msk != ""
+        // маска: что нарисовано дальше — где вещь видна (непрозрачное — видно, прозрачное — нет)
+        group_mask()
+        draw_mask(u, v, it, x, y, w, h, msk)
+    if grp
         group_end()
     v.hov = false
     v.act = false
     v.foc = false
+
+// фон рисует общая коробка: card, box, before, after
+func is_boxy(it: TbsItem)
+    k = it.kind
+    return k == "card" or k == "box" or k == "before" or k == "after"
+
+// заливка коробки по умолчанию: у card — цвет панели, у box — прозрачно (как div)
+func box_fill(u: Ui, it: TbsItem)
+    if it.kind == "card"
+        return u.panel
+    return rgba(0, 0, 0, 0)
+
+// скругление для свечения, тени и размытия под вещью: как написано (у card 14, у box 0, у других 10)
+func fx_radius(u: Ui, v: TbsView, it: TbsItem)
+    d = 10
+    if it.kind == "card"
+        d = 14
+    else if it.kind == "box" or it.kind == "before" or it.kind == "after"
+        d = 0
+    return ui.px(u, num(v, it, "corner.radius", d))
+
+// скругление вещи в настоящих точках (у card по умолчанию 14, у box 0, у других 10)
+func radius_of(u: Ui, v: TbsView, it: TbsItem)
+    d = 10
+    if it.kind == "card"
+        d = 14
+    else if it.kind == "box" or it.kind == "before" or it.kind == "after"
+        d = 0
+    if prop(v, it, "shape") == "circle" or prop(v, it, "shape") == "pill"
+        return ui.px(u, 100000)
+    return ui.px(u, num(v, it, "corner.radius", d))
+
+// фон и рамка коробки: цвет, градиент, несколько слоёв фона через запятую, картинка, затемнение, пунктир, свет
+func paint_box(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
+    r = min(radius_of(u, v, it), min(w, h) / 2)
+    op = pct(prop(v, it, "opacity"), 100)
+    spec = hover_spec(u, v, it, "backcolor")
+    if prop_raw(v, it, "backcolor") == "" and prop_raw(v, it, "hover.backcolor") != "" and not is_paint(spec) and it.kind != "card"
+        // фона нет, а при наведении есть: появляется из прозрачного того же цвета
+        hc = color(u, prop_raw(v, it, "hover.backcolor"), u.panel)
+        spec = hex_of(hover_color(u, v, it, "backcolor", ui.alpha_of(hc, 0)))
+    dbw = 0
+    if it.kind == "card"
+        dbw = 1
+    ln = corner_line(u, v, it)
+    if ln != ""
+        dbw = 1
+    bw = ui.px(u, num(v, it, "corner.width", dbw))
+    if bw > 0 and line_part(ln, "width") != "" and prop(v, it, "corner.width") == ""
+        bw = ui.px(u, to_int(no_px(line_part(ln, "width"))) or 1)
+    dborder = u.line
+    if it.kind != "card"
+        dborder = u.line
+    bcol = prop(v, it, "corner.color")
+    if bcol == "" and ln != ""
+        bcol = line_part(ln, "color")
+    if bcol != "" and prop(v, it, "corner.width") == "" and ln == "" and it.kind != "card"
+        bw = max(bw, ui.px(u, 1))        // написали цвет рамки — рамка есть
+    border = alpha_mul(hover_color_val(u, v, it, bcol, dborder), op)
+    cs = prop(v, it, "corner.style")
+    if cs == "" and ln != ""
+        cs = line_part(ln, "style")
+    if is_paint(spec)
+        paint_layers(u, v, x, y, w, h, r, spec, op)
+        if bw > 0
+            if cs == "dashed" or cs == "dotted"
+                dashes(x, y, w, h, r, bw, border, cs == "dotted")
+            else
+                ring(x, y, w, h, r, bw, border)
+    else
+        fill = alpha_mul(color(u, spec, box_fill(u, it)), op)
+        if spec == ""
+            fill = alpha_mul(box_fill(u, it), op)
+        if (cs == "dashed" or cs == "dotted") and bw > 0
+            if alpha_of_c(fill) > 0
+                ui.rbox(u, x, y, w, h, r, fill)
+            dashes(x, y, w, h, r, bw, border, cs == "dotted")
+        else if alpha_of_c(fill) < 255
+            // полупрозрачная коробка: заливка отдельно, рамка тонким кольцом поверх
+            if alpha_of_c(fill) > 0
+                ui.rbox(u, x, y, w, h, r, fill)
+            if bw > 0
+                ring(x, y, w, h, r, bw, border)
+        else
+            frame(u, x, y, w, h, r, bw, fill, border)
+    it.kx = x
+    it.ky = y
+    it.kw = w
+    it.kh = h
+    it.kr = r
+    // картинка, затемнение, свет — внутри скругления
+    bi = prop(v, it, "backimage")
+    sp = prop(v, it, "spot")
+    dim = prop(v, it, "backdim")
+    if bi != "" or sp != "" or dim != "" or yes(prop(v, it, "shine"))
+        clip_round(x, y, w, h, r)
+        if bi != ""
+            fit = prop(v, it, "backfit")
+            if fit == "" and is_boxy(it)
+                fit = "cover"
+            // несколько картинок через запятую: первая — сверху (как background-image в CSS)
+            ims = split_top(bi)
+            count i from 0 to len(ims) - 1
+                pic(u, v, url_of(trim(ims[len(ims) - 1 - i])), x, y, w, h, fit, 0)
+        if dim != ""
+            ui.rbox(u, x, y, w, h, r, rgba(0, 0, 0, pct(dim, 0) * 255 / 100))
+        if yes(prop(v, it, "shine"))
+            shine_edge(u, x, y, w, h, r)
+        // spot: мягкое пятно света внутри (как radial-gradient), spot.at: top right / bottom left ...
+        if sp != ""
+            at = prop(v, it, "spot.at")
+            if at == ""
+                at = "top right"
+            ui.light_spot(x, y, w, h, at, color(u, sp, u.accent))
+        clip_end()
+
+// цвет рамки с hover.* (написанный цвет name, иначе по умолчанию)
+func hover_color_val(u: Ui, v: TbsView, it: TbsItem, name: text, dflt: int)
+    if name == ""
+        return hover_color(u, v, it, "corner.color", dflt)
+    return hover_color(u, v, it, "corner.color", color(u, name, dflt))
+
+// border: 2px solid #fff (CSS) → corner.line; кусок: width, style, color
+func corner_line(u: Ui, v: TbsView, it: TbsItem)
+    ln = prop(v, it, "corner.line")
+    if ln == "none" or ln == "0"
+        return ""
+    return ln
+
+func line_part(ln: text, what: text)
+    each wd in words_top(ln)
+        q = lower(wd)
+        if what == "width" and is_number(replace(no_px(q), ".", ""))
+            return no_px(q)
+        if what == "style" and (q == "solid" or q == "dashed" or q == "dotted" or q == "none")
+            return q
+        if what == "color" and not is_number(replace(no_px(q), ".", "")) and q != "solid" and q != "dashed" and q != "dotted" and q != "none"
+            return wd
+    return ""
+
+// фон: цвет, градиент или несколько слоёв через запятую (первый — сверху)
+func is_paint(s: text)
+    t = lower(trim(s))
+    if t == ""
+        return false
+    if is_gradient(t) or starts_with(t, "radial") or starts_with(t, "url(")
+        return true
+    return len(split_top(t)) > 1
+
+// слои фона снизу вверх: gradient(...), radial(...), url(картинка), цвет
+func paint_layers(u: Ui, v: TbsView, x: int, y: int, w: int, h: int, r: int, spec: text, op: int)
+    ls = split_top(spec)
+    count i from 0 to len(ls) - 1
+        q = trim(ls[len(ls) - 1 - i])
+        lq = lower(q)
+        if is_gradient(q)
+            gradient(u, x, y, w, h, r, q, op)
+        else if starts_with(lq, "radial")
+            radial(u, v, x, y, w, h, r, q, op)
+        else if starts_with(lq, "url(")
+            clip_round(x, y, w, h, r)
+            pic(u, v, url_of(q), x, y, w, h, "cover", 0)
+            clip_end()
+        else
+            c = alpha_mul(color(u, q, rgba(0, 0, 0, 0)), op)
+            if alpha_of_c(c) > 0
+                ui.rbox(u, x, y, w, h, r, c)
+
+// radial(цвет [, цвет2]) или radial-gradient(circle at top right, цвет, transparent): мягкое пятно света
+func radial(u: Ui, v: TbsView, x: int, y: int, w: int, h: int, r: int, spec: text, op: int)
+    t = trim(spec)
+    inner = cut(t, find(t, "(") + 1, len(t) - 2)
+    at = "center"
+    c = -1
+    each p in split_top(inner)
+        q = lower(trim(p))
+        // «цвет at top left», «circle at top right» или просто цвет
+        k = find(q, " at ")
+        if starts_with(q, "at ")
+            k = 0
+        if k >= 0
+            at = trim(cut(q, k + 3, len(q) - 1))
+            if starts_with(q, "at ")
+                at = trim(cut(q, 3, len(q) - 1))
+            q = trim(cut(q, 0, max(0, k - 1)))
+            if k == 0
+                q = ""
+        if q == "" or starts_with(q, "circle") or starts_with(q, "ellipse")
+            skip
+        if c == -1
+            c = color(u, q, -1)
+    if c == -1 or w <= 0 or h <= 0
+        return
+    img = radial_img(v, alpha_mul(c, op), at, w, h)
+    if img < 0
+        return
+    if r > 0
+        clip_round(x, y, w, h, r)
+    draw_image_alpha(img, x, y)
+    if r > 0
+        clip_end()
+
+// пятно света картинкой: считается один раз маленьким (128 точек) и плавно растягивается под место —
+// без колец и полос. Центр — at (top left, center, bottom right ...), край — дальний угол, как в CSS
+func radial_img(v: TbsView, c: int, at: text, w: int, h: int)
+    key = "radial|" + c + "|" + at + "|" + w + "x" + h
+    if v.imgs.has(key)
+        return v.imgs[key]
+    base = "radial|" + c + "|" + at
+    small = -1
+    sw = 128
+    sh = max(8, min(256, 128 * h / max(1, w)))
+    if v.imgs.has(base)
+        small = v.imgs[base]
+    else
+        small = image_new(sw, sh) else err
+            return -1
+        fx = 0.5
+        fy = 0.5
+        if find(at, "left") >= 0
+            fx = 0.0
+        if find(at, "right") >= 0
+            fx = 1.0
+        if find(at, "top") >= 0
+            fy = 0.0
+        if find(at, "bottom") >= 0
+            fy = 1.0
+        // дальний угол — край пятна (доли места: эллипс по форме места)
+        rx = max(fx, 1.0 - fx)
+        ry = max(fy, 1.0 - fy)
+        rr = sqrt(rx * rx + ry * ry)
+        a0 = alpha_of_c(c)
+        cr = bit_and(shift_right(c, 16), 255)
+        cg = bit_and(shift_right(c, 8), 255)
+        cb = bit_and(c, 255)
+        draw_into(small)
+        count j from 0 to sh - 1
+            count i from 0 to sw - 1
+                dx = (i + 0.5) / sw - fx
+                dy = (j + 0.5) / sh - fy
+                d = min(1.0, sqrt(dx * dx + dy * dy) / rr)
+                t = 1.0 - d
+                a = round(a0 * t * t * (3.0 - 2.0 * t))
+                if a > 0
+                    draw_rect(i, j, 1, 1, rgba(cr, cg, cb, a))
+        draw_into(-1)
+        v.imgs[base] = small
+    big = image_scaled(small, w, h) else err
+        return -1
+    v.imgs[key] = big
+    return big
+
+// рамки по сторонам (corner.top, corner.right, corner.bottom, corner.left — как border-top ...):
+// «2 #fff», «1px dashed rgba(...)» или «none». Углы — по скруглению вещи
+func edges(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
+    if not (has_p(v, it, "corner.top") or has_p(v, it, "corner.right") or has_p(v, it, "corner.bottom") or has_p(v, it, "corner.left"))
+        return
+    r = min(radius_of(u, v, it), min(w, h) / 2)
+    op = pct(prop(v, it, "opacity"), 100)
+    if r > 0
+        clip_round(x, y, w, h, r)
+    each side in ["top", "right", "bottom", "left"]
+        ln = prop(v, it, "corner." + side)
+        if ln == "" or ln == "none" or ln == "0"
+            skip
+        bw = ui.px(u, to_int(line_part(ln, "width")) or 1)
+        c = alpha_mul(color(u, line_part(ln, "color"), u.line), op)
+        st = line_part(ln, "style")
+        if side == "top"
+            edge_line(x, y, w, bw, false, c, st, bw)
+        else if side == "bottom"
+            edge_line(x, y + h - bw, w, bw, false, c, st, bw)
+        else if side == "left"
+            edge_line(x, y, h, bw, true, c, st, bw)
+        else
+            edge_line(x + w - bw, y, h, bw, true, c, st, bw)
+    if r > 0
+        clip_end()
+
+func has_p(v: TbsView, it: TbsItem, key: text)
+    return prop(v, it, key) != ""
+
+// одна сторона: сплошная, пунктир или точки
+func edge_line(x: int, y: int, n: int, bw: int, down: bool, c: int, st: text, t: int)
+    if st != "dashed" and st != "dotted"
+        if down
+            draw_rect(x, y, bw, n, c)
+        else
+            draw_rect(x, y, n, bw, c)
+        return
+    L = t * 4
+    g = t * 2
+    if st == "dotted"
+        L = t
+        g = t
+    p = 0
+    repeat while p < n
+        k = min(L, n - p)
+        if down
+            draw_rect(x, y + p, bw, k, c)
+        else
+            draw_rect(x + p, y, k, bw, c)
+        p += L + g
+
+// before / after: слой во всё место вещи (inset: −6 — шире на 6 точек со всех сторон; (x, y, w, h) — точки от вещи)
+func draw_side(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int, side: text)
+    if len(it.kids) == 0
+        return
+    s = v.screens[v.cs]
+    each k in it.kids
+        c = s.items[k]
+        if c.kind != side
+            skip
+        cx = x
+        cy = y
+        cw = w
+        ch = h
+        if c.mode == "xy"
+            cx, cy, cw, ch = place(u, v, no_ints(), no_ints(), c, x, y, w, h)
+        else if is_abs(v, c)
+            cx, cy, cw, ch = abs_rect(u, v, s, c, x, y, w, h, true)
+        ins = prop(v, c, "inset")
+        if ins != ""
+            ps = split_words(ins)
+            t = len_px(u, ps[0], h)
+            rr = t
+            bb = t
+            ll = t
+            if len(ps) >= 2
+                rr = len_px(u, ps[1], w)
+                ll = rr
+            if len(ps) >= 3
+                bb = len_px(u, ps[2], h)
+            if len(ps) >= 4
+                ll = len_px(u, ps[3], w)
+            cx += ll
+            cy += t
+            cw -= ll + rr
+            ch -= t + bb
+        draw_any(u, v, c, cx, cy, cw, ch)
+
+func no_ints() gives r: list int
+    return
+
+// left / top / right / bottom у вещи внутри вещи: стоит не в потоке, а от краёв родителя (как position: absolute)
+func is_abs(v: TbsView, c: TbsItem)
+    return has_p(v, c, "left") or has_p(v, c, "top") or has_p(v, c, "right") or has_p(v, c, "bottom")
+
+// место такой вещи: отступы от краёв (можно с минусом — выходит наружу), размер — width / height или между краями;
+// fill — без размера вещь во всё место (before / after), иначе по содержимому
+func abs_rect(u: Ui, v: TbsView, s: TbsScreen, c: TbsItem, x: int, y: int, w: int, h: int, fill: bool) gives cx: int, cy: int, cw: int, ch: int
+    ww, hh = want(u, v, s, c, w)
+    if fill and not has_p(v, c, "width")
+        ww = w
+    if fill and not has_p(v, c, "height")
+        hh = h
+    cw = ww
+    ch = hh
+    l = prop(v, c, "left")
+    r = prop(v, c, "right")
+    t = prop(v, c, "top")
+    b = prop(v, c, "bottom")
+    if l != "" and r != "" and not has_p(v, c, "width")
+        cw = w - len_px(u, l, w) - len_px(u, r, w)
+    if t != "" and b != "" and not has_p(v, c, "height")
+        ch = h - len_px(u, t, h) - len_px(u, b, h)
+    cx = x
+    if l != ""
+        cx = x + len_px(u, l, w)
+    else if r != ""
+        cx = x + w - len_px(u, r, w) - cw
+    cy = y
+    if t != ""
+        cy = y + len_px(u, t, h)
+    else if b != ""
+        cy = y + h - len_px(u, b, h) - ch
+
+// маска: gradient(...) — прозрачность по градиенту (to bottom, black, transparent — исчезает книзу),
+// circle / pill / round — фигура, картинка .png / .svg — по её прозрачности, text: ... — по буквам
+func draw_mask(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int, spec: text)
+    t = lower(trim(spec))
+    r = min(radius_of(u, v, it), min(w, h) / 2)
+    if is_paint(spec)
+        paint_layers(u, v, x, y, w, h, r, spec, 100)
+    else if t == "circle" or t == "round" or t == "pill"
+        rr = min(w, h) / 2
+        if t == "circle"
+            d = min(w, h)
+            ui.rbox(u, x + (w - d) / 2, y + (h - d) / 2, d, d, d / 2, rgb(0, 0, 0))
+        else
+            ui.rbox(u, x, y, w, h, rr, rgb(0, 0, 0))
+    else if t == "box" or t == "none"
+        ui.rbox(u, x, y, w, h, r, rgb(0, 0, 0))
+    else
+        fit = prop(v, it, "mask.fit")
+        if fit == ""
+            fit = "fill"
+        pic(u, v, url_of(spec), x, y, w, h, fit, 0)
+
+// filter: brightness(1.2) — одно слово фильтра → имя и сила (как в CSS: 1 — как было)
+func filter_of(f: text) gives name: text, amt: dec
+    t = lower(trim(f))
+    a = find(t, "(")
+    name = ""
+    amt = 1.0
+    if a <= 0 or not ends_with(t, ")")
+        return
+    name = cut(t, 0, a - 1)
+    q = trim(cut(t, a + 1, len(t) - 2))
+    if q == ""
+        q = "1"
+    if name == "hue-rotate" or name == "hue"
+        name = "hue"
+        amt = to_dec(replace(replace(q, "deg", ""), "turn", "")) or 0.0
+        if ends_with(q, "turn")
+            amt = amt * 360.0
+        return
+    if name == "blur" or name == "drop-shadow"
+        name = ""                    // blur — это свойство blur, тень — shadow
+        return
+    if ends_with(q, "%")
+        amt = (to_dec(cut(q, 0, len(q) - 2)) or 100.0) / 100.0
+    else
+        amt = to_dec(q) or 1.0
+
+// ---------- вещи внутри вещи: flow (как flex и grid в CSS) ----------
+
+// нарисовать вещи внутри it: отступ padding, обрезка по краям (overflow), прокрутка (overflow: scroll)
+func draw_kids(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
+    s = v.screens[v.cs]
+    pt, pr, pb, pl = pads(u, v, it, w, h)
+    ix = x + pl
+    iy = y + pt
+    iw = w - pl - pr
+    ih = h - pt - pb
+    if iw <= 0 or ih <= 0
+        return
+    ov = prop(v, it, "overflow")
+    scroll = ov == "scroll" or ov == "auto"
+    cut_off = scroll or ov == "hidden" or ov == "clip" or (it.kind == "card" and ov != "visible")
+    rs, ks, ext = layout(u, v, s, it, ix, iy, iw, ih)
+    off = 0
+    most = 0
+    row = is_row(v, it)
+    key = "box|" + it.line + "|" + it.id + "|" + it.host
+    if scroll
+        room = ih
+        if row
+            room = iw
+        most = max(0, ext - room)
+        if v.scroll.has(key)
+            off = v.scroll[key]
+        if most > 0 and u.wheel != 0 and ui.free(u) and ui.inside(u, x, y, w, h)
+            off = off - u.wheel * ui.px(u, 40)
+            u.wheel = 0          // колёсико досталось этой коробке
+        off = max(0, min(most, off))
+        v.scroll[key] = off
+    if cut_off
+        clip_round(x, y, w, h, min(radius_of(u, v, it), min(w, h) / 2))
+    count i from 0 to len(ks) - 1
+        c = s.items[ks[i]]
+        kx = rs[i * 4]
+        ky = rs[i * 4 + 1]
+        if scroll and c.mode != "xy"
+            if row
+                kx -= off
+            else
+                ky -= off
+        draw_any(u, v, c, kx, ky, rs[i * 4 + 2], rs[i * 4 + 3])
+    if cut_off
+        clip_end()
+    if most > 0
+        // тонкая полоска: где мы сейчас
+        if row
+            tw = max(ui.px(u, 30), iw * iw / max(1, ext))
+            tx = x + (w - tw) * off / max(1, most)
+            ui.rbox(u, tx, y + h - ui.px(u, 6), tw, ui.px(u, 4), ui.px(u, 2), u.line)
+        else
+            th = max(ui.px(u, 30), ih * ih / max(1, ext))
+            ty = y + (h - th) * off / max(1, most)
+            ui.rbox(u, x + w - ui.px(u, 6), ty, ui.px(u, 4), th, ui.px(u, 2), u.line)
+
+// padding: 8 / 8 16 / 8 16 4 / 8 16 4 2 (как в CSS: сверху, справа, снизу, слева)
+func pads(u: Ui, v: TbsView, it: TbsItem, w: int, h: int) gives t: int, r: int, b: int, l: int
+    d = 0
+    if it.kind == "card"
+        d = 16
+        if v.glass
+            d = 24
+    p = prop(v, it, "padding")
+    if p == ""
+        t = ui.px(u, d)
+        r = t
+        b = t
+        l = t
+        return
+    ps = split_words(p)
+    t = len_px(u, ps[0], h)
+    r = t
+    b = t
+    l = t
+    if len(ps) >= 2
+        r = len_px(u, ps[1], w)
+        l = r
+    if len(ps) >= 3
+        b = len_px(u, ps[2], h)
+    if len(ps) >= 4
+        l = len_px(u, ps[3], w)
+
+// flow: column (так по умолчанию — сверху вниз), row (в ряд), wrap (в ряд с переносом), grid (сетка), stack (друг на друге)
+func flow_of(v: TbsView, it: TbsItem)
+    f = lower(prop(v, it, "flow"))
+    if f == "" or f == "column" or f == "col" or f == "down" or f == "block"
+        return "column"
+    if f == "row" or f == "across" or f == "flex" or f == "inline"
+        return "row"
+    if f == "wrap" or f == "row wrap"
+        return "wrap"
+    if f == "grid" or f == "stack"
+        return f
+    return "column"
+
+func is_row(v: TbsView, it: TbsItem)
+    f = flow_of(v, it)
+    return f == "row" or f == "wrap"
+
+// gap: 12 или 12 8 (между строками, между столбцами)
+func gaps(u: Ui, v: TbsView, it: TbsItem, w: int, h: int) gives gy: int, gx: int
+    g = prop(v, it, "gap")
+    if g == ""
+        gy = 0
+        gx = 0
+        return
+    ps = split_words(g)
+    gy = len_px(u, ps[0], h)
+    gx = gy
+    if len(ps) >= 2
+        gx = len_px(u, ps[1], w)
+
+// где каждая вещь внутри it: rs — x, y, w, h по очереди, ks — номера вещей, ext — длина всего (для прокрутки)
+func layout(u: Ui, v: TbsView, s: TbsScreen, it: TbsItem, ix: int, iy: int, iw: int, ih: int) gives rs: list int, ks: list int, ext: int
+    ext = 0
+    mode = flow_of(v, it)
+    gy, gx = gaps(u, v, it, iw, ih)
+    flowk = list int
+    each k in it.kids
+        c = s.items[k]
+        if c.kind == "before" or c.kind == "after" or prop(v, c, "visible") == "no"
+            skip
+        if c.mode == "xy" or is_abs(v, c)
+            // точки — от левого верхнего угла родителя; left / top / right / bottom — как position: absolute
+            x = 0
+            y = 0
+            w = 0
+            h = 0
+            if c.mode == "xy"
+                x, y, w, h = place(u, v, no_ints(), no_ints(), c, ix, iy, iw, ih)
+            else
+                x, y, w, h = abs_rect(u, v, s, c, ix, iy, iw, ih, false)
+            ks.add(k)
+            rs.add(x)
+            rs.add(y)
+            rs.add(w)
+            rs.add(h)
+        else
+            flowk.add(k)
+    if len(flowk) == 0
+        return
+    // порядок: order, при равных — как в файле
+    count a from 1 to len(flowk) - 1
+        b = a
+        repeat while b > 0 and num(v, s.items[flowk[b - 1]], "order", 0) > num(v, s.items[flowk[b]], "order", 0)
+            t = flowk[b]
+            flowk[b] = flowk[b - 1]
+            flowk[b - 1] = t
+            b -= 1
+    if mode == "grid"
+        ext = grid_layout(u, v, s, it, flowk, ix, iy, iw, ih, gy, gx, rs, ks)
+        return
+    if mode == "stack"
+        each k in flowk
+            c = s.items[k]
+            ww, hh = want(u, v, s, c, iw)
+            x, w = cross_place(v, it, c, ix, iw, ww, "align.items", true)
+            y, h = cross_place(v, it, c, iy, ih, hh, "justify", true)
+            ks.add(k)
+            rs.add(x)
+            rs.add(y)
+            rs.add(w)
+            rs.add(h)
+            ext = max(ext, hh)
+        return
+    row = mode != "column"
+    wrap = mode == "wrap"
+    M = ih
+    C = iw
+    gm = gy
+    gc = gx
+    if row
+        M = iw
+        C = ih
+        gm = gx
+        gc = gy
+    // размер каждой вещи по главной оси (basis) и поперёк, рост (grow) и сжатие (shrink)
+    bas = list int
+    crs = list int
+    grs = list int
+    shr = list int
+    each k in flowk
+        c = s.items[k]
+        ww, hh = want(u, v, s, c, C)
+        if not row
+            // в столбике ширина — вся (stretch), высота по этой ширине
+            cw = ww
+            if self_align(v, it, c) == "stretch" and not has_p(v, c, "width")
+                cw = C
+            ww2, hh = want(u, v, s, c, cw)
+        b = hh
+        cr = ww
+        if row
+            b = ww
+            cr = hh
+        bs = prop(v, c, "basis")
+        if bs != "" and bs != "auto"
+            b = len_px(u, bs, M)
+        bas.add(b)
+        crs.add(cr)
+        grs.add(gnum(prop(v, c, "grow"), 0))
+        shr.add(gnum(prop(v, c, "shrink"), 1000))
+    // строки (wrap): сколько влезает по главной оси
+    starts = list int
+    starts.add(0)
+    if wrap
+        run = 0
+        count i from 0 to len(flowk) - 1
+            if i > starts[len(starts) - 1] and run + gm + bas[i] > M
+                starts.add(i)
+                run = bas[i]
+            else if i == starts[len(starts) - 1]
+                run = bas[i]
+            else
+                run += gm + bas[i]
+    starts.add(len(flowk))
+    cpos = 0                     // где строка поперёк
+    count li from 0 to len(starts) - 2
+        a0 = starts[li]
+        a1 = starts[li + 1] - 1
+        n = a1 - a0 + 1
+        sum = gm * (n - 1)
+        gsum = 0
+        ssum = 0
+        lc = 0
+        count i from a0 to a1
+            sum += bas[i]
+            gsum += grs[i]
+            ssum += shr[i] * bas[i] / 1000
+            lc = max(lc, crs[i])
+        if not wrap
+            lc = C               // одна строка: поперёк — всё место
+        free = M - sum
+        sizes = list int
+        count i from a0 to a1
+            sz = bas[i]
+            if free > 0 and gsum > 0
+                sz += free * grs[i] / gsum
+            else if free < 0 and ssum > 0
+                sz = max(0, sz + free * (shr[i] * bas[i] / 1000) / ssum)
+            sizes.add(sz)
+        used = gm * (n - 1)
+        each q in sizes
+            used += q
+        left = max(0, M - used)
+        jf = lower(prop(v, it, "justify"))
+        p = 0
+        step = gm
+        if left > 0 and (gsum == 0 or free < 0)
+            if jf == "center"
+                p = left / 2
+            else if jf == "end" or jf == "right" or jf == "bottom" or jf == "flex-end"
+                p = left
+            else if (jf == "between" or jf == "space-between") and n > 1
+                step = gm + left / (n - 1)
+            else if jf == "around" or jf == "space-around"
+                step = gm + left / n
+                p = left / n / 2
+            else if jf == "evenly" or jf == "space-evenly"
+                step = gm + left / (n + 1)
+                p = left / (n + 1)
+        count i from a0 to a1
+            c = s.items[flowk[i]]
+            mz = sizes[i - a0]
+            co, cz = cross_place(v, it, c, cpos, lc, crs[i], "align.items", false)
+            if row
+                rs.add(ix + p)
+                rs.add(iy + co)
+                rs.add(mz)
+                rs.add(cz)
+            else
+                rs.add(ix + co)
+                rs.add(iy + p)
+                rs.add(cz)
+                rs.add(mz)
+            ks.add(flowk[i])
+            p += mz + step
+        ext = max(ext, p - step)
+        cpos += lc + gc
+    if wrap
+        ext = cpos - gc          // ряды с переносом листаются вниз
+
+// grow: 1 → 1000 (тысячные, чтобы 0.5 тоже работало); пусто — dflt
+func gnum(s: text, dflt: int)
+    t = trim(s)
+    if t == ""
+        return dflt
+    d = to_dec(t) else e
+        return dflt
+    return round(d * 1000)
+
+// как вещь стоит поперёк: align.self у вещи, иначе align.items у родителя (stretch — на всё место, по умолчанию)
+func self_align(v: TbsView, it: TbsItem, c: TbsItem)
+    a = lower(prop(v, c, "align.self"))
+    if a == "" or a == "auto"
+        a = lower(prop(v, it, "align.items"))
+    if a == "" or a == "normal"
+        a = "stretch"
+    return a
+
+// место поперёк: начало и длина. stack: key — по какой оси (align.items по ширине, justify по высоте)
+func cross_place(v: TbsView, it: TbsItem, c: TbsItem, start: int, room: int, want_len: int, key: text, stack: bool) gives at: int, n: int
+    a = ""
+    if stack
+        a = lower(prop(v, it, key))
+        if key == "align.items" and prop(v, c, "align.self") != ""
+            a = lower(prop(v, c, "align.self"))
+        if a == ""
+            a = "stretch"
+    else
+        a = self_align(v, it, c)
+    n = min(room, want_len)
+    at = start
+    if a == "stretch"
+        has_size = (key == "align.items" and has_p(v, c, "width")) or (key == "justify" and has_p(v, c, "height"))
+        if not has_size
+            n = room
+            return
+    if a == "center" or a == "middle"
+        at = start + (room - n) / 2
+    else if a == "end" or a == "right" or a == "bottom" or a == "flex-end"
+        at = start + room - n
+
+// сетка внутри вещи: cols: 3 / * 2* 200 / fill 160, rows (по умолчанию auto — по самой высокой),
+// вещь занимает span: 2 столбца (span: all — весь ряд) или стоит в клетках (A1:B2) этой сетки
+func grid_layout(u: Ui, v: TbsView, s: TbsScreen, it: TbsItem, ks0: list int, ix: int, iy: int, iw: int, ih: int, gy: int, gx: int, rs: list int, ks: list int)
+    cs = split_words(prop(v, it, "cols"))
+    sizes = list text
+    n = 1
+    if len(cs) == 1 and is_number(cs[0])
+        n = max(1, to_int(cs[0]) or 1)
+    else if len(cs) >= 2 and cs[0] == "fill"
+        cw = len_px(u, cs[1], iw)
+        n = max(1, (iw + gx) / max(1, cw + gx))
+    else if len(cs) > 0
+        n = len(cs)
+        each q in cs
+            sizes.add(q)
+    xs = split_line(u, ix, iw, n, sizes, gx)
+    // кто где: клетки (A1:B2) — как написано, остальные — по порядку в свободные
+    busy = list bool
+    c0s = list int
+    c1s = list int
+    r0s = list int
+    r1s = list int
+    at = 0
+    nrows = 1
+    each k in ks0
+        c = s.items[k]
+        a0 = 0
+        a1 = 0
+        b0 = 0
+        b1 = 0
+        if c.mode == "cell"
+            a0 = min(c.c0, n - 1)
+            a1 = min(c.c1, n - 1)
+            b0 = c.r0
+            b1 = c.r1
+        else
+            sp = prop(v, c, "span")
+            span = 1
+            if sp == "all"
+                span = n
+            else if sp != ""
+                span = max(1, min(n, to_int(sp) or 1))
+            rspan = max(1, to_int(prop(v, c, "span.rows")) or 1)
+            // первое свободное место, где влезает span
+            repeat while true
+                r = at / n
+                col = at % n
+                fits = col + span <= n
+                if fits
+                    count rr from r to r + rspan - 1
+                        count cc from col to col + span - 1
+                            if cell_busy(busy, n, rr, cc)
+                                fits = false
+                if fits
+                    stop
+                at += 1
+            a0 = at % n
+            a1 = a0 + span - 1
+            b0 = at / n
+            b1 = b0 + rspan - 1
+            at += span
+        count rr from b0 to b1
+            count cc from a0 to a1
+                mark_busy(busy, n, rr, cc)
+        c0s.add(a0)
+        c1s.add(a1)
+        r0s.add(b0)
+        r1s.add(b1)
+        nrows = max(nrows, b1 + 1)
+    // высота строк: rows: 120 * auto ... (не написали — auto)
+    rws = split_words(prop(v, it, "rows"))
+    hs = list int
+    stars = 0
+    fixed = 0
+    count r from 0 to nrows - 1
+        sz = "auto"
+        if r < len(rws)
+            sz = rws[r]
+        hgt = 0
+        if sz == "auto"
+            count i from 0 to len(ks0) - 1
+                if r0s[i] == r and r1s[i] == r
+                    ww, hh = want(u, v, s, s.items[ks0[i]], xs[c1s[i] * 2 + 1] - xs[c0s[i] * 2])
+                    hgt = max(hgt, hh)
+            fixed += hgt
+        else if sz == "*" or ends_with(sz, "*")
+            stars += 1
+            hgt = -1
+        else
+            hgt = len_px(u, sz, ih)
+            fixed += hgt
+        hs.add(hgt)
+    if stars > 0
+        each_star = max(0, (ih - fixed - gy * (nrows - 1)) / stars)
+        count r from 0 to nrows - 1
+            if hs[r] < 0
+                hs[r] = each_star
+    ys = list int
+    p = iy
+    each hh in hs
+        ys.add(p)
+        p += hh + gy
+    count i from 0 to len(ks0) - 1
+        c = s.items[ks0[i]]
+        x0 = xs[c0s[i] * 2]
+        x1 = xs[c1s[i] * 2 + 1]
+        y0 = ys[r0s[i]]
+        y1 = ys[r1s[i]] + hs[r1s[i]]
+        ww, hh = want(u, v, s, c, x1 - x0)
+        ax, aw = cross_place(v, it, c, x0, x1 - x0, ww, "align.items", true)
+        ay, ah = cross_place(v, it, c, y0, y1 - y0, hh, "justify", true)
+        ks.add(ks0[i])
+        rs.add(ax)
+        rs.add(ay)
+        rs.add(aw)
+        rs.add(ah)
+    return p - gy - iy
+
+func cell_busy(busy: list bool, n: int, r: int, c: int)
+    i = r * n + c
+    return i < len(busy) and busy[i]
+
+func mark_busy(busy: list bool, n: int, r: int, c: int)
+    i = r * n + c
+    repeat while len(busy) <= i
+        busy.add(false)
+    busy[i] = true
+
+// ---------- размер по содержимому ----------
+
+// сколько места вещь хочет (настоящие точки, вместе с margin). aw — сколько есть в ширину (перенос строк, %)
+func want(u: Ui, v: TbsView, s: TbsScreen, it: TbsItem, aw: int) gives w: int, h: int
+    mx = 0
+    my = 0
+    m = prop(v, it, "margin")
+    if m != ""
+        parts = split_words(m)
+        my = len_px(u, parts[0], 0)
+        mx = my
+        if len(parts) >= 2
+            mx = len_px(u, parts[1], aw)
+    room = max(0, aw - 2 * mx)
+    pw = prop(v, it, "width")
+    if pw != "" and pw != "auto"
+        room = len_px(u, pw, aw)
+    w, h = want_inner(u, v, s, it, room)
+    if pw != "" and pw != "auto"
+        w = len_px(u, pw, aw)
+    ph = prop(v, it, "height")
+    if ph != "" and ph != "auto" and not ends_with(ph, "%")
+        h = len_px(u, ph, 0)
+    if prop(v, it, "min.width") != ""
+        w = max(w, len_px(u, prop(v, it, "min.width"), aw))
+    if prop(v, it, "max.width") != ""
+        w = min(w, len_px(u, prop(v, it, "max.width"), aw))
+    if prop(v, it, "min.height") != ""
+        h = max(h, len_px(u, prop(v, it, "min.height"), 0))
+    if prop(v, it, "max.height") != ""
+        h = min(h, len_px(u, prop(v, it, "max.height"), 0))
+    sc = scale_pct(v, it)
+    if sc != 100 and pw == "" and ph == ""
+        w = w * sc / 100
+        h = h * sc / 100
+    w += 2 * mx
+    h += 2 * my
+
+func want_inner(u: Ui, v: TbsView, s: TbsScreen, it: TbsItem, aw: int) gives w: int, h: int
+    k = it.kind
+    nk = 0
+    each q in it.kids
+        if s.items[q].kind != "before" and s.items[q].kind != "after"
+            nk += 1
+    if nk > 0
+        pt, pr, pb, pl = pads(u, v, it, aw, 0)
+        kw, kh = want_kids(u, v, s, it, max(0, aw - pl - pr))
+        w = kw + pl + pr
+        h = kh + pt + pb
+        return
+    if is_boxy(it)
+        pt, pr, pb, pl = pads(u, v, it, aw, 0)
+        w = pl + pr
+        h = pt + pb
+        return
+    if k == "title" or k == "heading" or k == "subtitle" or k == "text" or k == "note" or k == "caps" or k == "code" or k == "link"
+        w, h = text_size(u, v, it, aw)
+        return
+    label = prop(v, it, "text")
+    if k == "chip"
+        fs = ui.px(u, 12)
+        if prop(v, it, "size") != ""
+            fs = ui.px(u, num(v, it, "size", 12))
+        w = ui.style_w(u, label, "caption") + ui.px(u, 16)
+        h = ui.px(u, 20)
+        if prop(v, it, "size") != "" or prop(v, it, "icon") != "" or prop(v, it, "font") != ""
+            h = fs * 2
+            w = ui.text_w(u, label) * fs / max(1, u.fs) + h
+            if prop(v, it, "icon") != ""
+                w += fs * 7 / 4
+        return
+    if k == "btn"
+        h = ui.px(u, 36)
+        if prop(v, it, "size") != ""
+            h = max(h, ui.px(u, num(v, it, "size", 14)) * 5 / 2)
+        kept = keep(u)
+        apply(u, v, it, "")
+        f = u.bold
+        fs = u.fs
+        if prop(v, it, "font") != "" and prop(v, it, "font") != "bold"
+            f = ui.font_named(u, prop(v, it, "font"))
+        tw = ui.text_w(u, label)
+        if f >= 0
+            tw = text_width(f, label, fs)
+        restore(u, kept)
+        w = tw + h
+        if prop(v, it, "icon") != ""
+            w += fs * 7 / 4
+        if yes(prop(v, it, "arrow"))
+            w += h
+        return
+    if k == "icon"
+        w = ui.px(u, 36)
+        h = w
+        return
+    if k == "switch" or k == "check"
+        w = ui.text_w(u, label) + ui.px(u, 56)
+        h = ui.px(u, 30)
+        return
+    if k == "slider"
+        w = ui.px(u, 180)
+        h = ui.px(u, 30)
+        return
+    if k == "field" or k == "pick"
+        w = ui.px(u, 200)
+        h = ui.px(u, 36)
+        return
+    if k == "tabs"
+        w = 0
+        each q in split(prop(v, it, "items"), "|")
+            w += ui.text_w(u, trim(q)) + ui.px(u, 32)
+        h = ui.px(u, 36)
+        return
+    if k == "area"
+        w = ui.px(u, 240)
+        h = ui.px(u, 120)
+        return
+    if k == "progress" or k == "avatar"
+        w = ui.px(u, 96)
+        h = w
+        return
+    if k == "line"
+        w = ui.px(u, 12)
+        h = ui.px(u, 12)
+        return
+    if k == "tree"
+        w = ui.px(u, 220)
+        h = ui.px(u, 200)
+        return
+    if k == "image"
+        w = ui.px(u, 160)
+        h = ui.px(u, 120)
+        path = prop(v, it, "src")
+        if path != "" and not ends_with(lower(path), ".svg")
+            img = image_id(v, path)
+            if img >= 0 and image_w(img) > 0
+                // как img в HTML: свой размер картинки; дали ширину — высота по пропорции
+                w = ui.px(u, image_w(img))
+                h = ui.px(u, image_h(img))
+                pw = prop(v, it, "width")
+                if pw != "" and pw != "auto"
+                    nw = len_px(u, pw, aw)
+                    h = h * nw / max(1, w)
+                    w = nw
+        else if path != ""
+            w = ui.px(u, 48)
+            h = w
+        return
+    w = ui.px(u, 120)
+    h = ui.px(u, 36)
+
+// сколько места хотят вещи внутри (без padding)
+func want_kids(u: Ui, v: TbsView, s: TbsScreen, it: TbsItem, aw: int) gives w: int, h: int
+    mode = flow_of(v, it)
+    gy, gx = gaps(u, v, it, aw, 0)
+    w = 0
+    h = 0
+    n = 0
+    if mode == "grid"
+        // примерно: cols столбцов, ряды по самой высокой вещи
+        cs = split_words(prop(v, it, "cols"))
+        cols = 1
+        if len(cs) == 1 and is_number(cs[0])
+            cols = max(1, to_int(cs[0]) or 1)
+        else if len(cs) >= 2 and cs[0] == "fill"
+            cw = len_px(u, cs[1], aw)
+            cols = max(1, (aw + gx) / max(1, cw + gx))
+        else if len(cs) > 0
+            cols = len(cs)
+        cw2 = (aw - gx * (cols - 1)) / cols
+        i = 0
+        rowh = 0
+        mw = 0
+        each k in it.kids
+            c = s.items[k]
+            if c.kind == "before" or c.kind == "after" or c.mode == "xy" or is_abs(v, c) or prop(v, c, "visible") == "no"
+                skip
+            ww, hh = want(u, v, s, c, cw2)
+            mw = max(mw, ww)
+            rowh = max(rowh, hh)
+            i += 1
+            if i % cols == 0
+                h += rowh + gy
+                rowh = 0
+        if i % cols != 0
+            h += rowh + gy
+        h = max(0, h - gy)
+        w = mw * cols + gx * (cols - 1)
+        return
+    row = mode == "row" or mode == "wrap"
+    lw = 0
+    lh = 0
+    each k in it.kids
+        c = s.items[k]
+        if c.kind == "before" or c.kind == "after" or c.mode == "xy" or is_abs(v, c) or prop(v, c, "visible") == "no"
+            skip
+        ww, hh = want(u, v, s, c, aw)
+        if mode == "stack"
+            w = max(w, ww)
+            h = max(h, hh)
+        else if row
+            if mode == "wrap" and n > 0 and lw + gx + ww > aw and aw > 0
+                w = max(w, lw)
+                h += lh + gy
+                lw = ww
+                lh = hh
+            else
+                if n > 0
+                    lw += gx
+                lw += ww
+                lh = max(lh, hh)
+        else
+            w = max(w, ww)
+            if n > 0
+                h += gy
+            h += hh
+        n += 1
+    if row
+        w = max(w, lw)
+        h += lh
+
+// размер надписи: шрифт и размер как при рисовании (вид, font, size, spacing), строки по ширине aw (wrap: yes)
+func text_size(u: Ui, v: TbsView, it: TbsItem, aw: int) gives w: int, h: int
+    kept = keep(u)
+    apply(u, v, it, "")
+    f, size, sp, pad = text_look(u, v, it)
+    s = prop(v, it, "text")
+    tr = prop(v, it, "transform")
+    if it.kind == "caps" or tr == "upper" or tr == "uppercase"
+        s = upper(s)
+    lh = size * 5 / 4
+    if prop(v, it, "line.height") != ""
+        lh = size * pct_or_mul(prop(v, it, "line.height")) / 100
+    ic = 0
+    if prop(v, it, "icon") != ""
+        ic = size * 9 / 10 + size / 3
+    w = 0
+    n = 0
+    if yes(prop(v, it, "wrap")) and aw > 0
+        room = max(ui.px(u, 20), aw - 2 * pad)
+        each ln in wrap_lines(f, s, size, sp, room)
+            w = max(w, wide(f, ln, size, sp))
+            n += 1
+    else
+        each ln in split(s, "\n")
+            w = max(w, wide(f, ln, size, sp))
+            n += 1
+    restore(u, kept)
+    w += ic + 2 * pad
+    h = max(1, n) * lh + 2 * pad
+    if it.kind == "link"
+        h += ui.px(u, 4)
 
 // появление вещи (animate): прозрачность 0..255 и сдвиг в настоящих точках.
 // animate.time — сколько мс (по умолчанию 450, у pulse — круг 1600), animate.delay — подождать перед началом
@@ -1042,7 +2485,7 @@ func anim_of(u: Ui, v: TbsView, it: TbsItem) gives op: int, dx: int, dy: int
     an = lower(prop(v, it, "animate"))
     if an == "" or an == "none" or an == "no"
         return
-    key = "a" + it.line
+    key = "a" + it.line + "|" + it.id + "|" + it.host
     now = time_ms()
     if not v.seen.has(key) or v.seen[key] < v.tick - 1
         v.born[key] = now          // вещь только что показалась (или вернулась на экран)
@@ -1176,7 +2619,7 @@ func hover_p(u: Ui, v: TbsView, it: TbsItem)
         if v.hov
             return 100
         return 0
-    return ui.ease_to_m(u, "tbs" + it.line, v.hov, m)
+    return ui.ease_to_m(u, "tbs" + it.line + "|" + it.id + "|" + it.host, v.hov, m)
 
 // движение вещи: motion (spring K C, smooth T, none); без него transition: N мс → остывание с T = N / 3
 // (за N мс пройдено 95 % пути); нет ни того ни другого — none (hover сразу)
@@ -1451,8 +2894,8 @@ func screen_back(u: Ui, v: TbsView, s: TbsScreen, x: int, y: int, w: int, h: int
     bc = ""
     if s.back.has("backcolor")
         bc = s.back["backcolor"]
-    if is_gradient(bc)
-        gradient(u, x, y, w, h, 0, bc, 100)
+    if is_paint(bc)
+        paint_layers(u, v, x, y, w, h, 0, bc, 100)
     else if bc != ""
         draw_rect(x, y, w, h, color(u, bc, u.bg))
     if u.glass and bc == "" and not s.back.has("backimage")
@@ -1517,7 +2960,7 @@ func auto_rows(u: Ui, v: TbsView, s: TbsScreen) gives sizes: list text
         if sz == "auto"
             hmax = 0
             each it in s.items
-                if it.mode != "xy" and it.r0 == r and it.r1 == r and it.kind != "card" and prop(v, it, "visible") != "no"
+                if it.mode != "xy" and it.up == 0 and it.r0 == r and it.r1 == r and it.kind != "card" and prop(v, it, "visible") != "no"
                     hmax = max(hmax, flow_h(u, v, it, 0))
             sz = "" + max(8, round(hmax / u.k))
         sizes.add(sz)
@@ -1526,6 +2969,9 @@ func auto_rows(u: Ui, v: TbsView, s: TbsScreen) gives sizes: list text
 func flow_h(u: Ui, v: TbsView, it: TbsItem, w: int)
     if prop(v, it, "height") != "" and not ends_with(prop(v, it, "height"), "%")
         return len_px(u, prop(v, it, "height"), 0)
+    if it.kind == "box" or len(it.kids) > 0
+        ww, hh = want(u, v, v.screens[v.cs], it, w)
+        return hh
     k = it.kind
     sc = scale_pct(v, it)
     h = 40
@@ -1586,10 +3032,10 @@ func flow(u: Ui, v: TbsView, s: TbsScreen, n: int, bx: int, by: int, bw: int, bh
         inside.add(-1)
     count ci from 0 to len(s.items) - 1
         c = s.items[ci]
-        if c.kind == "card" and c.mode == "cell"
+        if c.kind == "card" and c.mode == "cell" and c.up == 0
             count i from 0 to len(s.items) - 1
                 it = s.items[i]
-                if i != ci and it.kind != "card" and it.mode == "cell" and it.c0 >= c.c0 and it.c1 <= c.c1 and it.r0 >= c.r0 and it.r1 <= c.r1
+                if i != ci and it.kind != "card" and it.up == 0 and it.mode == "cell" and it.c0 >= c.c0 and it.c1 <= c.c1 and it.r0 >= c.r0 and it.r1 <= c.r1
                     inside[i] = ci
     W = bw - 2 * pad
     colw = (W - gap * (n - 1)) / n
@@ -1598,7 +3044,7 @@ func flow(u: Ui, v: TbsView, s: TbsScreen, n: int, bx: int, by: int, bw: int, bh
     rowh = 0
     each i in idx
         it = s.items[i]
-        if done[i] or inside[i] >= 0
+        if done[i] or inside[i] >= 0 or it.up > 0
             skip
         done[i] = true
         if hidden_here(v, it, narrow)
@@ -1684,14 +3130,14 @@ func split_line(u: Ui, start: int, total: int, n: int, sizes: list text, gap: in
         sz = "*"
         if i < len(sizes)
             sz = sizes[i]
-        if sz == "*" or ends_with(sz, "+")
-            stars += 1
+        if ends_with(sz, "*") or ends_with(sz, "+")
+            stars += star_w(sz)
         else
             fixed += ui.px(u, to_int(no_px(sz)) or 0)
     left = max(0, total - fixed - gap * (n - 1))
-    each_star = 0
+    each_star = 0                        // ширина одной * (2* — вдвое шире)
     if stars > 0
-        each_star = left / stars
+        each_star = left * 100 / stars
     // окно меньше, чем сумма точных размеров: все точные сжимаются в одну долю, ничего не уходит за край
     shrink = 100
     if fixed > 0 and fixed + gap * (n - 1) > total
@@ -1701,15 +3147,27 @@ func split_line(u: Ui, start: int, total: int, n: int, sizes: list text, gap: in
         sz = "*"
         if i < len(sizes)
             sz = sizes[i]
-        w = each_star
+        w = 0
+        if stars > 0
+            w = left * star_w(sz) / stars
         if ends_with(sz, "+")
             // 200+ — делит остаток, но не меньше 200 (как minmax(200px, 1fr))
             w = max(each_star, ui.px(u, to_int(cut(sz, 0, len(sz) - 2)) or 0))
-        else if sz != "*"
+        else if not ends_with(sz, "*")
             w = ui.px(u, to_int(no_px(sz)) or 0) * shrink / 100
         at.add(p)
         at.add(p + w)
         p += w + gap
+
+// вес звезды: * → 100, 2* → 200, 0.5* → 50, 200+ → 100
+func star_w(sz: text)
+    if ends_with(sz, "+") or sz == "*"
+        return 100
+    if ends_with(sz, "*")
+        d = to_dec(cut(sz, 0, len(sz) - 2)) else e
+            return 100
+        return max(1, round(d * 100))
+    return 0
 
 // где вещь: по клеткам или по точкам (точки считаются от окна при каждом кадре — окно тянут, вещь едет)
 func place(u: Ui, v: TbsView, xs: list int, ys: list int, it: TbsItem, bx: int, by: int, bw: int, bh: int) gives x: int, y: int, w: int, h: int
@@ -1735,6 +3193,9 @@ func place(u: Ui, v: TbsView, xs: list int, ys: list int, it: TbsItem, bx: int, 
     sc = scale_pct(v, it)
     w = natural_w(u, v, it) * sc / 100
     h = natural_h(u, it) * sc / 100
+    if it.kind == "box" or len(it.kids) > 0 or it.up > 0
+        // коробка и вещь внутри вещи — по содержимому
+        w, h = want(u, v, v.screens[v.cs], it, bw)
     if it.pw != ""
         w = len_px(u, it.pw, bw)
     if it.ph != ""
@@ -1778,6 +3239,28 @@ func prop(v: TbsView, it: TbsItem, key: text)
             return h
     return prop_raw(v, it, key)
 
+// {имя} в свойстве → свойство вещи hst (pcard p1 с title: Базовый → {title} = Базовый).
+// У неё не написано — значение по умолчанию из её kind; совсем нет — пусто
+func params(v: TbsView, hst: TbsItem, r: text)
+    out = ""
+    i = 0
+    n = len(r)
+    repeat while i < n
+        ch = r[i]
+        if ch == "{"
+            j = i + 1
+            repeat while j < n and r[j] != "}"
+                j += 1
+            if j < n and j > i + 1
+                name = trim(cut(r, i + 1, j - 1))
+                if name != ""
+                    out += prop_raw(v, hst, name)
+                i = j + 1
+                skip
+        out += ch
+        i += 1
+    return out
+
 // active.* (нажимают мышью) и focus.* (в поле печатают) — сильнее hover.*
 func state_val(v: TbsView, it: TbsItem, key: text)
     if v.act
@@ -1793,6 +3276,17 @@ func state_val(v: TbsView, it: TbsItem, key: text)
 // below.600.size: 14 — пока место экрана уже 600 точек, size = 14 (как @media max-width).
 // Из нескольких подходящих берётся самая узкая граница
 func prop_raw(v: TbsView, it: TbsItem, key: text)
+    r = prop_raw0(v, it, key)
+    if find(r, "{") < 0
+        return r
+    // {имя}: написано у самой вещи из вида — берётся у хозяина; пришло из её kind — у неё самой
+    if it.host > 0 and (it.props.has(key) or it.kname == "")
+        return params(v, v.screens[v.cs].items[it.host - 1], r)
+    if it.kname != ""
+        return params(v, it, r)
+    return r
+
+func prop_raw0(v: TbsView, it: TbsItem, key: text)
     if len(v.bps) > 0 and not starts_with(key, "below.")
         each b in v.bps
             if v.wpt < b
@@ -2102,7 +3596,7 @@ func draw_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
         w = ch
     else if shp == "square"
         u.radius = 0
-    fancy = is_gradient(prop(v, it, "backcolor")) or prop(v, it, "icon") != "" or yes(prop(v, it, "arrow")) or shp != "" or prop(v, it, "height") != "" or yes(prop(v, it, "shine")) or (k == "btn" and prop(v, it, "glow") != "")
+    fancy = is_paint(prop(v, it, "backcolor")) or prop(v, it, "icon") != "" or yes(prop(v, it, "arrow")) or shp != "" or prop(v, it, "height") != "" or yes(prop(v, it, "shine")) or (k == "btn" and prop(v, it, "glow") != "")
     if k == "image"
         draw_image_item(u, v, it, x, y, w, h)
     else if k == "progress"
@@ -2321,7 +3815,7 @@ func grad_btn(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int, s:
     over = ui.free(u) and ui.inside(u, x, y, w, h)
     if over
         ui.cursor(u, "hand")
-    t = ui.ease_to_m(u, "tbsg" + it.line, over, prop_raw(v, it, "motion"))
+    t = ui.ease_to_m(u, "tbsg" + it.line + "|" + it.id + "|" + it.host, over, prop_raw(v, it, "motion"))
     hit = over and u.press
     dy = 0
     if over and u.down
@@ -2345,8 +3839,8 @@ func grad_btn(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int, s:
         tc = u.red
     if it.kind == "icon" and look == "second" and spec == ""
         fill = u.raised
-    if is_gradient(spec)
-        gradient(u, x, y + dy, w, h, r, spec, op)
+    if is_paint(spec)
+        paint_layers(u, v, x, y + dy, w, h, r, spec, op)
         tc = rgb(255, 255, 255)
         if look == "main"
             tc = u.on_accent
@@ -2574,63 +4068,28 @@ func draw_text_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: i
             tx += isz + gap
         draw_font(f, tx, by + (bh - fs * 5 / 4) / 2, s, fs, cc)
         return
-    st = "body"
-    f = u.font
-    size = u.fs
     c = u.ink
-    if k == "title"
-        st = "title"
-        f = u.bold
-        size = ui.px(u, 26)
-    else if k == "heading"
-        st = "heading"
-        f = u.bold
-        size = ui.px(u, 20)
-    else if k == "subtitle"
-        st = "sub"
-        f = u.bold
-        size = ui.px(u, 15)
-    else if k == "note"
-        st = "note"
-        size = ui.px(u, 13)
+    if k == "note" or k == "caps"
         c = u.dim
-    else if k == "caps"
-        st = "caption"
-        c = u.dim
-    else if k == "code"
-        st = "code"
-        f = u.mono
-        size = ui.px(u, 13)
-    c = fade(u, v, it, hover_color(u, v, it, "color", c))
+    cspec = prop(v, it, "color")
+    grad = is_gradient(cspec)        // color: gradient(...) — буквы залиты градиентом (как background-clip: text)
+    if grad
+        c = rgb(255, 255, 255)
+    else
+        c = fade(u, v, it, hover_color(u, v, it, "color", c))
     bg = prop(v, it, "backcolor")
     if k == "code" and bg == ""
         bg = "field"
-    pad = 0
-    if bg != "" or prop(v, it, "corner.color") != ""
-        r = ui.px(u, num(v, it, "corner.radius", 8))
-        if prop(v, it, "shape") == "pill" or prop(v, it, "shape") == "circle"
-            r = min(w, h) / 2
-        fill = color(u, bg, u.fieldbg)
-        if bg == ""
-            fill = u.bg
-        fill = fade(u, v, it, fill)
-        frame(u, x, y, w, h, r, ui.px(u, num(v, it, "corner.width", 1)), fill, fade(u, v, it, color(u, prop(v, it, "corner.color"), fill)))
-        pad = ui.px(u, 10)
-    if prop(v, it, "padding") != ""
-        pad = len_px(u, split_words(prop(v, it, "padding"))[0], w)
+    f, size, sp, pad = text_look(u, v, it)
+    if bg != "" or prop(v, it, "corner.color") != "" or prop(v, it, "corner.line") != ""
+        // фон и рамка надписи — общая коробка: цвет, градиент, слои, пунктир
+        if bg == "field" and k == "code" and prop(v, it, "backcolor") == ""
+            ui.rbox(u, x, y, w, h, ui.px(u, num(v, it, "corner.radius", 8)), fade(u, v, it, u.fieldbg))
+        else
+            paint_text_box(u, v, it, x, y, w, h)
     fn = prop(v, it, "font")
-    if fn == "bold"
-        f = u.bold
-    else if fn == "mono"
-        f = u.mono
-    else if fn == "regular"
-        f = u.font
-    else if fn != "" and fn != "rounded"
-        f = ui.font_named(u, fn)
-    if prop(v, it, "size") != ""
-        size = ui.px(u, num(v, it, "size", 14))
     tr = prop(v, it, "transform")
-    if k == "caps" and prop(v, it, "size") == "" and fn == "" and tr == "" and prop(v, it, "spacing") == "" and prop(v, it, "align") == ""
+    if k == "caps" and prop(v, it, "size") == "" and fn == "" and tr == "" and prop(v, it, "spacing") == "" and prop(v, it, "align") == "" and not grad
         ui.styled_in(u, x + pad, y, h, s, "caption", c)
         return
     if f < 0
@@ -2642,11 +4101,6 @@ func draw_text_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: i
         s = lower(s)
     else if (tr == "capitalize" or tr == "first") and len(s) > 0
         s = upper(cut(s, 0, 0)) + cut(s, 1, len(s) - 1)
-    sp = 0
-    if prop(v, it, "spacing") != ""
-        sp = ui.px(u, num(v, it, "spacing", 0))
-    else if k == "caps"
-        sp = ui.px(u, 1)
     room = w - 2 * pad
     lh = size * 5 / 4
     if prop(v, it, "line.height") != ""
@@ -2654,18 +4108,7 @@ func draw_text_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: i
     // wrap: yes — длинный текст переносится по словам на новые строки (как абзац <p>)
     lines = list text
     if yes(prop(v, it, "wrap"))
-        each para in split(s, "\n")
-            line = ""
-            each word in split(para, " ")
-                tryl = word
-                if line != ""
-                    tryl = line + " " + word
-                if line != "" and wide(f, tryl, size, sp) > room
-                    lines.add(line)
-                    line = word
-                else
-                    line = tryl
-            lines.add(line)
+        lines = wrap_lines(f, s, size, sp, room)
     else
         // окно сузили — длинный текст кончается на «..», а не вылезает из клетки
         if wide(f, s, size, sp) > room
@@ -2702,33 +4145,142 @@ func draw_text_item(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: i
         else if al == "right"
             tx = x + w - tw - pad
         gy = ty + (lh - size * 5 / 4) / 2
-        if first and ic != ""
-            ui.icon(ic, tx * 1.0, (gy + (size * 5 / 4 - isz) / 2) * 1.0, isz * 1.0, color(u, prop(v, it, "icon.color"), c))
-            tx += icw
-        first = false
         if tsh != ""
             // тень у текста: text.shadow: yes (тёмная) или цвет
             so = max(1, size / 16)
-            if sp == 0
-                draw_font(f, tx + so, gy + so, ln, size, tsc)
-            else
-                sx = tx + so
-                each ch in ln
-                    draw_font(f, sx, gy + so, ch, size, tsc)
-                    sx += text_width(f, ch, size) + sp
-        if sp == 0
-            draw_font(f, tx, gy, ln, size, c)
-        else
-            cx = tx
-            each ch in ln
-                draw_font(f, cx, gy, ch, size, c)
-                cx += text_width(f, ch, size) + sp
+            spell(f, tx + icw * bool_int(first) + so, gy + so, ln, size, sp, tsc)
+        if grad
+            // буквы — маска, под ними градиент: видно только там, где буквы
+            group_begin_in(tx, gy - size / 4, tw, size * 7 / 4, 255)
+            gradient(u, tx, gy - size / 4, tw, size * 7 / 4, 0, cspec, pct(prop(v, it, "opacity"), 100))
+            group_mask()
+        if first and ic != ""
+            ui.icon(ic, tx * 1.0, (gy + (size * 5 / 4 - isz) / 2) * 1.0, isz * 1.0, color(u, prop(v, it, "icon.color"), c))
+            tx += icw
+        spell(f, tx, gy, ln, size, sp, c)
         t = max(1, size / 14)
         if deco == "underline"
-            draw_rect(tx, gy + size * 9 / 8, tw, t, c)
+            draw_rect(tx, gy + size * 9 / 8, tw - icw * bool_int(first), t, c)
         else if deco == "line-through" or deco == "strike"
-            draw_rect(tx, gy + size * 5 / 8, tw, t, c)
+            draw_rect(tx, gy + size * 5 / 8, tw - icw * bool_int(first), t, c)
+        if grad
+            group_end()
+        first = false
         ty += lh
+
+func bool_int(b: bool)
+    if b
+        return 1
+    return 0
+
+// строка букв: с разрядкой sp — по одной букве
+func spell(f: int, x: int, y: int, s: text, size: int, sp: int, c: int)
+    if sp == 0
+        draw_font(f, x, y, s, size, c)
+        return
+    cx = x
+    each ch in s
+        draw_font(f, cx, y, ch, size, c)
+        cx += text_width(f, ch, size) + sp
+
+// фон и рамка надписи (backcolor, corner.*): как у коробки, отступ текста — padding (по умолчанию 10)
+func paint_text_box(u: Ui, v: TbsView, it: TbsItem, x: int, y: int, w: int, h: int)
+    r = ui.px(u, num(v, it, "corner.radius", 8))
+    if prop(v, it, "shape") == "pill" or prop(v, it, "shape") == "circle"
+        r = min(w, h) / 2
+    spec = hover_spec(u, v, it, "backcolor")
+    op = pct(prop(v, it, "opacity"), 100)
+    bw = ui.px(u, num(v, it, "corner.width", 1))
+    ln = corner_line(u, v, it)
+    if ln != "" and line_part(ln, "width") != "" and prop(v, it, "corner.width") == ""
+        bw = ui.px(u, to_int(no_px(line_part(ln, "width"))) or 1)
+    bcol = prop(v, it, "corner.color")
+    if bcol == "" and ln != ""
+        bcol = line_part(ln, "color")
+    if bcol == ""
+        bw = 0
+    if is_paint(spec)
+        paint_layers(u, v, x, y, w, h, r, spec, op)
+        if bw > 0
+            ring(x, y, w, h, r, bw, alpha_mul(color(u, bcol, u.line), op))
+        return
+    fill = color(u, spec, u.fieldbg)
+    if spec == ""
+        fill = rgba(0, 0, 0, 0)
+    fill = alpha_mul(fill, op)
+    border = alpha_mul(color(u, bcol, fill), op)
+    if alpha_of_c(fill) < 255
+        if alpha_of_c(fill) > 0
+            ui.rbox(u, x, y, w, h, r, fill)
+        if bw > 0
+            ring(x, y, w, h, r, bw, border)
+    else
+        frame(u, x, y, w, h, r, bw, fill, border)
+
+// шрифт, размер, разрядка и отступ надписи — по виду (title, heading ...) и свойствам font, size, spacing, padding
+func text_look(u: Ui, v: TbsView, it: TbsItem) gives f: int, size: int, sp: int, pad: int
+    k = it.kind
+    f = u.font
+    size = u.fs
+    if k == "title"
+        f = u.bold
+        size = ui.px(u, 26)
+    else if k == "heading"
+        f = u.bold
+        size = ui.px(u, 20)
+    else if k == "subtitle"
+        f = u.bold
+        size = ui.px(u, 15)
+    else if k == "note"
+        size = ui.px(u, 13)
+    else if k == "code"
+        f = u.mono
+        size = ui.px(u, 13)
+    fn = prop(v, it, "font")
+    if fn == "bold"
+        f = u.bold
+    else if fn == "mono"
+        f = u.mono
+    else if fn == "regular"
+        f = u.font
+    else if fn != "" and fn != "rounded"
+        f = ui.font_named(u, fn)
+    if prop(v, it, "size") != ""
+        size = ui.px(u, num(v, it, "size", 14))
+    sp = 0
+    if prop(v, it, "spacing") != ""
+        sp = spacing_px(u, prop(v, it, "spacing"), size)
+    else if k == "caps"
+        sp = ui.px(u, 1)
+    pad = 0
+    if prop(v, it, "backcolor") != "" or prop(v, it, "corner.color") != "" or prop(v, it, "corner.line") != "" or k == "code"
+        pad = ui.px(u, 10)
+    if prop(v, it, "padding") != ""
+        pad = len_px(u, split_words(prop(v, it, "padding"))[0], 0)
+
+// spacing: 2 (точки), 0.1em (доля размера букв, как letter-spacing в CSS), −1 — теснее
+func spacing_px(u: Ui, s: text, size: int)
+    t = trim(s)
+    if ends_with(t, "em") and not ends_with(t, "rem")
+        d = to_dec(cut(t, 0, len(t) - 3)) or 0.0
+        return round(d * size)
+    n = to_int(no_px(t)) or 0
+    return ui.px(u, n)
+
+// перенос по словам: строки не шире room
+func wrap_lines(f: int, s: text, size: int, sp: int, room: int) gives lines: list text
+    each para in split(s, "\n")
+        line = ""
+        each word in split(para, " ")
+            tryl = word
+            if line != ""
+                tryl = line + " " + word
+            if line != "" and wide(f, tryl, size, sp) > room
+                lines.add(line)
+                line = word
+            else
+                line = tryl
+        lines.add(line)
 
 // ширина текста с разрядкой sp между буквами
 func wide(f: int, s: text, size: int, sp: int)
@@ -2829,6 +4381,14 @@ func again(v: TbsView)
         return
     if src != v.src
         parse(v, src)
+        return
+    // поменяли библиотеку из use — тоже перечитать
+    count i from 0 to len(v.uses) - 1
+        s2 = read_file(v.uses[i]) else err
+            skip
+        if s2 != v.usrc[i]
+            parse(v, src)
+            return
 
 func show_errors(u: Ui, v: TbsView, x: int, y: int, w: int)
     if not v.said

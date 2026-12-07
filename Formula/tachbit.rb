@@ -10,6 +10,7 @@ class Tachbit < Formula
     system "bash", "./tools/build_tb.sh"
     libexec.install "build/tb"
     (pkgshare/"lib").install Dir["lib/*.tb"]
+    (pkgshare/"lib/tbs").install Dir["lib/tbs/*"]
     pkgshare.install "examples"
     (bin/"tb").write_env_script libexec/"tb", TB_LIB: pkgshare/"lib"
   end

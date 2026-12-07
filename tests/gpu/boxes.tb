@@ -1,0 +1,22 @@
+// коробки как div: flow row/column/grid, свои виды из lib/tbs/basic.tbs, маска, фильтры, смешивание, текст с градиентом
+use ui
+use view
+
+func main()
+    try window_open(1180, 760, "tbs: коробки")
+    u = ui.start()
+    v = view.file("examples/apps/boxes/boxes.tbs")
+    frames = 0
+    names = ["site", "kinds", "fx"]
+    repeat while window_alive() and frames < 6
+        ui.frame(u)
+        clear_window(u.bg)
+        view.screen(u, v, names[frames / 2])
+        ui.end_frame(u)
+        frames += 1
+    if len(v.errors) > 0
+        print("ошибки разметки: " + len(v.errors))
+        each e in v.errors
+            print(e)
+    else
+        print("коробки нарисованы")
