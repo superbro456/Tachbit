@@ -1,0 +1,22 @@
+// сторож в начале функции и repeat while: где пределы доказывают, что переполнения нет,
+// проверку не пишем; ответы те же
+func fib(n: int)
+    if n < 2
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+func up(n: int)
+    if 100 < n
+        return 0
+    return n + 7
+
+func main()
+    print(fib(25))
+    print(up(5), up(1000))
+    limit = 1000
+    j = 3
+    steps = 0
+    repeat while j <= limit
+        steps += 1
+        j += 7
+    print(j, steps)

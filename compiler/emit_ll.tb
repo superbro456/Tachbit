@@ -8,6 +8,7 @@
 use check
 use errors
 use memplan
+use emit
 
 obj LLGen
     out: list text
@@ -1782,6 +1783,12 @@ func ll_binop(g: LLGen, c: Comp, n: Node)
         return ll_logic(g, c, n)
     a = ll_expr(g, c, n.kids[0])
     b = ll_expr(g, c, n.kids[1])
+    if (op == "+" or op == "-" or op == "*") and ovf_free(c, g.fn, n)
+        // пределы чисел доказывают: переполнения нет — простое сложение без проверки
+        c.emit_danger += 1
+        r = ll_arith(g, c, op, a, n.kids[0].ty, b, n.kids[1].ty, n.ty, n.line)
+        c.emit_danger -= 1
+        return r
     return ll_arith(g, c, op, a, n.kids[0].ty, b, n.kids[1].ty, n.ty, n.line)
 
 // a op b, когда оба значения уже посчитаны (для x += y и xs[i] += y тоже)
@@ -3380,7 +3387,11 @@ func ll_stmt(g: LLGen, c: Comp, n: Node)
         v = ll_expr(g, c, n.kids[1])
         old = ll_new(g, "%t")
         ll_put(g, old + " = load " + ty + ", ptr " + slot)
+        if n.ovf_ok
+            c.emit_danger += 1
         r = ll_arith(g, c, cut(op, 0, 0), old, n.ty, v, n.kids[1].ty, n.ty, n.line)
+        if n.ovf_ok
+            c.emit_danger -= 1
         ll_put(g, "store " + ty + " " + r + ", ptr " + slot)
     else if k == "if"
         done = ll_new(g, "L")
@@ -3577,6 +3588,7 @@ func ll_stmt(g: LLGen, c: Comp, n: Node)
         ll_block(g, c, n.kids[0])
         ll_put(g, "call void @tb_x_temp_end_p(ptr " + am + ")")
     else if k == "repeat_while"
+        while_mark(c, g.fn, n)
         head = ll_new(g, "L")
         body = ll_new(g, "L")
         out = ll_new(g, "L")
@@ -3761,7 +3773,12 @@ func ll_func(c: Comp, f: Node, all: list text, decls: list text)
         // длина своей памяти (-1: своей нет) и сколько там места
         g.allocas.add("  " + ll_rl(g, b) + " = alloca i64\n  " + ll_rc(g, b) + " = alloca i64\n")
         g.out.add("  store i64 -1, ptr " + ll_rl(g, b) + "\n  store i64 0, ptr " + ll_rc(g, b) + "\n")
-    ll_block(g, c, f.kids[1])
+    guard_reset(c, f)
+    each st in f.kids[1].kids
+        ll_stmt(g, c, st)
+        guard_note(c, f, st)
+    guard_reset(c, f)
+    c.guard_fn = ""
     if g.open
         if len(outs) > 0
             ll_gives_ret(g, c)
