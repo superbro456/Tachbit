@@ -1,0 +1,94 @@
+// группы на видеокарте: прозрачность, вложенные группы, маска, смешивание с окном и с внешней группой,
+// фильтры, обрезка, картинка (draw_into) в группе и группа в картинке — видеокарта рисует так же, как процессор
+func stripes(x: int, y: int, w: int, h: int)
+    count i from 0 to 7
+        draw_rect(x + i * w / 8, y, w / 8, h, rgb(30 + i * 30, 200 - i * 20, 90 + i * 15))
+    draw_gradient(x, y + h - 20, w, 20, 0, rgba(255, 255, 255, 40), rgb(20, 20, 60), 0)
+
+func blob(x: int, y: int)
+    draw_circle(x, y, 22, rgb(240, 90, 60))
+    draw_circle(x + 18, y, 22, rgba(60, 140, 255, 160))
+    draw_round(x - 20, y + 4, 56, 18, 8, "", rgb(250, 210, 80))
+
+func main()
+    try window_open(560, 360, "GPU: группы")
+    font = load_font("lib/fonts/Nunito-Bold.ttf") or -1
+    pic = image_new(60, 40) or -1
+    set_fps(0)
+    modes = ["multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "add"]
+    filters = ["brightness", "contrast", "saturate", "grayscale", "sepia", "invert", "opacity", "hue"]
+    amounts = [1.4, 1.6, 2.2, 1.0, 0.8, 1.0, 0.5, 120.0]
+    frame = 0
+    repeat while window_alive()
+        frame += 1
+        if frame > 6
+            stop
+        clear_window(rgb(236, 232, 224))
+        stripes(0, 0, 560, 120)
+        // смешивание прямо с окном: 12 режимов
+        count i from 0 to 11
+            group_begin_in(8 + i * 45, 10, 44, 60, 255)
+            group_blend(modes[i])
+            blob(20 + i * 45, 38)
+            group_end()
+        // фильтры по очереди и прозрачность
+        count i from 0 to 7
+            group_begin_in(8 + i * 68, 76, 64, 40, 230)
+            group_filter(filters[i], amounts[i])
+            if i == 1
+                group_filter("sepia", 0.6)
+            draw_rect(8 + i * 68, 76, 64, 40, rgb(60, 130, 200))
+            blob(30 + i * 68, 92)
+            group_end()
+        // внешняя группа под скруглённой обрезкой, внутри — смешивание с ней, вложенная прозрачная группа, маска
+        clip_round(10, 130, 260, 150, 30)
+        group_begin_in(0, 120, 300, 180, 210)
+        draw_gradient(0, 120, 300, 180, 0, rgb(250, 120, 160), rgb(80, 60, 220), 30)
+        group_begin_in(30, 150, 120, 100, 255)
+        group_blend("overlay")
+        stripes(30, 150, 120, 100)
+        group_end()
+        group_begin_in(140, 150, 120, 100, 160)
+        group_filter("hue", 200.0)
+        blob(180, 190)
+        draw_font(font, 150, 215, "Группа", 22, rgb(255, 255, 255))
+        group_end()
+        group_end()
+        clip_end()
+        // маска: градиент в группе, белый текст в маске — текст с градиентом; маска-круг на картинке
+        group_begin_in(290, 130, 260, 60, 255)
+        draw_gradient(290, 130, 260, 60, 0, rgb(255, 110, 160), rgb(60, 220, 200), 0)
+        group_mask()
+        draw_font(font, 296, 136, "Градиент", 40, rgb(255, 255, 255))
+        group_end()
+        group_begin_in(300, 200, 100, 100, 255)
+        stripes(300, 200, 100, 100)
+        group_mask()
+        draw_circle(350, 250, 46, rgb(255, 255, 255))
+        group_end()
+        // картинка в группе и группа в картинке
+        draw_into(pic)
+        group_begin(150)
+        draw_circle(20, 20, 18, rgb(255, 80, 80))
+        draw_circle(36, 20, 18, rgb(255, 80, 80))
+        group_end()
+        draw_into(-1)
+        group_begin_in(410, 200, 140, 100, 180)
+        draw_rect(410, 200, 140, 100, rgb(30, 40, 70))
+        draw_into(pic)
+        draw_rect(0, 30, 60, 10, rgb(frame * 40, 200, 255))
+        draw_into(-1)
+        draw_image_alpha(pic, 420 + frame * 4, 220)
+        draw_image_alpha(pic, 470, 240)
+        group_end()
+        // пустая группа и группа за краем окна
+        group_begin_in(600, 10, 50, 50, 100)
+        draw_rect(600, 10, 50, 50, rgb(0, 0, 0))
+        group_end()
+        group_begin_in(500, 320, 120, 80, 200)
+        group_blend("difference")
+        draw_rect(500, 320, 120, 80, rgb(250, 250, 250))
+        group_end()
+        if frame == 5 and len(args()) > 0
+            save_frame(args()[0])
+    print("группы нарисованы")

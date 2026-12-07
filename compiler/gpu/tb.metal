@@ -107,8 +107,53 @@ static uint tb_fancy(int2 p, uint at, int2 o, thread uint &c, const device uint4
     }
     return ((255u - (c >> 24)) * cov + 127u) / 255u;
 }
+// группа (group_end, m = 15): смешивание канала — те же целые формулы, что tb_blend_ch в runtime.h
+static int tb_blendch(uint mode, int b, int s) {
+    if (mode == 1u) return (b * s + 127) / 255;
+    if (mode == 2u) return b + s - (b * s + 127) / 255;
+    if (mode == 3u) return b < 128 ? (2 * b * s + 127) / 255 : 255 - (2 * (255 - b) * (255 - s) + 127) / 255;
+    if (mode == 4u) return min(b, s);
+    if (mode == 5u) return max(b, s);
+    if (mode == 6u) { if (b == 0) return 0; if (s >= 255) return 255; return min(b * 255 / (255 - s), 255); }
+    if (mode == 7u) { if (b >= 255) return 255; if (s <= 0) return 0; return max(255 - (255 - b) * 255 / s, 0); }
+    if (mode == 8u) return s < 128 ? (2 * b * s + 127) / 255 : 255 - (2 * (255 - b) * (255 - s) + 127) / 255;
+    if (mode == 9u) {
+        if (s <= 127) return b - ((255 - 2 * s) * b * (255 - b) + 32512) / 65025;
+        int D = b <= 63 ? (b * ((16 * b - 3060) * b + 260100) + 32512) / 65025 : (int(tb_isq(uint(4 * b * 255))) + 1) / 2;
+        return clamp(b + ((2 * s - 255) * (D - b) + 127) / 255, 0, 255);
+    }
+    if (mode == 10u) return abs(b - s);
+    if (mode == 11u) return b + s - (2 * b * s + 127) / 255;
+    if (mode == 12u) return min(b + s, 255);
+    return s;
+}
+static float tb_blendf(uint mode, float b, float s) {
+    if (mode == 1u) return b * s / 255.0;
+    if (mode == 2u) return b + s - b * s / 255.0;
+    if (mode == 3u) return b < 128.0 ? 2.0 * b * s / 255.0 : 255.0 - 2.0 * (255.0 - b) * (255.0 - s) / 255.0;
+    if (mode == 4u) return min(b, s);
+    if (mode == 5u) return max(b, s);
+    if (mode == 6u) { if (b <= 0.0) return 0.0; if (s >= 255.0) return 255.0; return min(b * 255.0 / (255.0 - s), 255.0); }
+    if (mode == 7u) { if (b >= 255.0) return 255.0; if (s <= 0.0) return 0.0; return max(255.0 - (255.0 - b) * 255.0 / s, 0.0); }
+    if (mode == 8u) return s < 128.0 ? 2.0 * b * s / 255.0 : 255.0 - 2.0 * (255.0 - b) * (255.0 - s) / 255.0;
+    if (mode == 9u) {
+        float cb = b / 255.0, cs = s / 255.0;
+        if (cs <= 0.5) return 255.0 * (cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb));
+        float d = cb <= 0.25 ? ((16.0 * cb - 12.0) * cb + 4.0) * cb : sqrt(cb);
+        return 255.0 * (cb + (2.0 * cs - 1.0) * (d - cb));
+    }
+    if (mode == 10u) return abs(b - s);
+    if (mode == 11u) return b + s - 2.0 * b * s / 255.0;
+    if (mode == 12u) return min(b + s, 255.0);
+    return s;
+}
+// точка запаса групп в кадре RGBA16Float (две половинки на число): цвет × непрозрачность и непрозрачность, 0…255
+static float4 tb_lpx16(const device uint *lb, uint at) {
+    float2 rg = float2(as_type<half2>(lb[2u * at])), ba = float2(as_type<half2>(lb[2u * at + 1u]));
+    return clamp(float4(rg, ba), float4(0.0), float4(1.0)) * 255.0;
+}
 fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], const device uint *img [[buffer(1)]],
-                       const device uint4 *pl [[buffer(2)]], const device uint *fr [[buffer(3)]], constant TbK &kc [[buffer(14)]]) {
+                       const device uint4 *pl [[buffer(2)]], const device uint *fr [[buffer(3)]], const device uint *lb [[buffer(8)]], constant TbK &kc [[buffer(14)]]) {
     int2 p = int2(v.pos.xy);
     uint m = v.cm.y, k = m >> 30;
     if (m == 12u || m == 13u) {   // размытие (blur_rect): шатёр по строкам (12) или столбцам (13); fr — копия кадра 8 бит
@@ -127,6 +172,82 @@ fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], c
         TbOut o;
         o.c = float4((float3(float((sr + S / 2u) / S), float((sg + S / 2u) / S), float((sb + S / 2u) / S)) + 0.25) / 255.0, 1.0);
         o.d = 0.0;
+        return o;
+    }
+    if (m == 15u) {   // группа ложится (group_end): запас lb — нарисованное, маска, что под ней; планы — место, флаги, фильтры
+        int2 lo = v.q.xy >> 4, hi = v.q.zw >> 4;
+        if (p.x < lo.x || p.y < lo.y || p.x >= hi.x || p.y >= hi.y) discard_fragment();
+        uint at = v.cm.x;
+        uint4 P0 = pl[at], P1 = pl[at + 1u];
+        uint fl = P1.w, op = fl & 255u, bl = (fl >> 8) & 255u, nf = (fl >> 20) & 15u;
+        bool top = (fl & 0x10000u) != 0u, hasm = (fl & 0x20000u) != 0u;
+        uint i = uint(p.y - int(P0.y)) * P0.z + uint(p.x - int(P0.x));
+        uint kcv = kc.r > 0 ? tb_kcov(p, kc) : 255u;
+        TbOut o;
+        o.d = 0.0;
+        if (kc.hdr != 0) {
+            float4 L = tb_lpx16(lb, P1.x + i);
+            float A = L.a; float3 pp = min(L.rgb, float3(A));
+            if (hasm) { float mk = tb_lpx16(lb, P1.y + i).a; A *= mk / 255.0; pp *= mk / 255.0; }
+            if (nf == 0u && bl == 0u) { A *= float(op) / 255.0; pp *= float(op) / 255.0; }
+            else {
+                if (A <= 0.0) discard_fragment();
+                float3 sc = min(pp * 255.0 / A, float3(255.0));
+                float a = A;
+                for (uint f = 0u; f < nf; f++) {
+                    int4 r0 = as_type<int4>(pl[at + 2u + 3u * f]), r1 = as_type<int4>(pl[at + 3u + 3u * f]), r2 = as_type<int4>(pl[at + 4u + 3u * f]);
+                    if ((fl & (1u << (24u + f))) != 0u) { a = clamp(a * float(r0.x) / 1024.0, 0.0, 255.0); continue; }
+                    float3 n = float3(dot(float3(r0.xyz), sc), dot(float3(r1.xyz), sc), dot(float3(r2.xyz), sc)) + float3(float(r0.w), float(r1.w), float(r2.w));
+                    sc = clamp(n / 1024.0, float3(0.0), float3(255.0));
+                }
+                a *= float(op) / 255.0;
+                if (bl != 0u && a > 0.0) {
+                    float4 U = tb_lpx16(lb, P1.z + i);
+                    float ua = top ? 255.0 : U.a;
+                    if (ua > 0.0) {
+                        float3 ub = top ? U.rgb : min(U.rgb * 255.0 / ua, float3(255.0));
+                        sc = ((255.0 - ua) * sc + ua * float3(tb_blendf(bl, ub.r, sc.r), tb_blendf(bl, ub.g, sc.g), tb_blendf(bl, ub.b, sc.b))) / 255.0;
+                    }
+                }
+                A = a; pp = sc * a / 255.0;
+            }
+            A *= float(kcv) / 255.0; pp *= float(kcv) / 255.0;
+            if (A <= 0.0) discard_fragment();
+            o.c = float4(pp, A) / 255.0;
+            return o;
+        }
+        uint lp = lb[P1.x + i];
+        int A = int(lp >> 24);
+        int3 pp = min(int3(int((lp >> 16) & 255u), int((lp >> 8) & 255u), int(lp & 255u)), int3(A));
+        if (hasm) { int mk = int(lb[P1.y + i] >> 24); A = (A * mk + 127) / 255; pp = (pp * mk + 127) / 255; }
+        if (nf == 0u && bl == 0u) { A = (A * int(op) + 127) / 255; pp = (pp * int(op) + 127) / 255; }
+        else {
+            if (A == 0) discard_fragment();
+            int3 sc = min((pp * 255 + A / 2) / A, int3(255));
+            int a = A;
+            for (uint f = 0u; f < nf; f++) {
+                int4 r0 = as_type<int4>(pl[at + 2u + 3u * f]), r1 = as_type<int4>(pl[at + 3u + 3u * f]), r2 = as_type<int4>(pl[at + 4u + 3u * f]);
+                if ((fl & (1u << (24u + f))) != 0u) { a = clamp((a * r0.x + 512) >> 10, 0, 255); continue; }
+                int3 n = int3(r0.x * sc.r + r0.y * sc.g + r0.z * sc.b + r0.w + 512, r1.x * sc.r + r1.y * sc.g + r1.z * sc.b + r1.w + 512,
+                              r2.x * sc.r + r2.y * sc.g + r2.z * sc.b + r2.w + 512) >> 10;
+                sc = clamp(n, int3(0), int3(255));
+            }
+            a = (a * int(op) + 127) / 255;
+            if (bl != 0u && a > 0) {
+                uint up = lb[P1.z + i];
+                int ua = top ? 255 : int(up >> 24);
+                if (ua > 0) {
+                    int3 ub = int3(int((up >> 16) & 255u), int((up >> 8) & 255u), int(up & 255u));
+                    if (ua < 255) ub = min((ub * 255 + ua / 2) / ua, int3(255));
+                    sc = ((255 - ua) * sc + ua * int3(tb_blendch(bl, ub.r, sc.r), tb_blendch(bl, ub.g, sc.g), tb_blendch(bl, ub.b, sc.b)) + 127) / 255;
+                }
+            }
+            A = a;
+            pp = (sc * a + 127) / 255;
+        }
+        if (kcv < 255u) { A = (A * int(kcv) + 127) / 255; pp = (pp * int(kcv) + 127) / 255; }
+        if (A == 0) discard_fragment();
+        o.c = float4(float3(pp), float(A)) / 255.0;
         return o;
     }
     float depth = 0.0;
