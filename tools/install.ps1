@@ -59,6 +59,8 @@ New-Item -ItemType Directory -Force -Path (Join-Path $lib 'fonts') | Out-Null
 Copy-Item -Force lib\fonts\* (Join-Path $lib 'fonts')
 New-Item -ItemType Directory -Force -Path (Join-Path $lib 'back') | Out-Null
 Copy-Item -Force lib\back\* (Join-Path $lib 'back')
+New-Item -ItemType Directory -Force -Path (Join-Path $lib 'tbs') | Out-Null
+Copy-Item -Force lib\tbs\* (Join-Path $lib 'tbs')
 
 # 5) эта папка — в PATH пользователя, чтобы tb работал в любом терминале
 $path = [Environment]::GetEnvironmentVariable('Path', 'User')

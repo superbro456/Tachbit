@@ -336,6 +336,10 @@ static const char *const tb_lang_tab[] = {
     "image_new(w, h)  →  номер новой пустой (прозрачной) картинки", "image_new(w, h)  →  number of a new empty (transparent) picture",
     "draw_into(картинка)  — дальше 2D рисуется в картинку; draw_into(-1) — снова на экран", "draw_into(picture)  — draw 2D into the picture from now on; draw_into(-1) — back to the screen",
     "group_begin(непрозрачность 0..255)  — дальше рисуется группа; group_end() кладёт её целиком полупрозрачной", "group_begin(opacity 0..255)  — draw a group from now on; group_end() lays it down as one see-through piece",
+    "group_begin_in(x, y, ширина, высота, непрозрачность)  — группа только в этом месте (быстрее); дальше как group_begin", "group_begin_in(x, y, width, height, opacity)  — a group only in this place (faster); otherwise like group_begin",
+    "group_mask()  — дальше в группе рисуется маска: где она непрозрачная, группа видна", "group_mask()  — from now on draw the group's mask: the group shows where the mask is opaque",
+    "group_blend(\"multiply\")  — как группа смешается с тем, что под ней в слое: multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light, difference, exclusion, add", "group_blend(\"multiply\")  — how the group blends with what is under it in its layer: multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light, difference, exclusion, add",
+    "group_filter(\"brightness\", 1.2)  — фильтр группы, как filter в CSS: brightness, contrast, saturate, grayscale, sepia, invert, opacity, hue", "group_filter(\"brightness\", 1.2)  — a filter on the group, like CSS filter: brightness, contrast, saturate, grayscale, sepia, invert, opacity, hue",
     "group_end()  — положить группу из group_begin на экран", "group_end()  — lay the group from group_begin onto the screen",
     "draw_image_turn(картинка, cx, cy, угол, масштаб)  — картинка с центром (cx, cy), повёрнутая (градусы) и увеличенная", "draw_image_turn(picture, cx, cy, angle, scale)  — picture centred at (cx, cy), turned (degrees) and scaled",
     "слишком много слоёв друг в друге (до 16)", "too many layers inside each other (up to 16)",
@@ -5900,6 +5904,31 @@ TB_API size_t tb_imgpx_n = 0;
 // и копировала все картинки заново: анимация цвета текста лагала.
 static size_t tb_img_up = 0, tb_img_cap = 0;   // сколько точек уже на видеокарте; сколько влезает
 static int tb_img_tail(void) { return tb_img_dirty == 1 && tb_img_up <= tb_imgpx_n && tb_imgpx_n <= tb_img_cap; }
+// поменялся кусок старых точек (слои, повороты, draw_into): tb_img_dirty |= 4, а копируется только этот кусок,
+// а не все картинки (фото по 20 МБ не едут на видеокарту каждый кадр из-за одной маленькой группы)
+static size_t tb_img_lo = (size_t)-1, tb_img_hi = 0;
+static void tb_img_touch(long long id) {
+    if (id < 0 || id >= tb_nimg) return;
+    size_t a = tb_imgs[id].off, b = a + (size_t)tb_imgs[id].w * tb_imgs[id].h;
+    if (a < tb_img_lo) tb_img_lo = a;
+    if (b > tb_img_hi) tb_img_hi = b;
+    tb_img_dirty |= 4;
+}
+// копировать на видеокарту: всё (2), кусок (4), хвост (1). Отдаёт, нужно ли ждать видеокарту
+static int tb_img_sync(uint32_t *gpu) {
+    int waited = 0;
+    if (tb_img_dirty & 2) tb_img_up = 0;
+    else if ((tb_img_dirty & 4) && tb_img_lo < tb_img_hi) {
+        size_t hi = tb_img_hi < tb_img_up ? tb_img_hi : tb_img_up;
+        if (tb_img_lo < hi) memcpy(gpu + tb_img_lo, tb_imgpx + tb_img_lo, (hi - tb_img_lo) * 4);
+        waited = 1;
+    }
+    if (tb_imgpx_n > tb_img_up) memcpy(gpu + tb_img_up, tb_imgpx + tb_img_up, (tb_imgpx_n - tb_img_up) * 4);
+    tb_img_up = tb_imgpx_n;
+    tb_img_lo = (size_t)-1; tb_img_hi = 0;
+    tb_img_dirty = 0;
+    return waited;
+}
 // картинка из байтов в памяти (PNG, JPEG, BMP, GIF, WebP) → номер картинки; -1 и tb_err — не вышло
 TB_API long long tb_image_add(const unsigned char *d, size_t sz) {
     int w = 0, h = 0; const char *why = 0;
@@ -6535,7 +6564,10 @@ TB_API void tb_gpu_kmark(void);
 // рисует готовую картинку, поэтому кадры совпадают точка в точку. В старшем байте точки слоя — прозрачность,
 // как у rgba (0 — непрозрачная, 255 — пусто); полупрозрачное поверх пустого смешивается честно (tb_mix_a)
 enum { TB_LAY_MAX = 16, TB_GRP_MAX = 64 };
-typedef struct { uint32_t *px; int gw, gh, gpu, kn, kover; long long k[9], img, op; long long ks[TB_CLIP_MAX][9]; } tb_lay_t;
+// rx..rh — место группы (group_begin_in: всё вне его не рисуется и не кладётся), mask — слой-маска группы под ним,
+// blend — как группа смешивается с тем, что под ней, fk/fa — фильтры (group_filter) по очереди
+enum { TB_FX_MAX = 8 };
+typedef struct { uint32_t *px; int gw, gh, gpu, kn, kover; long long k[9], img, op; long long ks[TB_CLIP_MAX][9]; int rx, ry, rw, rh, mask, blend, nf; int fk[TB_FX_MAX]; double fa[TB_FX_MAX]; } tb_lay_t;
 TB_API tb_lay_t tb_lays[TB_LAY_MAX];
 TB_API int tb_lay_n;
 TB_API long long tb_grp_img[TB_GRP_MAX];   // картинки для групп: i-я группа кадра берёт i-ю (видеокарта рисует их в конце кадра)
@@ -11771,10 +11803,8 @@ static void tb_vk_scrpass(VkCommandBuffer cb, int s, const tb_ginst *g) {
 static void *tb_vk_pmap = 0;
 TB_API int tb_vk_images(void) {
     if (tb_vk.pbuf && tb_imgpx_n <= tb_img_cap) {
-        if (!tb_img_tail()) { tbvk_DeviceWaitIdle(tb_vk.dev); tb_img_up = 0; }
-        if (tb_imgpx_n > tb_img_up) memcpy((uint32_t *)tb_vk_pmap + tb_img_up, tb_imgpx + tb_img_up, (tb_imgpx_n - tb_img_up) * 4);
-        tb_img_up = tb_imgpx_n;
-        tb_img_dirty = 0;
+        if (!tb_img_tail()) tbvk_DeviceWaitIdle(tb_vk.dev);
+        tb_img_sync((uint32_t *)tb_vk_pmap);
         return 1;
     }
     if (tb_vk.pbuf) {
@@ -11790,6 +11820,7 @@ TB_API int tb_vk_images(void) {
     tb_vk_pmap = map;
     if (tb_imgpx_n) memcpy(map, tb_imgpx, tb_imgpx_n * 4);
     tb_img_up = tb_imgpx_n;
+    tb_img_lo = (size_t)-1; tb_img_hi = 0;
     VkDescriptorBufferInfo dbi = { tb_vk.pbuf, 0, sz };
     VkWriteDescriptorSet wds = { 35, 0, tb_vk.ds, 1, 0, 1, 7, 0, &dbi, 0 };
     tbvk_UpdateDescriptorSets(tb_vk.dev, 1, &wds, 0, 0);
@@ -12955,10 +12986,8 @@ TB_API void tb_mtl_idle(void) {
 TB_API int tb_mtl_images(void) {
     if (tb_mtl.pbuf && tb_imgpx_n <= tb_img_cap) {
         uint32_t *gpu = (uint32_t *)TB_MSG(void *, tb_mtl.pbuf, "contents");
-        if (!tb_img_tail()) { tb_mtl_idle(); tb_img_up = 0; }
-        if (tb_imgpx_n > tb_img_up) memcpy(gpu + tb_img_up, tb_imgpx + tb_img_up, (tb_imgpx_n - tb_img_up) * 4);
-        tb_img_up = tb_imgpx_n;
-        tb_img_dirty = 0;
+        if (!tb_img_tail()) tb_mtl_idle();
+        tb_img_sync(gpu);
         return 1;
     }
     tb_mtl_idle();
@@ -12969,6 +12998,7 @@ TB_API int tb_mtl_images(void) {
     if (!tb_mtl.pbuf) { tb_img_cap = 0; return 0; }
     if (tb_imgpx_n) memcpy(TB_MSG(void *, tb_mtl.pbuf, "contents"), tb_imgpx, tb_imgpx_n * 4);
     tb_img_up = tb_imgpx_n;
+    tb_img_lo = (size_t)-1; tb_img_hi = 0;
     tb_img_dirty = 0;
     return 1;
 }
@@ -15658,7 +15688,7 @@ TB_API void tb_draw_into(long long img) {
         for (long long i = 0; i < (long long)L.gw * L.gh; i++) dst[i] = buf[i] ^ 0xFF000000u;
         free(buf);
         tb_imgs[L.img].mipok = 0;   // уменьшенные копии (3D) — пересобрать
-        tb_img_dirty |= 2;
+        tb_img_touch(L.img);
     }
     if (img < 0) return;
     if (img >= tb_nimg) { tb_err = "нет такой картинки"; return; }
@@ -15666,32 +15696,198 @@ TB_API void tb_draw_into(long long img) {
 }
 // group_begin(непрозрачность 0..255) … group_end(): всё между ними рисуется вместе и ложится одной полупрозрачной
 // картинкой (как opacity у блока в CSS): перекрытия внутри группы не просвечивают друг через друга
+TB_API void tb_group_begin_in(long long x, long long y, long long w, long long h, long long op);
 TB_API void tb_group_begin(long long op) {
     TB_SCENE();
     if (!tb_px) return;
-    tb_lay_push(tb_gw, tb_gh, -1, op < 0 ? 0 : op > 255 ? 255 : op);
+    tb_group_begin_in(0, 0, tb_gw, tb_gh, op);
+}
+// group_begin_in(x, y, w, h, непрозрачность): группа только в этом месте — быстрее (чистится, сохраняется
+// и едет на видеокарту только оно), всё вне места не рисуется. Нужна для маски, смешивания и фильтров
+TB_API void tb_group_begin_in(long long x, long long y, long long w, long long h, long long op) {
+    TB_SCENE();
+    if (!tb_px) return;
+    long long x1 = x + w, y1 = y + h;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x1 > tb_gw) x1 = tb_gw;
+    if (y1 > tb_gh) y1 = tb_gh;
+    if (x1 < x) x1 = x;
+    if (y1 < y) y1 = y;
+    long long rw = x1 - x, rh = y1 - y;
+    if (tb_lay_n >= TB_LAY_MAX) { tb_err = "слишком много слоёв друг в друге (до 16)"; return; }
+    // слой во всё окно (рисование знает только его ширину), но чистится и читается только место
+    uint32_t *buf = malloc((size_t)tb_gw * tb_gh * 4 + 4);
+    if (!buf) { tb_err = "не хватило памяти"; return; }
+    for (long long j = y; j < y1; j++) { uint32_t *row = buf + j * tb_gw; for (long long i = x; i < x1; i++) row[i] = 0xFF000000u; }
+    tb_lay_t *L = &tb_lays[tb_lay_n++];
+    L->px = tb_px; L->gw = tb_gw; L->gh = tb_gh; L->gpu = tb_gpu_on; L->kn = tb_kn; L->kover = tb_kover; L->img = -1; L->op = op < 0 ? 0 : op > 255 ? 255 : op;
+    long long k[9] = { tb_kx0, tb_ky0, tb_kx1, tb_ky1, tb_krx0, tb_kry0, tb_krx1, tb_kry1, tb_kr };
+    memcpy(L->k, k, sizeof k);
+    memcpy(L->ks, tb_ks, sizeof tb_ks);
+    L->rx = (int)x; L->ry = (int)y; L->rw = (int)rw; L->rh = (int)rh; L->mask = 0; L->blend = 0; L->nf = 0;
+    tb_px = buf; tb_gpu_on = 0;
+    tb_kn = tb_kover = 0; tb_kx0 = x; tb_ky0 = y; tb_kx1 = x1; tb_ky1 = y1; tb_krx0 = tb_kry0 = tb_krx1 = tb_kry1 = tb_kr = 0;
+}
+// group_mask(): дальше рисуется маска группы — где она непрозрачная, группа видна, где прозрачная — нет
+// (как mask-image в CSS). Текст белым в маске и градиент в группе = текст с градиентом
+TB_API void tb_group_mask(void) {
+    TB_SCENE();
+    if (!tb_lay_n || tb_lays[tb_lay_n - 1].img >= 0 || tb_lays[tb_lay_n - 1].mask) return;
+    tb_lay_t *G = &tb_lays[tb_lay_n - 1];
+    int x = G->rx, y = G->ry, w = G->rw, h = G->rh;
+    int n = tb_lay_n;
+    tb_group_begin_in(x, y, w, h, 255);
+    if (tb_lay_n == n + 1) tb_lays[tb_lay_n - 1].mask = 1;
+}
+// режимы смешивания (mix-blend-mode в CSS): с тем, что уже нарисовано под группой в слое-родителе
+static int tb_blend_no(const char *m) {
+    static const char *names[] = { "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "add", 0 };
+    if (!m) return 0;
+    for (int i = 0; names[i]; i++) if (!strcmp(m, names[i])) return i;
+    if (!strcmp(m, "dodge")) return 6;
+    if (!strcmp(m, "burn")) return 7;
+    if (!strcmp(m, "plus") || !strcmp(m, "plus-lighter") || !strcmp(m, "lighter")) return 12;
+    return -1;
+}
+// group_blend("multiply"): как группа ляжет на то, что под ней. Видит только то, что нарисовано в том же слое
+// (внешняя группа или draw_into): прямо на экране, без слоя, смешивание обычное — так кадры процессора и видеокарты одинаковы
+TB_API void tb_group_blend(const char *mode, int line) {
+    TB_SCENE();
+    if (!tb_lay_n || tb_lays[tb_lay_n - 1].img >= 0) return;
+    tb_lay_t *L = &tb_lays[tb_lay_n - 1];
+    if (L->mask && tb_lay_n >= 2) L = &tb_lays[tb_lay_n - 2];
+    int b = tb_blend_no(mode);
+    if (b < 0) { tb_crash(line, "group_blend: нет такого смешивания — есть normal, multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light, difference, exclusion, add"); return; }
+    L->blend = b;
+}
+// group_filter("brightness", 1.2): фильтр всей группы, как filter в CSS (1 — как было). Можно несколько по очереди:
+// brightness, contrast, saturate, grayscale, sepia, invert, opacity (доля 0..1 и больше), hue (градусы)
+static int tb_filter_no(const char *m) {
+    static const char *names[] = { "brightness", "contrast", "saturate", "grayscale", "sepia", "invert", "opacity", "hue", 0 };
+    if (!m) return -1;
+    for (int i = 0; names[i]; i++) if (!strcmp(m, names[i])) return i;
+    if (!strcmp(m, "hue-rotate")) return 7;
+    if (!strcmp(m, "greyscale")) return 3;
+    return -1;
+}
+TB_API void tb_group_filter(const char *name, double amt, int line) {
+    TB_SCENE();
+    if (!tb_lay_n || tb_lays[tb_lay_n - 1].img >= 0) return;
+    tb_lay_t *L = &tb_lays[tb_lay_n - 1];
+    if (L->mask && tb_lay_n >= 2) L = &tb_lays[tb_lay_n - 2];
+    int f = tb_filter_no(name);
+    if (f < 0) { tb_crash(line, "group_filter: нет такого фильтра — есть brightness, contrast, saturate, grayscale, sepia, invert, opacity, hue"); return; }
+    if (L->nf >= TB_FX_MAX) return;
+    L->fk[L->nf] = f; L->fa[L->nf] = amt; L->nf++;
+}
+static inline int tb_fx_c(double v) { long long q = (long long)floor(v + 0.5); return q < 0 ? 0 : q > 255 ? 255 : (int)q; }
+// фильтры на точку (цвет без прозрачности); *a — прозрачность 0..255 (opacity её меняет)
+static uint32_t tb_fx_apply(uint32_t c, int *a, const int *fk, const double *fa, int nf) {
+    double r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    for (int i = 0; i < nf; i++) {
+        double t = fa[i], nr = r, ng = g, nb = b;
+        switch (fk[i]) {
+        case 0: nr = r * t; ng = g * t; nb = b * t; break;
+        case 1: nr = (r - 127.5) * t + 127.5; ng = (g - 127.5) * t + 127.5; nb = (b - 127.5) * t + 127.5; break;
+        case 3: t = 1 - (t > 1 ? 1 : t < 0 ? 0 : t); /* серость = насыщенность 1 − t */
+        /* fallthrough */
+        case 2:   // матрица saturate из стандарта Filter Effects (как в браузере)
+            nr = (0.213 + 0.787 * t) * r + (0.715 - 0.715 * t) * g + (0.072 - 0.072 * t) * b;
+            ng = (0.213 - 0.213 * t) * r + (0.715 + 0.285 * t) * g + (0.072 - 0.072 * t) * b;
+            nb = (0.213 - 0.213 * t) * r + (0.715 - 0.715 * t) * g + (0.072 + 0.928 * t) * b;
+            break;
+        case 4: { double u = 1 - (t > 1 ? 1 : t < 0 ? 0 : t);
+            nr = (0.393 + 0.607 * u) * r + (0.769 - 0.769 * u) * g + (0.189 - 0.189 * u) * b;
+            ng = (0.349 - 0.349 * u) * r + (0.686 + 0.314 * u) * g + (0.168 - 0.168 * u) * b;
+            nb = (0.272 - 0.272 * u) * r + (0.534 - 0.534 * u) * g + (0.131 + 0.869 * u) * b;
+            break; }
+        case 5: if (t > 1) t = 1; if (t < 0) t = 0; nr = r + (255 - 2 * r) * t; ng = g + (255 - 2 * g) * t; nb = b + (255 - 2 * b) * t; break;
+        case 6: { double q = *a * (t > 1 ? 1 : t < 0 ? 0 : t); *a = tb_fx_c(q); break; }
+        case 7: { double rad = t * 3.14159265358979323846 / 180, cs = cos(rad), sn = sin(rad);
+            nr = (0.213 + cs * 0.787 - sn * 0.213) * r + (0.715 - cs * 0.715 - sn * 0.715) * g + (0.072 - cs * 0.072 + sn * 0.928) * b;
+            ng = (0.213 - cs * 0.213 + sn * 0.143) * r + (0.715 + cs * 0.285 + sn * 0.140) * g + (0.072 - cs * 0.072 - sn * 0.283) * b;
+            nb = (0.213 - cs * 0.213 - sn * 0.787) * r + (0.715 - cs * 0.715 + sn * 0.715) * g + (0.072 + cs * 0.928 + sn * 0.072) * b;
+            break; }
+        }
+        r = tb_fx_c(nr); g = tb_fx_c(ng); b = tb_fx_c(nb);
+    }
+    return (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+}
+// одно смешивание канала: b — что под группой, s — группа (0..255)
+static int tb_blend_ch(int mode, int b, int s) {
+    switch (mode) {
+    case 1: return (b * s + 127) / 255;
+    case 2: return b + s - (b * s + 127) / 255;
+    case 3: return b < 128 ? (2 * b * s + 127) / 255 : 255 - (2 * (255 - b) * (255 - s) + 127) / 255;
+    case 4: return b < s ? b : s;
+    case 5: return b > s ? b : s;
+    case 6: if (b == 0) return 0; if (s >= 255) return 255; { int q = b * 255 / (255 - s); return q > 255 ? 255 : q; }
+    case 7: if (b >= 255) return 255; if (s <= 0) return 0; { int q = 255 - (255 - b) * 255 / s; return q < 0 ? 0 : q; }
+    case 8: return s < 128 ? (2 * b * s + 127) / 255 : 255 - (2 * (255 - b) * (255 - s) + 127) / 255;
+    case 9: { double cb = b / 255.0, cs = s / 255.0, d, r;
+        if (cs <= 0.5) r = cb - (1 - 2 * cs) * cb * (1 - cb);
+        else { d = cb <= 0.25 ? ((16 * cb - 12) * cb + 4) * cb : sqrt(cb); r = cb + (2 * cs - 1) * (d - cb); }
+        return tb_fx_c(r * 255); }
+    case 10: return b > s ? b - s : s - b;
+    case 11: return b + s - (2 * b * s + 127) / 255;
+    case 12: return b + s > 255 ? 255 : b + s;
+    }
+    return s;
 }
 TB_API void tb_group_end(void) {
     TB_SCENE();
     if (!tb_lay_n || tb_lays[tb_lay_n - 1].img >= 0) return;
     tb_lay_t L;
+    uint32_t *mbuf = 0;
+    if (tb_lays[tb_lay_n - 1].mask) { mbuf = tb_lay_pop(&L); if (!tb_lay_n || tb_lays[tb_lay_n - 1].img >= 0) { free(mbuf); return; } }
     uint32_t *buf = tb_lay_pop(&L);
+    int rx = L.rx, ry = L.ry, rw = L.rw, rh = L.rh, gw = L.gw;
+    if (rw <= 0 || rh <= 0) { free(buf); free(mbuf); return; }
     long long id = tb_grp_used < tb_grp_nimg ? tb_grp_img[tb_grp_used] : -1;
-    if (id >= 0 && (tb_imgs[id].w != L.gw || tb_imgs[id].h != L.gh)) id = -1;
-    if (id < 0) {
-        id = tb_image_new(L.gw, L.gh);
-        if (id < 0) { free(buf); return; }
+    if (id < 0 || tb_imgs[id].w < rw || tb_imgs[id].h < rh) {
+        // картинка группы только растёт: старую того же места берём снова, мельче — новая побольше
+        long long nw = rw, nh = rh;
+        if (id >= 0) { if (tb_imgs[id].w > nw) nw = tb_imgs[id].w; if (tb_imgs[id].h > nh) nh = tb_imgs[id].h; }
+        id = tb_image_new(nw, nh);
+        if (id < 0) { free(buf); free(mbuf); return; }
         if (tb_grp_used < TB_GRP_MAX) { tb_grp_img[tb_grp_used] = id; if (tb_grp_nimg <= tb_grp_used) tb_grp_nimg = tb_grp_used + 1; }
     }
     tb_grp_used++;
+    int iw = tb_imgs[id].w, ih = tb_imgs[id].h;
     uint32_t *dst = tb_imgpx + tb_imgs[id].off;
-    for (long long i = 0; i < (long long)L.gw * L.gh; i++) {
-        uint32_t v = buf[i], a = ((255 - (v >> 24)) * (uint32_t)L.op + 127) / 255;
-        dst[i] = (v & 0xFFFFFF) | a << 24;
+    if (iw > rw || ih > rh) memset(dst, 0, (size_t)iw * ih * 4);
+    // смешивание видит только слой под группой (процессор): тогда оба рисования одинаковы
+    int blend = tb_lay_n > 0 ? L.blend : 0;
+    for (int j = 0; j < rh; j++) {
+        const uint32_t *src = buf + (size_t)(ry + j) * gw + rx;
+        const uint32_t *msk = mbuf ? mbuf + (size_t)(ry + j) * gw + rx : 0;
+        const uint32_t *und = blend ? tb_px + (size_t)(ry + j) * tb_gw + rx : 0;
+        uint32_t *out = dst + (size_t)j * iw;
+        for (int i = 0; i < rw; i++) {
+            uint32_t v = src[i];
+            int a = 255 - (int)(v >> 24);
+            if (msk) a = (a * (255 - (int)(msk[i] >> 24)) + 127) / 255;
+            uint32_t c = v & 0xFFFFFF;
+            if (L.nf && a > 0) c = tb_fx_apply(c, &a, L.fk, L.fa, L.nf);
+            a = (a * (int)L.op + 127) / 255;
+            if (blend && a > 0) {
+                uint32_t bv = und[i];
+                int ab = 255 - (int)(bv >> 24), o = 0;
+                for (int sh = 0; sh <= 16; sh += 8) {
+                    int cs = (c >> sh) & 255, cb = (bv >> sh) & 255;
+                    int mixd = ((255 - ab) * cs + ab * tb_blend_ch(blend, cb, cs) + 127) / 255;
+                    o |= mixd << sh;
+                }
+                c = (uint32_t)o;
+            }
+            out[i] = c | (uint32_t)a << 24;
+        }
     }
     free(buf);
-    tb_img_dirty |= 2;
-    tb_draw_image_a(id, 0, 0);
+    free(mbuf);
+    tb_img_touch(id);
+    tb_draw_image_a(id, rx, ry);
 }
 // draw_image_turn(картинка, cx, cy, угол, масштаб): картинка с центром в (cx, cy), повёрнутая на угол (градусы,
 // по часовой) и увеличенная в масштаб раз — как transform: rotate() scale() в CSS. Точки берутся плавно (между
@@ -15744,7 +15940,7 @@ TB_API void tb_draw_image_turn(long long id, double cx, double cy, double deg, d
         for (int ch = 0; ch < 3; ch++) { double q = acc[ch] / acc[3] + 0.5; o |= (uint32_t)(q > 255 ? 255 : q) << (16 - 8 * ch); }
         dst[j * tw + i] = o;
     }
-    tb_img_dirty |= 2;
+    tb_img_touch(t);
     tb_draw_image_a(t, x0, y0);
 }
 // новый кадр: слои, которые забыли закрыть, закрываются (картинки получают нарисованное, группы — пропадают)
@@ -19376,6 +19572,10 @@ TB_B(long long, image_new, (long long w, long long h, int line), tb_image_new(w,
 TB_BV(draw_into, (long long i, int line), tb_draw_into(i))
 TB_BV(group_begin, (long long op, int line), tb_group_begin(op))
 TB_BV(group_end, (int line), tb_group_end())
+TB_BV(group_begin_in, (long long x, long long y, long long w, long long h, long long op, int line), tb_group_begin_in(x, y, w, h, op))
+TB_BV(group_mask, (int line), tb_group_mask())
+TB_BV(group_blend, (const char *m, int line), tb_group_blend(m, line))
+TB_BV(group_filter, (const char *m, double a, int line), tb_group_filter(m, a, line))
 TB_BV(draw_image_turn, (long long i, double x, double y, double a, double s, int line), tb_draw_image_turn(i, x, y, a, s))
 TB_BV(draw_shadow, (long long x, long long y, long long w, long long h, long long r, long long size, long long c, int line), tb_draw_shadow(x, y, w, h, r, size, c))
 TB_BV(draw_gradient, (long long x, long long y, long long w, long long h, long long r, long long c1, long long c2, double a, int line), tb_draw_gradient(x, y, w, h, r, c1, c2, a))

@@ -87,6 +87,22 @@
   "sig": "group_end()",
   "doc": "group_end() — положить группу из group_begin на экран"
  },
+ "group_begin_in": {
+  "sig": "group_begin_in(x, y, ширина, высота, непрозрачность)",
+  "doc": "group_begin_in(x, y, w, h, 0..255) … group_end() — группа только в этом месте: быстрее, всё вне места не рисуется. С ней работают group_mask, group_blend, group_filter"
+ },
+ "group_mask": {
+  "sig": "group_mask()",
+  "doc": "group_mask() — дальше в группе рисуется маска: где она непрозрачная, группа видна (как mask-image в CSS). Белый текст в маске над градиентом — текст с градиентом"
+ },
+ "group_blend": {
+  "sig": "group_blend(режим)",
+  "doc": "group_blend(\"multiply\") — как группа смешается с тем, что под ней в слое (mix-blend-mode): multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light, difference, exclusion, add"
+ },
+ "group_filter": {
+  "sig": "group_filter(имя, сила)",
+  "doc": "group_filter(\"grayscale\", 1) — фильтр группы, как filter в CSS (1 — как было): brightness, contrast, saturate, grayscale, sepia, invert, opacity, hue (градусы); несколько — по очереди"
+ },
  "blur_rect": {
   "sig": "blur_rect(x, y, w, h, r)",
   "doc": "blur_rect(x, y, w, h, r) — размыть то, что уже нарисовано в прямоугольнике (радиус r): матовое стекло — размыть, потом положить полупрозрачный цвет"

@@ -1,0 +1,444 @@
+// Вещи внутри вещей, как div в div: что написано под вещью с отступом — лежит внутри неё.
+// box — пустая коробка (как div): раскладывает то, что внутри, через flow:
+//   column — сверху вниз (так по умолчанию), row — в ряд, wrap — в ряд с переносом, grid — сеткой, stack — друг на друге.
+// Имена временные.
+
+use basic.tbs
+
+// ---------- экран 1: страница сайта только из коробок ----------
+screen site 1x1
+    theme: solid
+    backcolor: radial(rgba(107, 91, 255, 0.35) at top left), radial(rgba(58, 214, 193, 0.25) at bottom right), #0b0e1a
+    pad: 0
+
+    box page (A1)
+        flow: column
+        gap: 28
+        padding: 26 40
+        overflow: scroll
+
+        // шапка: логотип слева, ссылки посередине, кнопка справа (justify: between)
+        box top
+            flow: row
+            align.items: center
+            justify: between
+            padding: 10 18
+            corner.radius: 16
+            backcolor: rgba(255, 255, 255, 0.05)
+            corner.bottom: 1 rgba(255, 255, 255, 0.12)
+            box brand
+                flow: row
+                align.items: center
+                gap: 10
+                box mark
+                    width: 28
+                    height: 28
+                    corner.radius: 9
+                    backcolor: gradient(135deg, #3ad6c1, #6b5bff)
+                text name
+                    text: Tachbit
+                    font: heavy
+                    size: 18
+            box links
+                flow: row
+                gap: 26
+                link l1
+                    text: Возможности
+                link l2
+                    text: Цены
+                link l3
+                    text: Книги
+            glowbtn hi
+                text: Войти
+                padding: 8 18
+
+        // первый экран: слева текст, справа плитки
+        box hero
+            flow: row
+            gap: 40
+            align.items: center
+            box words
+                grow: 1
+                flow: column
+                gap: 16
+                badge fresh
+                    text: Новое: коробки и flex
+                    align.self: start
+                title head
+                    text: Интерфейс как на сайте
+                    size: 46
+                    font: heavy
+                    color: gradient(to right, #ffffff, #b9a8ff, #3ad6c1)
+                    spacing: -0.02em
+                text lead
+                    text: Коробка в коробке, ряды и сетки, свои виды из библиотеки — пишешь один раз, ставишь где угодно.
+                    wrap: yes
+                    color: rgba(220, 226, 255, 0.72)
+                    size: 17
+                box acts
+                    flow: row
+                    gap: 12
+                    glowbtn buy
+                        text: Начать
+                    btn more
+                        text: Документация
+                        look: ghost
+                        corner.width: 1
+                        corner.color: rgba(255, 255, 255, 0.25)
+                        shape: pill
+                        height: 44
+            box tiles
+                width: 400
+                flow: grid
+                cols: 2
+                gap: 14
+                stat s1
+                    label: Кадр
+                    value: 2.1 мс
+                    change: в 8 раз быстрее
+                stat s2
+                    label: Вещей
+                    value: 27 видов
+                    change: + свои
+                    tone: #b9a8ff
+                stat s3
+                    span: all
+                    label: Строк в примере
+                    value: 180
+                    change: без единой координаты
+                    tone: #ffb86b
+
+        // сетка карточек: столько столбцов по 240, сколько влезает
+        heading feat
+            text: Что умеет коробка
+        box cards
+            flow: grid
+            cols: fill 240
+            gap: 16
+            card c1
+                flow: column
+                gap: 8
+                corner.top: 3 #3ad6c1
+                subtitle t
+                    text: flow: row / column
+                note n
+                    text: Ряд или столбик, как flex
+                    wrap: yes
+            card c2
+                flow: column
+                gap: 8
+                corner.top: 3 #6b5bff
+                subtitle t
+                    text: flow: grid
+                note n
+                    text: Сетка столбцов, span на несколько
+                    wrap: yes
+            card c3
+                flow: column
+                gap: 8
+                corner.top: 3 #ff6ea0
+                subtitle t
+                    text: justify и align
+                note n
+                    text: Где стоят вещи вдоль и поперёк
+                    wrap: yes
+            card c4
+                flow: column
+                gap: 8
+                corner.top: 3 #ffb86b
+                subtitle t
+                    text: grow
+                note n
+                    text: Кто забирает свободное место
+                    wrap: yes
+
+// ---------- экран 2: готовые виды из lib/tbs/basic.tbs ----------
+screen kinds 1x1
+    theme: solid
+    backcolor: gradient(160deg, #141a33, #0b0e1a)
+    pad: 0
+
+    box all (A1)
+        flow: row
+        gap: 28
+        padding: 36
+        align.items: start
+        box left
+            flow: column
+            gap: 18
+            width: 380
+            heading h
+                text: Свои виды — как компоненты
+            box badges
+                flow: wrap
+                gap: 8
+                badge b1
+                    text: Новое
+                badge b2
+                    text: Скидка 20%
+                    tone: #ff6ea0
+                badge b3
+                    text: Бета
+                    tone: #ffb86b
+                badge b4
+                    text: Готово
+                    tone: #7ee787
+            box list
+                flow: column
+                gap: 4
+                padding: 8
+                corner.radius: 20
+                backcolor: rgba(255, 255, 255, 0.05)
+                row r1
+                    name: Айгерим Нурланова
+                    note: ученица · 3 курса
+                row r2
+                    name: Тимур Каримов
+                    note: учитель · онлайн
+                row r3
+                    name: Лола Юсупова
+                    note: куратор
+            toast t1
+                head: Сохранено
+                body: Файл .tbs перечитан сам
+            toast t2
+                head: Ошибка в строке 12
+                body: такого свойства нет: colr
+                tone: #ff6ea0
+        price p1
+            name: Старт
+            cost: 0 ₽
+            f1: Все виды из basic.tbs
+            f2: Свои виды без лимита
+            f3: Примеры и книга
+            cta: Взять
+        price p2
+            name: Студия
+            cost: 990 ₽
+            f1: Всё из «Старт»
+            f2: Эффекты слоем
+            f3: Помощь в чате
+            cta: Купить
+            backcolor: gradient(160deg, rgba(107, 91, 255, 0.45), rgba(58, 214, 193, 0.18))
+            corner.color: rgba(185, 168, 255, 0.6)
+
+// ---------- экран 3: свойства CSS, которых не было ----------
+style demo from card
+    flow: column
+    gap: 10
+    padding: 18
+    corner.radius: 18
+
+screen fx 1x1
+    theme: solid
+    backcolor: #10131f
+    pad: 0
+
+    box grid (A1)
+        flow: grid
+        cols: 4
+        gap: 18
+        padding: 28
+        overflow: scroll
+
+        // рамки по сторонам
+        demo e1
+            caps c
+                text: Рамка по сторонам
+            box b
+                height: 110
+                backcolor: rgba(255, 255, 255, 0.04)
+                corner.radius: 0
+                corner.left: 4 #3ad6c1
+                corner.bottom: 2 dashed #6b5bff
+                corner.top: 1 rgba(255, 255, 255, 0.2)
+
+        // слои фона
+        demo e2
+            caps c
+                text: Несколько фонов
+            box b
+                height: 110
+                corner.radius: 14
+                backcolor: radial(rgba(255, 110, 160, 0.9) at top right), gradient(to bottom, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.6)), url(photo.jpg)
+
+        // маска: картинка исчезает книзу
+        demo e3
+            caps c
+                text: Маска
+            image m
+                src: photo.jpg
+                fit: cover
+                height: 110
+                mask: gradient(to bottom, black, transparent)
+
+        // маска фигурой
+        demo e4
+            caps c
+                text: Маска кругом
+            image m
+                src: photo.jpg
+                fit: cover
+                height: 110
+                mask: circle
+
+        // фильтры
+        demo e5
+            caps c
+                text: grayscale(1)
+            image m
+                src: photo.jpg
+                fit: cover
+                height: 110
+                filter: grayscale(1)
+        demo e6
+            caps c
+                text: sepia + contrast
+            image m
+                src: photo.jpg
+                fit: cover
+                height: 110
+                filter: sepia(0.8) contrast(1.3)
+        demo e7
+            caps c
+                text: hue-rotate(120deg)
+            image m
+                src: photo.jpg
+                fit: cover
+                height: 110
+                filter: hue-rotate(120deg) saturate(1.4)
+        demo e8
+            caps c
+                text: brightness(1.5)
+            image m
+                src: photo.jpg
+                fit: cover
+                height: 110
+                filter: brightness(1.5)
+
+        // смешивание: цветные круги поверх фото
+        demo e9
+            span: 2
+            caps c
+                text: Смешивание (blend)
+            box stage
+                flow: row
+                gap: 0
+                height: 130
+                corner.radius: 14
+                overflow: hidden
+                backimage: photo.jpg
+                box k1
+                    grow: 1
+                    justify: center
+                    backcolor: #ff3d7f
+                    blend: multiply
+                    text t
+                        text: multiply
+                        align: center
+                        color: white
+                box k2
+                    grow: 1
+                    justify: center
+                    backcolor: #3ad6c1
+                    blend: screen
+                    text t
+                        text: screen
+                        align: center
+                        color: #10131f
+                        font: bold
+                box k3
+                    grow: 1
+                    justify: center
+                    backcolor: #6b5bff
+                    blend: overlay
+                    text t
+                        text: overlay
+                        align: center
+                        color: white
+                box k4
+                    grow: 1
+                    justify: center
+                    backcolor: #ffb86b
+                    blend: difference
+                    text t
+                        text: difference
+                        align: center
+                        color: white
+
+        // текст с градиентом и разрядка
+        demo e10
+            span: 2
+            caps c
+                text: Текст с градиентом, разрядка
+            title t1
+                text: Градиент в буквах
+                size: 38
+                font: heavy
+                color: gradient(to right, #ff6ea0, #ffb86b, #3ad6c1)
+            text t2
+                text: РАЗРЯДКА 0.4EM
+                spacing: 0.4em
+                font: bold
+                color: rgba(255, 255, 255, 0.7)
+
+        // before / after: слои под и над вещью
+        demo e11
+            span: 2
+            caps c
+                text: before и after
+            box holder
+                flow: row
+                gap: 30
+                padding: 22 16
+                btn b1
+                    text: Свечение под кнопкой
+                    look: main
+                    shape: pill
+                    height: 44
+                    before
+                        inset: -5
+                        corner.radius: 999
+                        backcolor: gradient(to right, #ff6ea0, #6b5bff)
+                        opacity: 0.55
+                    after
+                        top: -8
+                        right: -8
+                        width: 20
+                        height: 20
+                        corner.radius: 10
+                        backcolor: #ffb86b
+                        corner.line: 3 #10131f
+                text price
+                    text: 990 ₽
+                    size: 28
+                    font: heavy
+                    after
+                        left: 0
+                        right: 0
+                        bottom: 0
+                        height: 3
+                        backcolor: gradient(to right, #3ad6c1, transparent)
+
+        // прокрутка внутри коробки
+        demo e12
+            span: 2
+            caps c
+                text: Прокрутка внутри (overflow: scroll)
+            box list
+                height: 120
+                flow: column
+                gap: 6
+                overflow: scroll
+                text a1
+                    text: Первая строка
+                text a2
+                    text: Вторая строка
+                text a3
+                    text: Третья строка
+                text a4
+                    text: Четвёртая строка
+                text a5
+                    text: Пятая строка
+                text a6
+                    text: Шестая строка
