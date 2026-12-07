@@ -1,209 +1,407 @@
-// Tachbit Studio: редактор сцены. Разметка и вид — здесь, 3D-остров, график кадра и шкала времени рисует main.tb
-// в места, которые отдаёт view.rect_of (viewport, tl, chart). Названия новых вещей (tree, rect_of) временные.
+// Tachbit Studio: редактор сцены. Разметка и вид — здесь; то, чего разметка не умеет, рисует main.tb:
+// фон со светом (как в старой студии examples/apps/studio), 3D-остров в окне сцены, пилюлю вкладок,
+// светлую кромку стекла, шар материала, узлы шейдера, шкалу времени, кольца кадра.
+// Места для этого main.tb берёт через view.rect_of (viewport, nav0…, mat, tl, rings, ...).
+// Названия новых вещей временные.
 
-style panel
-    backcolor: rgba(255, 255, 255, 0.08)
-    corner.radius: 16
-    corner.color: rgba(255, 255, 255, 0.28)
-    shine: yes
-    blur: 22
-    shadow: 0 14 34 rgba(0, 0, 0, 0.30)
+// стекло как в старой студии: белая 0.07 + цветной отлив 0.16 одним градиентом, тень мягкая.
+// Размытия нет: фон под стеклом и так мягкий (два пятна света), а цвет пятен виден сквозь панель
+style panel from card
+    backcolor: gradient(135deg, rgba(131, 227, 217, 0.14), rgba(255, 255, 255, 0.06))
+    corner.radius: 20
+    corner.width: 0
+    shadow: 0 6 28 rgba(5, 8, 18, 0.29)
     padding: 14
+    animate: fade-in
+    animate.time: 0.55s
 
-screen studio 5x14
+style violet from panel
+    backcolor: gradient(135deg, rgba(189, 159, 255, 0.16), rgba(255, 255, 255, 0.06))
+
+style blue from panel
+    backcolor: gradient(135deg, rgba(136, 189, 255, 0.14), rgba(255, 255, 255, 0.06))
+
+// подпись панели: заглавные, жирные, с разрядкой и своим цветом; значок слева рисует main.tb
+style label from text
+    size: 12
+    font: bold
+    spacing: 1.2
+    color: #6eebdc
+
+style muted from text
+    size: 13
+    font: regular
+    color: rgba(200, 215, 240, 0.59)
+
+// пункты меню сверху: просто текст, при наведении светлее
+style menu from btn
+    look: ghost
+    color: rgba(210, 220, 235, 0.72)
+    hover.color: #ffffff
+    size: 13
+    font: regular
+    height: 30
+    corner.radius: 8
+
+// вкладка навигации: значок (рисует main.tb на месте прозрачной точки) и текст; пилюля едет к выбранной
+style nav from btn
+    look: ghost
+    icon: dot
+    icon.color: rgba(0, 0, 0, 0)
+    height: 34
+    color: #d2dceb
+    corner.radius: 17
+    size: 13
+    font: bold
+
+style railicon from icon
+    backcolor: transparent
+    icon.color: rgba(200, 215, 240, 0.55)
+    hover.icon.color: #ffffff
+
+// стеклянная кнопка: прозрачный акрил
+style acrylic from btn
+    backcolor: rgba(255, 255, 255, 0.05)
+    hover.backcolor: rgba(255, 255, 255, 0.11)
+    corner.color: rgba(255, 255, 255, 0.20)
+    color: #eef2ff
+    flat: yes
+    corner.radius: 12
+    height: 38
+    motion: smooth 70
+
+// главная кнопка: бирюза → синий, тёмный текст, свечение (как выбранная вкладка в старой студии)
+style hot from btn
+    backcolor: gradient(to right, #2fd1bf, #3882f6)
+    hover.backcolor: gradient(to right, #4fe3d2, #5a9bff)
+    color: #0a0f19
+    font: bold
+    flat: yes
+    glow: rgba(47, 160, 230, 0.45)
+    corner.radius: 12
+    corner.width: 0
+    height: 38
+
+style prop from text
+    size: 13
+    color: rgba(210, 220, 235, 0.80)
+
+screen studio 5x15
     theme: solid
     backcolor: transparent
-    cols: 64 280 * 120 196
-    rows: 56 48 * * * * * * * * * * 34 140
+    cols: 64 280 * 172 172
+    rows: 56 46 * * * * * * * * * * 40 150 28
     pad: 14
     gap: 12
+
+    // ---------- шапка: знак, имя, меню, справа уведомления и профиль ----------
     card bar (A1:E1)
         style: panel
-        corner.radius: 14
-        padding: 10
+        backcolor: gradient(to right, rgba(131, 227, 217, 0.10), rgba(255, 255, 255, 0.05), rgba(189, 159, 255, 0.10))
+        corner.radius: 18
+        padding: 8
     image logo (A1)
         src: logo.svg
-    text name (B1)
-        text: Tachbit Studio
-        font: display
-        size: 17
-        color: #eef1f8
-    tabs main (C1)
-        color: #d3d8ff
-        items: Сцена | Инструменты | Свет | Шейдеры | Экспорт
-        value: 0
-        corner.style: line
-        accent: #8b7bff
-    icon bell (D1)
-        icon: bell
-        backcolor: transparent
-        color: #aab6ff
-    icon gear (E1)
-        icon: gear
-        backcolor: transparent
-        color: #aab6ff
-    tabs mode (C2)
-        color: #d3d8ff
-        items: Модели | Свет | Шейдеры | TAA | HDR
-        value: 1
-        corner.radius: 12
-        look: pills
+    box brand (B1)
+        flow: row
+        align.items: center
+        gap: 10
+        text name
+            text: Tachbit Studio
+            font: rounded bold
+            size: 18
+            color: #ffffff
+        chip ver
+            text: 1.4
+            size: 11
+            font: mono
+            color: #6eebdc
+            backcolor: rgba(47, 209, 191, 0.14)
+    box menu (C1)
+        flow: row
+        align.items: center
+        gap: 2
+        btn m_file
+            style: menu
+            text: Файл
+        btn m_edit
+            style: menu
+            text: Правка
+        btn m_view
+            style: menu
+            text: Вид
+        btn m_scene
+            style: menu
+            text: Сцена
+        btn m_render
+            style: menu
+            text: Рендер
+        btn m_win
+            style: menu
+            text: Окно
+        btn m_help
+            style: menu
+            text: Справка
+    box who (D1:E1)
+        flow: row
+        justify: end
+        align.items: center
+        gap: 6
+        icon bell
+            style: railicon
+            icon: bell
+        icon gear
+            style: railicon
+            icon: gear
+        avatar me
+            text: Назокат Алимова
+            status: online
+            size: 13
+            backcolor: gradient(135deg, #2fd1bf, #a573ff)
+            color: #0a0f19
+
+    // ---------- вторая строка: поиск, вкладки студии (пилюля как в старой студии), запуск ----------
+    field find (B2)
+        hint: Поиск в сцене
+        corner.radius: 14
+        backcolor: rgba(10, 14, 26, 0.30)
+        corner.color: rgba(255, 255, 255, 0.14)
+        color: #eef2ff
         flat: yes
-        accent: rgba(255, 255, 255, 0.22)
-        backcolor: rgba(255, 255, 255, 0.08)
-        corner.color: rgba(255, 255, 255, 0.28)
-        blur: 22
+    box navwrap (C2)
+        flow: row
+        justify: center
+        align.items: center
+        box navback
+            flow: row
+            align.items: center
+            gap: 4
+            padding: 6
+            backcolor: gradient(135deg, rgba(136, 189, 255, 0.14), rgba(255, 255, 255, 0.06))
+            corner.radius: 23
+            shadow: 0 6 20 rgba(5, 8, 18, 0.35)
+            btn nav0
+                style: nav
+                text: Сцена 3D
+                width: 138
+            btn nav1
+                style: nav
+                text: Шейдеры GPU
+                width: 138
+            btn nav2
+                style: nav
+                text: Анимация
+                width: 138
+            btn nav3
+                style: nav
+                text: Обзор движка
+                width: 138
+    btn play (D2:E2)
+        style: hot
+        text: Запустить сцену
+        icon: play
+        icon.color: #0a0f19
+        corner.radius: 23
+
+    // ---------- слева: полоска инструментов ----------
     card rail (A3:A14)
         style: panel
         padding: 8
     icon r0 (A3)
+        style: railicon
         icon: home
-        backcolor: transparent
-        icon.color: #44d4ff
     icon r1 (A4)
+        style: railicon
         icon: book
-        backcolor: transparent
-        icon.color: #aab6ff
     icon r2 (A5)
+        style: railicon
         icon: star
-        backcolor: transparent
-        icon.color: #aab6ff
     icon r3 (A6)
+        style: railicon
         icon: camera
-        backcolor: transparent
-        icon.color: #aab6ff
     icon r4 (A7)
+        style: railicon
         icon: user
-        backcolor: transparent
-        icon.color: #aab6ff
     icon r5 (A8)
+        style: railicon
         icon: video
-        backcolor: transparent
-        icon.color: #aab6ff
     icon r6 (A9)
+        style: railicon
         icon: mic
-        backcolor: transparent
-        icon.color: #aab6ff
     icon r7 (A10)
+        style: railicon
         icon: search
-        backcolor: transparent
-        icon.color: #aab6ff
-    icon r8 (A11)
+    icon r8 (A12)
+        style: railicon
         icon: settings
-        backcolor: transparent
-        icon.color: #aab6ff
+
+    // ---------- иерархия сцены ----------
     card hier (B3:B12)
         style: panel
-    heading htitle (B3)
-        color: #eef0ff
-        text: Иерархия
-        size: 15
+    text lab_h (B3)
+        style: label
+        text: ИЕРАРХИЯ СЦЕНЫ
+        margin: 0 24
     tree scene (B4:B12)
-        color: #d3d8ff
-        items: [scene] Сцена | > [folder #5b8cff] Остров | >> [cube] Дом | >> [cube] Мостик | >> [folder #44d4ff] Деревья | >>> [cube] Дуб 1 | >>> [cube] Дуб 2 | >>> [cube] Сосна | > [folder #ff6b6b] Свет | >> [light] Солнце | >> [light #ff9a4d] Фонарь у двери | > [camera] Камера | > [folder #c08bff] Звуки | >> [file] прибой.wav | >> [file] ветер.wav | > [folder #ffb648] Шейдеры | >> [file] вода.tb | >> [file] закат.tb
+        color: #d3dbea
+        items: [scene] Остров у маяка | > [folder #2fd1bf] Остров | >> [cube #6eebdc] Дом | >> [cube #6eebdc] Маяк | >> [cube #6eebdc] Мостик | >> [folder #8cbeff] Кристаллы | >>> [cube #2fd1bf] Бирюзовый | >>> [cube #a573ff] Фиолетовый | >> [folder #7ed68a] Деревья | >>> [cube] Дуб 1 | >>> [cube] Дуб 2 | > [folder #ffb648] Свет | >> [light #ffd27a] Луна | >> [light #ff9a4d] Фонарь у двери | >> [light #6eebdc] Луч маяка | > [camera] Камера | > [folder #c3a5ff] Звуки | >> [file] прибой.wav | >> [file] ветер.wav | > [folder #8cbeff] Шейдеры | >> [file] море.tb | >> [file] сумерки.tb
         value: 2
-        accent: #8b7bff
+        accent: rgba(47, 209, 191, 0.85)
+
+    // ---------- окно сцены: 3D рисует main.tb ----------
     card viewport (C3:C12)
         backcolor: transparent
-        corner.radius: 18
-        corner.color: rgba(255, 255, 255, 0.14)
-        shadow: none
+        corner.radius: 20
+        corner.width: 0
+        shadow: 0 10 34 rgba(5, 8, 18, 0.45)
         padding: 0
+
+    // ---------- инспектор ----------
     card insp (D3:E12)
-        style: panel
-    heading ititle (D3:E3)
-        color: #eef0ff
-        text: Инспектор: Дом
-        size: 15
-    note (D4)
+        style: violet
+    text lab_i (D3:E3)
+        style: label
+        text: ИНСПЕКТОР · ДОМ
+        color: #c3a5ff
+        margin: 0 24
+    text (D4)
+        style: prop
         text: Имя
-        color: #c3c9f5
     field iname (E4)
         value: Дом у маяка
         corner.radius: 10
-        backcolor: rgba(255, 255, 255, 0.10)
-        corner.color: rgba(255, 255, 255, 0.34)
+        backcolor: rgba(10, 14, 26, 0.30)
+        corner.color: rgba(255, 255, 255, 0.18)
+        color: #eef2ff
         flat: yes
-    note (D5)
-        text: Солнце
-        color: #c3c9f5
-    slider sun (E5)
+    // шар материала, его имя и образцы рисует main.tb
+    note mat (D5:E6)
+        text:
+    text (D7)
+        style: prop
+        text: Луна
+    slider sun (E7)
         min: 0
         max: 100
-        value: 70
-        accent: #ffb648
-    note (D6)
+        value: 62
+        accent: #ffc56b
+        flat: yes
+        track: rgba(255, 255, 255, 0.10)
+    text (D8)
+        style: prop
         text: Тени
-        color: #c3c9f5
-    slider shade (E6)
+    slider shade (E8)
         min: 0
         max: 100
         value: 82
-        accent: #8b7bff
-    note (D7)
-        text: Туман
-        color: #c3c9f5
-    slider fog (E7)
+        accent: #a573ff
+        flat: yes
+        track: rgba(255, 255, 255, 0.10)
+    text (D9)
+        style: prop
+        text: Дымка
+    slider fog (E9)
         min: 0
         max: 100
-        value: 35
-        accent: #44d4ff
-    note (D8)
-        text: Углы
-        color: #c3c9f5
-    tabs look (E8)
-        color: #d3d8ff
-        items: Острая | Таблетка
-        value: 1
-        look: pills
-        corner.radius: 14
-        accent: rgba(255, 255, 255, 0.22)
+        value: 40
+        accent: #2fd1bf
         flat: yes
-    switch taa (D9:E9)
+        track: rgba(255, 255, 255, 0.10)
+    switch taa (D10)
         flat: yes
-        color: #d3d8ff
-        text: TAA Фибоначчи 34
+        color: #d3dbea
+        text: TAA 34
         on: yes
-        accent: #44d4ff
-    switch hdr (D10:E10)
+        accent: #2fd1bf
+        track: rgba(255, 255, 255, 0.12)
+    switch hdr (E10)
         flat: yes
-        color: #d3d8ff
-        text: HDR 16 бит
+        color: #d3dbea
+        text: HDR 16F
         on: yes
-        accent: #8b7bff
-    btn build (D11:E11)
-        text: Собрать сцену
-        backcolor: rgba(150, 175, 255, 0.24)
-        corner.color: rgba(210, 225, 255, 0.55)
-        color: #ffffff
-        flat: yes
-        blur: 16
-        corner.radius: 12
-    btn export (D12:E12)
-        text: Экспорт .tbw
-        backcolor: rgba(255, 255, 255, 0.10)
-        corner.color: rgba(255, 255, 255, 0.34)
-        color: #eef2ff
-        flat: yes
-        blur: 16
-        corner.radius: 12
+        accent: #a573ff
+        track: rgba(255, 255, 255, 0.12)
+    btn export (D11)
+        style: acrylic
+        text: Экспорт
+    text hint_i (D12:E12)
+        style: muted
+        size: 11
+        text: щелчок по образцу — другой материал
+        align: center
+    btn build (E11)
+        style: hot
+        text: Собрать
+        glow: none
+        shadow: 0 6 18 rgba(47, 160, 230, 0.35)
+
+    // ---------- низ: консоль, шкала времени / узлы, кольца кадра ----------
     card cons (B13:B14)
         style: panel
-    caps (B13)
-        text: Консоль
+    text lab_c (B13)
+        style: label
+        text: КОНСОЛЬ
+        margin: 0 24
     code log (B14)
         text: ...
-        backcolor: rgba(0, 0, 0, 0.22)
-        color: #9fe8ff
+        size: 12
+        backcolor: rgba(5, 8, 18, 0.35)
+        color: #8ff0e2
+        corner.radius: 10
+
     card tlc (C13:C14)
-        style: panel
-    caps (C13)
-        text: Шкала времени анимации
+        style: blue
+    box trow (C13)
+        flow: row
+        justify: between
+        align.items: center
+        text lab_t
+            style: label
+            text: ШКАЛА ВРЕМЕНИ
+            color: #8cbeff
+            margin: 0 24
+        tabs btabs
+            items: Ключи | Узлы шейдера
+            value: 0
+            look: pills
+            flat: yes
+            size: 12
+            color: #d2dceb
+            accent: rgba(140, 190, 255, 0.24)
+            backcolor: rgba(255, 255, 255, 0.05)
+            corner.radius: 12
+            width: 240
+            height: 30
     note tl (C14)
-        text:  
+        text:
+
     card chc (D13:E14)
-        style: panel
-    caps (D13:E13)
-        text: График кадра
-    note chart (D14:E14)
-        text:  
+        style: violet
+    text lab_g (D13:E13)
+        style: label
+        text: КАДР И ВИДЕОКАРТА
+        color: #c3a5ff
+        margin: 0 24
+    note rings (D14:E14)
+        text:
+
+    // ---------- строка состояния ----------
+    card stat (A15:E15)
+        backcolor: rgba(255, 255, 255, 0.04)
+        corner.radius: 10
+        corner.width: 0
+        shadow: none
+        padding: 0
+    text st_left (B15:C15)
+        style: muted
+        size: 12
+        font: mono
+        text: Готово  ·  Vulkan  ·  RGBA16F  ·  TAA 34  ·  остров.tbw сохранён
+        margin: 0 18
+    text st_right (D15:E15)
+        style: muted
+        size: 12
+        font: mono
+        align: right
+        text: 60 к/с
+        margin: 0 12
