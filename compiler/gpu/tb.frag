@@ -98,6 +98,52 @@ uint fancy(ivec2 p, uint at, ivec2 o, inout uint c) {
     }
     return ((255u - (c >> 24)) * cov + 127u) / 255u;
 }
+// группа (group_end, m = 15): смешивание канала — те же целые формулы, что tb_blend_ch в runtime.h
+int blendch(uint mode, int b, int s) {
+    if (mode == 1u) return (b * s + 127) / 255;
+    if (mode == 2u) return b + s - (b * s + 127) / 255;
+    if (mode == 3u) return b < 128 ? (2 * b * s + 127) / 255 : 255 - (2 * (255 - b) * (255 - s) + 127) / 255;
+    if (mode == 4u) return min(b, s);
+    if (mode == 5u) return max(b, s);
+    if (mode == 6u) { if (b == 0) return 0; if (s >= 255) return 255; return min(b * 255 / (255 - s), 255); }
+    if (mode == 7u) { if (b >= 255) return 255; if (s <= 0) return 0; return max(255 - (255 - b) * 255 / s, 0); }
+    if (mode == 8u) return s < 128 ? (2 * b * s + 127) / 255 : 255 - (2 * (255 - b) * (255 - s) + 127) / 255;
+    if (mode == 9u) {
+        if (s <= 127) return b - ((255 - 2 * s) * b * (255 - b) + 32512) / 65025;
+        int D = b <= 63 ? (b * ((16 * b - 3060) * b + 260100) + 32512) / 65025 : (int(isq(uint(4 * b * 255))) + 1) / 2;
+        return clamp(b + ((2 * s - 255) * (D - b) + 127) / 255, 0, 255);
+    }
+    if (mode == 10u) return abs(b - s);
+    if (mode == 11u) return b + s - (2 * b * s + 127) / 255;
+    if (mode == 12u) return min(b + s, 255);
+    return s;
+}
+// то же дробно (кадр RGBA16F): 0…255 без округления
+float blendf(uint mode, float b, float s) {
+    if (mode == 1u) return b * s / 255.0;
+    if (mode == 2u) return b + s - b * s / 255.0;
+    if (mode == 3u) return b < 128.0 ? 2.0 * b * s / 255.0 : 255.0 - 2.0 * (255.0 - b) * (255.0 - s) / 255.0;
+    if (mode == 4u) return min(b, s);
+    if (mode == 5u) return max(b, s);
+    if (mode == 6u) { if (b <= 0.0) return 0.0; if (s >= 255.0) return 255.0; return min(b * 255.0 / (255.0 - s), 255.0); }
+    if (mode == 7u) { if (b >= 255.0) return 255.0; if (s <= 0.0) return 0.0; return max(255.0 - (255.0 - b) * 255.0 / s, 0.0); }
+    if (mode == 8u) return s < 128.0 ? 2.0 * b * s / 255.0 : 255.0 - 2.0 * (255.0 - b) * (255.0 - s) / 255.0;
+    if (mode == 9u) {
+        float cb = b / 255.0, cs = s / 255.0;
+        if (cs <= 0.5) return 255.0 * (cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb));
+        float d = cb <= 0.25 ? ((16.0 * cb - 12.0) * cb + 4.0) * cb : sqrt(cb);
+        return 255.0 * (cb + (2.0 * cs - 1.0) * (d - cb));
+    }
+    if (mode == 10u) return abs(b - s);
+    if (mode == 11u) return b + s - 2.0 * b * s / 255.0;
+    if (mode == 12u) return min(b + s, 255.0);
+    return s;
+}
+// точка запаса групп (кадр RGBA16F: две половинки на точку): цвет × непрозрачность и непрозрачность, 0…255
+vec4 lpx16(uint at) {
+    vec2 rg = unpackHalf2x16(frame.fr[2u * at]), ba = unpackHalf2x16(frame.fr[2u * at + 1u]);
+    return clamp(vec4(rg, ba), 0.0, 1.0) * 255.0;
+}
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     uint m = vcm.y, k = m >> 30;
@@ -137,6 +183,81 @@ void main() {
         }
         uint S = uint((2 * R + 1) * (2 * R + 1));
         col = vec4((vec3(float((sr + S / 2u) / S), float((sg + S / 2u) / S), float((sb + S / 2u) / S)) + 0.25) / 255.0, 1.0);
+        return;
+    }
+    if (m == 15u) {   // группа ложится (group_end): запас — нарисованное, маска, что под ней; планы — место, флаги, фильтры
+        ivec2 lo = vq.xy >> 4, hi = vq.zw >> 4;
+        if (p.x < lo.x || p.y < lo.y || p.x >= hi.x || p.y >= hi.y) discard;
+        uint at = vcm.x;
+        uvec4 P0 = planes.pl[at], P1 = planes.pl[at + 1u];
+        uint fl = P1.w, op = fl & 255u, bl = (fl >> 8) & 255u, nf = (fl >> 20) & 15u;
+        bool top = (fl & 0x10000u) != 0u, hasm = (fl & 0x20000u) != 0u;
+        uint base = uint(pc.size.x) * uint(pc.size.y), i = uint(p.y - int(P0.y)) * P0.z + uint(p.x - int(P0.x));
+        gl_FragDepth = 0.0;
+        uint kc = pc.kr > 0 ? kcov(p) : 255u;
+        if (pc.hdr != 0) {
+            vec4 L = lpx16(base + P1.x + i);
+            float A = L.a; vec3 pp = min(L.rgb, vec3(A));
+            if (hasm) { float mk = lpx16(base + P1.y + i).a; A *= mk / 255.0; pp *= mk / 255.0; }
+            if (nf == 0u && bl == 0u) { A *= float(op) / 255.0; pp *= float(op) / 255.0; }
+            else {
+                if (A <= 0.0) discard;
+                vec3 sc = min(pp * 255.0 / A, vec3(255.0));
+                float a = A;
+                for (uint f = 0u; f < nf; f++) {
+                    uvec4 r0 = planes.pl[at + 2u + 3u * f], r1 = planes.pl[at + 3u + 3u * f], r2 = planes.pl[at + 4u + 3u * f];
+                    if ((fl & (1u << (24u + f))) != 0u) { a = clamp(a * float(int(r0.x)) / 1024.0, 0.0, 255.0); continue; }
+                    vec3 n = vec3(dot(vec3(ivec3(r0.xyz)), sc), dot(vec3(ivec3(r1.xyz)), sc), dot(vec3(ivec3(r2.xyz)), sc)) + vec3(float(int(r0.w)), float(int(r1.w)), float(int(r2.w)));
+                    sc = clamp(n / 1024.0, 0.0, 255.0);
+                }
+                a *= float(op) / 255.0;
+                if (bl != 0u && a > 0.0) {
+                    vec4 U = lpx16(base + P1.z + i);
+                    float ua = top ? 255.0 : U.a;
+                    if (ua > 0.0) {
+                        vec3 ub = top ? U.rgb : min(U.rgb * 255.0 / ua, vec3(255.0));
+                        sc = ((255.0 - ua) * sc + ua * vec3(blendf(bl, ub.r, sc.r), blendf(bl, ub.g, sc.g), blendf(bl, ub.b, sc.b))) / 255.0;
+                    }
+                }
+                A = a; pp = sc * a / 255.0;
+            }
+            A *= float(kc) / 255.0; pp *= float(kc) / 255.0;
+            if (A <= 0.0) discard;
+            col = vec4(pp, A) / 255.0;
+            return;
+        }
+        uint lp = frame.fr[base + P1.x + i];
+        int A = int(lp >> 24);
+        ivec3 pp = min(ivec3(int((lp >> 16) & 255u), int((lp >> 8) & 255u), int(lp & 255u)), ivec3(A));
+        if (hasm) { int mk = int(frame.fr[base + P1.y + i] >> 24); A = (A * mk + 127) / 255; pp = (pp * mk + 127) / 255; }
+        if (nf == 0u && bl == 0u) { A = (A * int(op) + 127) / 255; pp = (pp * int(op) + 127) / 255; }
+        else {
+            if (A == 0) discard;
+            ivec3 sc = min((pp * 255 + A / 2) / A, ivec3(255));
+            int a = A;
+            for (uint f = 0u; f < nf; f++) {
+                ivec4 r0 = ivec4(planes.pl[at + 2u + 3u * f]), r1 = ivec4(planes.pl[at + 3u + 3u * f]), r2 = ivec4(planes.pl[at + 4u + 3u * f]);
+                if ((fl & (1u << (24u + f))) != 0u) { a = clamp((a * r0.x + 512) >> 10, 0, 255); continue; }
+                ivec3 n = ivec3(r0.x * sc.r + r0.y * sc.g + r0.z * sc.b + r0.w + 512, r1.x * sc.r + r1.y * sc.g + r1.z * sc.b + r1.w + 512,
+                                r2.x * sc.r + r2.y * sc.g + r2.z * sc.b + r2.w + 512) >> 10;
+                sc = clamp(n, ivec3(0), ivec3(255));
+            }
+            a = (a * int(op) + 127) / 255;
+            if (bl != 0u && a > 0) {
+                uint up = frame.fr[base + P1.z + i];
+                int ua = top ? 255 : int(up >> 24);
+                if (ua > 0) {
+                    ivec3 ub = ivec3(int((up >> 16) & 255u), int((up >> 8) & 255u), int(up & 255u));
+                    if (ua < 255) ub = min((ub * 255 + ua / 2) / ua, ivec3(255));
+                    sc = ((255 - ua) * sc + ua * ivec3(blendch(bl, ub.r, sc.r), blendch(bl, ub.g, sc.g), blendch(bl, ub.b, sc.b)) + 127) / 255;
+                }
+            }
+            A = a;
+            pp = (sc * a + 127) / 255;
+        }
+        if (kc < 255u) { A = (A * int(kc) + 127) / 255; pp = (pp * int(kc) + 127) / 255; }
+        if (A == 0) discard;
+        col = vec4(vec3(pp), float(A)) / 255.0;
         return;
     }
     float depth = 0.0;
