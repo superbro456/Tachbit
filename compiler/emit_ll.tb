@@ -2834,11 +2834,24 @@ func ll_len(g: LLGen, base: text)
     ll_put(g, r + " = load i64, ptr " + lp + ", !tbaa !10")
     return r
 
+// xs[j]: до цикла проверено, что xs длиннее предела B ("#xs#B" в g.fast), и j доказанно в 0…B
+func ll_boxed(g: LLGen, c: Comp, n: Node)
+    if n.kids[0].kind != "name" or len(c.rg_busy) > 0
+        return false
+    pre = "#" + n.kids[0].name + "#"
+    each key in g.fast
+        if starts_with(key, pre)
+            b = to_int(cut(key, len(pre), len(key) - 1)) or -1
+            hl, rlo, hh, rhi = expr_range_pub(c, g.fn, n.kids[1])
+            if hl and rlo >= 0 and hh and rhi <= b
+                return true
+    return false
+
 // адрес xs[i] с проверкой номера (как tb_at в C: одно сравнение без знака)
 func ll_elem_ptr(g: LLGen, c: Comp, n: Node)
     base = ll_expr(g, c, n.kids[0])
     idx = ll_expr(g, c, n.kids[1])
-    if ll_has(g.fast, ll_index_key(n))
+    if ll_has(g.fast, ll_index_key(n)) or ll_boxed(g, c, n)
         // номер уже проверен до цикла
         d0 = ll_new(g, "%t")
         ll_put(g, d0 + " = load ptr, ptr " + base + ", !tbaa !10")
@@ -2896,7 +2909,7 @@ func ll_index_key(n: Node)
         return n.kids[0].name + "#" + ix.kids[0].name + "#" + ix.kids[1].value
     return ""
 
-func ll_fast_collect(c: Comp, n: Node, var: text, keys: list text, nodes: list Node, offs: list int)
+func ll_fast_collect(c: Comp, f: Node, n: Node, var: text, keys: list text, nodes: list Node, offs: list int)
     key = ll_index_key(n)
     if key != "" and not ll_numlist(c, n.kids[0].ty)
         key = ""
@@ -2906,8 +2919,24 @@ func ll_fast_collect(c: Comp, n: Node, var: text, keys: list text, nodes: list N
             keys.add(key)
             nodes.add(n)
             offs.add(k)
+    else if n.kind == "index" and n.kids[0].kind == "name" and ll_numlist(c, n.kids[0].ty) and len(c.rg_busy) == 0
+        // номер не от цикла, но в коробке (xs[j], j = order[p], а в order кладут только 0…n-1):
+        // один раз до цикла проверим, что список длиннее верхнего предела («коробка и пломба», как в C)
+        hl, rlo, hh, rhi = expr_range_pub(c, f, n.kids[1])
+        if hl and rlo >= 0 and hh
+            hk = "#" + n.kids[0].name
+            found = false
+            count j from 0 to len(keys) - 1
+                if keys[j] == hk
+                    found = true
+                    if rhi > offs[j]
+                        offs[j] = rhi
+            if not found
+                keys.add(hk)
+                nodes.add(n)
+                offs.add(rhi)
     each kid in n.kids
-        ll_fast_collect(c, kid, var, keys, nodes, offs)
+        ll_fast_collect(c, f, kid, var, keys, nodes, offs)
 
 // меняют ли где-то в теле саму переменную цикла (тогда проверка до цикла не годится)
 func ll_assigns(n: Node, name: text)
@@ -3424,7 +3453,7 @@ func ll_stmt(g: LLGen, c: Comp, n: Node)
         keys = list text
         nodes = list Node
         offs = list int
-        ll_fast_collect(c, n.kids[2], n.name, keys, nodes, offs)
+        ll_fast_collect(c, g.fn, n.kids[2], n.name, keys, nodes, offs)
         if len(keys) > 0 and g.fast_depth < 2 and not ll_assigns(n.kids[2], n.name) and not ll_may_resize(c, n.kids[2])
             // В теле списки не растут и не укорачиваются (нет add/pop, вызовов со списками):
             // значит, все xs[i + k] можно проверить один раз до цикла. Прошло — цикл без проверок.
@@ -3435,9 +3464,14 @@ func ll_stmt(g: LLGen, c: Comp, n: Node)
                 base = ll_expr(g, c, nodes[q].kids[0])
                 ln = ll_len(g, base)
                 lo = ll_new(g, "%t")
-                ll_put(g, lo + " = add i64 " + start + ", " + offs[q])
                 hi = ll_new(g, "%t")
-                ll_put(g, hi + " = add i64 " + end + ", " + offs[q])
+                if starts_with(keys[q], "#")
+                    // номер в коробке 0…offs: хватит, что список длиннее offs
+                    ll_put(g, lo + " = add i64 0, 0")
+                    ll_put(g, hi + " = add i64 " + offs[q] + ", 0")
+                else
+                    ll_put(g, lo + " = add i64 " + start + ", " + offs[q])
+                    ll_put(g, hi + " = add i64 " + end + ", " + offs[q])
                 c1 = ll_new(g, "%t")
                 ll_put(g, c1 + " = icmp sge i64 " + lo + ", 0")
                 c2 = ll_new(g, "%t")
@@ -3453,8 +3487,11 @@ func ll_stmt(g: LLGen, c: Comp, n: Node)
             slow = ll_new(g, "L")
             ll_term(g, "br i1 " + go + ", label %" + fast + ", label %" + slow)
             ll_label(g, fast)
-            each key in keys
-                g.fast.add(key)
+            count q from 0 to len(keys) - 1
+                if starts_with(keys[q], "#")
+                    g.fast.add(keys[q] + "#" + offs[q])
+                else
+                    g.fast.add(keys[q])
             g.fast_depth += 1
             ll_count_loop(g, c, n, start, end, out)
             g.fast_depth -= 1

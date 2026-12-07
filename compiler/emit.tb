@@ -1831,6 +1831,10 @@ func mods_of(c: Comp, n: Node, name: text, cnt0: int, bad0: bool) gives cnt: int
     each kid in n.kids
         cnt, bad = mods_of(c, kid, name, cnt, bad)
 
+// пределы выражения для вывода LLVM (emit_ll): то же, что expr_range
+modpub func expr_range_pub(c: Comp, f: Node, n: Node) gives hl: bool, lo: int, hh: bool, hi: int
+    hl, lo, hh, hi = expr_range(c, f, n)
+
 // объединить пределы: новое значение расширяет коробку
 func rg_union(first: bool, hl: bool, lo: int, hh: bool, hi: int, bl: bool, b_lo: int, bh: bool, b_hi: int) gives rl: bool, r_lo: int, rh: bool, r_hi: int
     if first
