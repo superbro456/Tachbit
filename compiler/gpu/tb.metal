@@ -156,12 +156,25 @@ fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], c
                        const device uint4 *pl [[buffer(2)]], const device uint *fr [[buffer(3)]], const device uint *lb [[buffer(8)]], constant TbK &kc [[buffer(14)]]) {
     int2 p = int2(v.pos.xy);
     uint m = v.cm.y, k = m >> 30;
-    if (m == 12u || m == 13u) {   // размытие (blur_rect): шатёр по строкам (12) или столбцам (13); fr — копия кадра 8 бит
+    if (m == 12u || m == 13u) {   // размытие (blur_rect): шатёр по строкам (12) или столбцам (13); fr — копия кадра (8 бит или 16F)
         int2 lo = v.q.xy >> 4, hi = (v.q.zw >> 4) - 1;
         if (p.x < lo.x || p.y < lo.y || p.x > hi.x || p.y > hi.y) discard_fragment();
         if (kc.r > 0 && tb_kcov(p, kc) < 128u) discard_fragment();   // под clip_round: углы снаружи не размываются
         int R = int(v.cm.x), W = kc.w;
         int2 d = m == 12u ? int2(1, 0) : int2(0, 1);
+        if (kc.hdr != 0) {   // кадр RGBA16Float: копия — по две половинки на точку, дробно
+            float3 acc = float3(0.0);
+            for (int t = -2 * R; t <= 2 * R; t++) {
+                int2 q = clamp(p + d * t, lo, hi);
+                uint i = uint(q.y * W + q.x);
+                float2 rg = float2(as_type<half2>(fr[2u * i])), ba = float2(as_type<half2>(fr[2u * i + 1u]));
+                acc += float(2 * R + 1 - abs(t)) * float3(rg, ba.x);
+            }
+            TbOut oh;
+            oh.c = float4(acc / float((2 * R + 1) * (2 * R + 1)), 1.0);
+            oh.d = 0.0;
+            return oh;
+        }
         uint sr = 0u, sg = 0u, sb = 0u;
         for (int t = -2 * R; t <= 2 * R; t++) {
             int2 q = clamp(p + d * t, lo, hi);
@@ -173,6 +186,70 @@ fragment TbOut tb_frag(TbV v [[stage_in]], constant uint4 *font [[buffer(0)]], c
         o.c = float4((float3(float((sr + S / 2u) / S), float((sg + S / 2u) / S), float((sb + S / 2u) / S)) + 0.25) / 255.0, 1.0);
         o.d = 0.0;
         return o;
+    }
+    if (m == 20u) {   // размытие на уменьшенной копии (blur_rect, большая сила): 0 — копия 2×2 → 1, 2 — шатёр по строкам, столбцам → 3 — обратно
+        int2 lo = v.q.xy >> 4, hi = (v.q.zw >> 4) - 1;
+        if (p.x < lo.x || p.y < lo.y || p.x > hi.x || p.y > hi.y) discard_fragment();
+        uint4 P0 = pl[v.cm.x], P1 = pl[v.cm.x + 1u];
+        int2 o = int2(P0.xy), l = p - o, n = int2(P0.zw) - 1, n2 = int2((int(P0.z) + 1) / 2, (int(P0.w) + 1) / 2) - 1;
+        uint W = uint(kc.w), sb = P1.x, st = P1.z, w2 = uint(n2.x + 1);
+        int R = int(P1.y);
+        TbOut res;
+        res.d = 0.0;
+        if (st == 3u && kc.r > 0 && tb_kcov(p, kc) < 128u) {   // под clip_round: снаружи скругления — как было (копия места)
+            uint i = uint(p.y) * W + uint(p.x);
+            if (kc.hdr != 0) { float2 rg = float2(as_type<half2>(fr[2u * i])), ba = float2(as_type<half2>(fr[2u * i + 1u])); res.c = float4(rg, ba.x, 1.0); }
+            else { uint c8 = fr[i]; res.c = float4((float3(float(c8 >> 16 & 255u), float(c8 >> 8 & 255u), float(c8 & 255u)) + 0.25) / 255.0, 1.0); }
+            return res;
+        }
+        int2 q[4];
+        int wt[4] = { 1, 1, 1, 1 }, nq = 4, S = 4;
+        if (st == 0u) {   // четыре точки места → одна
+            int2 a = min(2 * l, n), b = min(2 * l + 1, n);
+            q[0] = o + a; q[1] = o + int2(b.x, a.y); q[2] = o + int2(a.x, b.y); q[3] = o + b;
+        } else if (st == 3u) {   // обратно: ближайшие четыре точки копии с весами 9, 3, 3, 1 (из 16)
+            int2 i0 = l >> 1, i1 = clamp(i0 + ((l & 1) * 2 - 1), int2(0), n2);
+            q[0] = i0; q[1] = int2(i1.x, i0.y); q[2] = int2(i0.x, i1.y); q[3] = i1;
+            wt[0] = 9; wt[1] = 3; wt[2] = 3; wt[3] = 1; S = 16;
+        } else nq = 0;
+        if (kc.hdr != 0) {
+            float3 acc = float3(0.0);
+            if (nq == 0) {
+                int2 d = st == 1u ? int2(1, 0) : int2(0, 1);
+                for (int t = -2 * R; t <= 2 * R; t++) {
+                    int2 c = clamp(l + d * t, int2(0), n2);
+                    uint i = sb + uint(c.y) * w2 + uint(c.x);
+                    float2 rg = float2(as_type<half2>(lb[2u * i])), ba = float2(as_type<half2>(lb[2u * i + 1u]));
+                    acc += float(2 * R + 1 - abs(t)) * float3(rg, ba.x);
+                }
+                res.c = float4(acc / float((2 * R + 1) * (2 * R + 1)), 1.0);
+                return res;
+            }
+            for (int k2 = 0; k2 < 4; k2++) {
+                uint i = st == 0u ? uint(q[k2].y) * W + uint(q[k2].x) : sb + uint(q[k2].y) * w2 + uint(q[k2].x);
+                const device uint *src = st == 0u ? fr : lb;
+                float2 rg = float2(as_type<half2>(src[2u * i])), ba = float2(as_type<half2>(src[2u * i + 1u]));
+                acc += float(wt[k2]) * float3(rg, ba.x);
+            }
+            res.c = float4(acc / float(S), 1.0);
+            return res;
+        }
+        uint3 s = uint3(0u);
+        if (nq == 0) {
+            int2 d = st == 1u ? int2(1, 0) : int2(0, 1);
+            for (int t = -2 * R; t <= 2 * R; t++) {
+                int2 c = clamp(l + d * t, int2(0), n2);
+                uint c8 = lb[sb + uint(c.y) * w2 + uint(c.x)];
+                s += uint3(c8 >> 16 & 255u, c8 >> 8 & 255u, c8 & 255u) * uint(2 * R + 1 - abs(t));
+            }
+            S = (2 * R + 1) * (2 * R + 1);
+        } else for (int k2 = 0; k2 < 4; k2++) {
+            uint c8 = st == 0u ? fr[uint(q[k2].y) * W + uint(q[k2].x)] : lb[sb + uint(q[k2].y) * w2 + uint(q[k2].x)];
+            s += uint3(c8 >> 16 & 255u, c8 >> 8 & 255u, c8 & 255u) * uint(wt[k2]);
+        }
+        uint3 r = (s + uint(S) / 2u) / uint(S);
+        res.c = float4((float3(r) + 0.25) / 255.0, 1.0);
+        return res;
     }
     if (m == 15u) {   // группа ложится (group_end): запас lb — нарисованное, маска, что под ней; планы — место, флаги, фильтры
         int2 lo = v.q.xy >> 4, hi = v.q.zw >> 4;

@@ -185,6 +185,69 @@ void main() {
         col = vec4((vec3(float((sr + S / 2u) / S), float((sg + S / 2u) / S), float((sb + S / 2u) / S)) + 0.25) / 255.0, 1.0);
         return;
     }
+    if (m == 20u) {   // размытие на уменьшенной копии (blur_rect, большая сила): 0 — копия 2×2 → 1, 2 — шатёр по строкам, столбцам → 3 — обратно
+        ivec2 lo = vq.xy >> 4, hi = (vq.zw >> 4) - 1;
+        if (p.x < lo.x || p.y < lo.y || p.x > hi.x || p.y > hi.y) discard;
+        uvec4 P0 = planes.pl[vcm.x], P1 = planes.pl[vcm.x + 1u];
+        ivec2 o = ivec2(P0.xy), l = p - o, n = ivec2(P0.zw) - 1, n2 = ivec2((int(P0.z) + 1) / 2, (int(P0.w) + 1) / 2) - 1;
+        uint W = uint(pc.size.x), sb = W * uint(pc.size.y) + P1.x, st = P1.z, w2 = uint(n2.x + 1);
+        int R = int(P1.y);
+        gl_FragDepth = 0.0;
+        if (st == 3u && pc.kr > 0 && kcov(p) < 128u) {   // под clip_round: снаружи скругления — как было (копия места)
+            uint i = uint(p.y) * W + uint(p.x);
+            if (pc.hdr != 0) { vec2 rg = unpackHalf2x16(frame.fr[2u * i]), ba = unpackHalf2x16(frame.fr[2u * i + 1u]); col = vec4(rg, ba.x, 1.0); }
+            else { uint v = frame.fr[i]; col = vec4((vec3(float(v >> 16 & 255u), float(v >> 8 & 255u), float(v & 255u)) + 0.25) / 255.0, 1.0); }
+            return;
+        }
+        ivec2 q[4];
+        int wt[4], nq = 4, S = 4;
+        if (st == 0u) {   // четыре точки места → одна
+            ivec2 a = min(2 * l, n), b = min(2 * l + 1, n);
+            q[0] = o + a; q[1] = o + ivec2(b.x, a.y); q[2] = o + ivec2(a.x, b.y); q[3] = o + b;
+            wt[0] = wt[1] = wt[2] = wt[3] = 1;
+        } else if (st == 3u) {   // обратно: ближайшие четыре точки копии с весами 9, 3, 3, 1 (из 16)
+            ivec2 i0 = l >> 1, i1 = clamp(i0 + ((l & 1) * 2 - 1), ivec2(0), n2);
+            q[0] = i0; q[1] = ivec2(i1.x, i0.y); q[2] = ivec2(i0.x, i1.y); q[3] = i1;
+            wt[0] = 9; wt[1] = 3; wt[2] = 3; wt[3] = 1; S = 16;
+        } else nq = 0;
+        if (pc.hdr != 0) {
+            vec3 acc = vec3(0.0);
+            if (nq == 0) {
+                ivec2 d = st == 1u ? ivec2(1, 0) : ivec2(0, 1);
+                for (int t = -2 * R; t <= 2 * R; t++) {
+                    ivec2 c = clamp(l + d * t, ivec2(0), n2);
+                    uint i = sb + uint(c.y) * w2 + uint(c.x);
+                    vec2 rg = unpackHalf2x16(frame.fr[2u * i]), ba = unpackHalf2x16(frame.fr[2u * i + 1u]);
+                    acc += float(2 * R + 1 - abs(t)) * vec3(rg, ba.x);
+                }
+                col = vec4(acc / float((2 * R + 1) * (2 * R + 1)), 1.0);
+                return;
+            }
+            for (int k2 = 0; k2 < 4; k2++) {
+                uint i = st == 0u ? uint(q[k2].y) * W + uint(q[k2].x) : sb + uint(q[k2].y) * w2 + uint(q[k2].x);
+                vec2 rg = unpackHalf2x16(frame.fr[2u * i]), ba = unpackHalf2x16(frame.fr[2u * i + 1u]);
+                acc += float(wt[k2]) * vec3(rg, ba.x);
+            }
+            col = vec4(acc / float(S), 1.0);
+            return;
+        }
+        uvec3 s = uvec3(0u);
+        if (nq == 0) {
+            ivec2 d = st == 1u ? ivec2(1, 0) : ivec2(0, 1);
+            for (int t = -2 * R; t <= 2 * R; t++) {
+                ivec2 c = clamp(l + d * t, ivec2(0), n2);
+                uint v = frame.fr[sb + uint(c.y) * w2 + uint(c.x)];
+                s += uvec3(v >> 16 & 255u, v >> 8 & 255u, v & 255u) * uint(2 * R + 1 - abs(t));
+            }
+            S = (2 * R + 1) * (2 * R + 1);
+        } else for (int k2 = 0; k2 < 4; k2++) {
+            uint v = frame.fr[st == 0u ? uint(q[k2].y) * W + uint(q[k2].x) : sb + uint(q[k2].y) * w2 + uint(q[k2].x)];
+            s += uvec3(v >> 16 & 255u, v >> 8 & 255u, v & 255u) * uint(wt[k2]);
+        }
+        uvec3 r = (s + uint(S) / 2u) / uint(S);
+        col = vec4((vec3(r) + 0.25) / 255.0, 1.0);
+        return;
+    }
     if (m == 15u) {   // группа ложится (group_end): запас — нарисованное, маска, что под ней; планы — место, флаги, фильтры
         ivec2 lo = vq.xy >> 4, hi = vq.zw >> 4;
         if (p.x < lo.x || p.y < lo.y || p.x >= hi.x || p.y >= hi.y) discard;
