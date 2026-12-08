@@ -370,6 +370,7 @@ static const char *const tb_lang_tab[] = {
     "on all cores в gpu func не бывает: шейдер и так идёт на тысячах ядер", "there is no on all cores in gpu func: a shader already runs on thousands of cores",
     "так называется встроенная функция языка, возьми для своей другое имя", "a built-in function of the language has this name, pick another name for yours",
     "enum к тексту пока не приписывается: print(s) печатает имя варианта", "an enum cannot be added to text yet: print(s) prints the variant name",
+    "wait_input(мс)  →  стоп-кадр: ничего не рисуем, ждём мышь или клавишу (не дольше мс); true — что-то случилось", "wait_input(ms)  →  freeze frame: draw nothing, wait for the mouse or a key (at most ms); true — something happened",
     "set_fps(кадров_в_секунду)  — 0: сколько успеет, без ожидания экрана", "set_fps(frames_per_second)  — 0: as fast as possible, no waiting for the screen",
     "listener(x, y, z, куда x, куда y, куда z)  — где уши и куда смотрят", "listener(x, y, z, look x, look y, look z)  — where the ears are and where they look",
     "image_scaled(картинка, w, h)  →  номер новой картинки этого размера", "image_scaled(picture, w, h)  →  number of a new picture of this size",
@@ -6724,6 +6725,8 @@ TB_API int tb_sharp = 0;       // window_sharp(): окно в настоящих
 TB_API double tb_sc = 1;        // во сколько раз точек больше (Retina — 2)
 TB_API void tb_gfx_resizable(void);   // свои у каждой системы
 TB_API void tb_gfx_reimage(void);            // 1: не ждать обновления экрана (set_fps(0), TB_FPS_FREE=1)
+TB_API int tb_gfx_wait(long long ms);         // wait_input: ждать событие окна не дольше ms; 1 — пришло
+TB_API int tb_keep = 0;                       // wait_input: этот кадр не рисовали — показывать нечего, остаётся прошлый
 TB_API int tb_gpu_want(void) {
     const char *e = getenv("TB_GPU");
     tb_gpu_check = getenv("TB_GPU_CHECK") != 0 && getenv("TB_GPU_CHECK")[0] == '1';
@@ -15622,15 +15625,27 @@ TB_API void tb_gfx_reimage(void) {
     if (tb_gpu_on) return;
     for (int i = 0; i < 3; i++) { free(tb_pres[i]); tb_pres[i] = malloc((size_t)tb_gw * tb_gh * 4); }
 }
+TB_API int tb_gfx_wait(long long ms) {
+    // ждём событие, но не забираем его: его разберёт tb_gfx_events на следующем window_alive
+    void *pool = objc_autoreleasePoolPush();
+    id mode = TB_MSG1(id, TB_CLS("NSString"), "stringWithUTF8String:", const char *, "kCFRunLoopDefaultMode");
+    id until = TB_MSG1(id, TB_CLS("NSDate"), "dateWithTimeIntervalSinceNow:", double, ms / 1000.0);
+    id ev = ((id(*)(id, SEL, unsigned long long, id, id, BOOL))objc_msgSend)(tb_nsapp,
+        sel_getUid("nextEventMatchingMask:untilDate:inMode:dequeue:"), ~0ULL, until, mode, NO);
+    objc_autoreleasePoolPop(pool);
+    return ev != 0;
+}
 TB_API void tb_gfx_events(void) {
     // пул: временные объекты Cocoa (события, кадры) освобождаются каждый кадр
     void *pool = objc_autoreleasePoolPush();
-    tb_hdr_present();
-    tb_hdr_dither();
-    tb_shot_before();
-    if (tb_gpu_on) tb_gpu_flush(1);
-    else tb_gfx_show();
-    tb_shot_after();
+    if (!tb_keep) {   // wait_input: кадр не рисовали — окно показывает прошлый
+        tb_hdr_present();
+        tb_hdr_dither();
+        tb_shot_before();
+        if (tb_gpu_on) tb_gpu_flush(1);
+        else tb_gfx_show();
+        tb_shot_after();
+    }
     int was = tb_wcur;
     // окно свёрнуто или целиком закрыто другими (occlusionState без бита «видно»)
     if (tb_wnd) tb_hidden = (((unsigned long (*)(id, SEL))objc_msgSend)(tb_wnd, sel_getUid("occlusionState")) & 2) == 0;
@@ -15974,13 +15989,20 @@ TB_API void tb_gfx_cursor(int k) {
     tb_win_cur = k;
     SetCursor(k == 7 ? 0 : LoadCursor(0, ids[k]));
 }
+TB_API int tb_gfx_wait(long long ms) {
+    MSG m;
+    if (PeekMessageW(&m, 0, 0, 0, PM_NOREMOVE)) return 1;
+    return MsgWaitForMultipleObjects(0, 0, FALSE, (DWORD)ms, QS_ALLINPUT) == WAIT_OBJECT_0;
+}
 TB_API void tb_gfx_events(void) {
-    tb_hdr_present();
-    tb_hdr_dither();
-    tb_shot_before();
-    if (tb_gpu_on) tb_gpu_flush(1);
-    else { HDC dc = GetDC(tb_hwnd); if (dc) { tb_win_blit(dc); ReleaseDC(tb_hwnd, dc); } }
-    tb_shot_after();
+    if (!tb_keep) {   // wait_input: кадр не рисовали — окно показывает прошлый
+        tb_hdr_present();
+        tb_hdr_dither();
+        tb_shot_before();
+        if (tb_gpu_on) tb_gpu_flush(1);
+        else { HDC dc = GetDC(tb_hwnd); if (dc) { tb_win_blit(dc); ReleaseDC(tb_hwnd, dc); } }
+        tb_shot_after();
+    }
     if (tb_mlock && GetForegroundWindow() == tb_hwnd) tb_win_clip();   // окно вернули из другой программы: запереть снова
     MSG m;
     while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
@@ -15992,6 +16014,7 @@ TB_API void tb_gfx_events(void) {
 #include <X11/keysym.h>
 #include <X11/XKBlib.h>
 #include <X11/Xatom.h>
+#include <poll.h>
 TB_API Display *tb_dpy = 0;
 TB_API Window tb_xw;
 TB_API GC tb_xgc;
@@ -16215,13 +16238,20 @@ TB_API void tb_gfx_cursor(int k) {
     XDefineCursor(tb_dpy, tb_xw, cache[k]);
     XFlush(tb_dpy);
 }
+TB_API int tb_gfx_wait(long long ms) {
+    if (XPending(tb_dpy)) return 1;
+    struct pollfd pf = { ConnectionNumber(tb_dpy), POLLIN, 0 };
+    return poll(&pf, 1, (int)ms) > 0;
+}
 TB_API void tb_gfx_events(void) {
-    tb_hdr_present();
-    tb_hdr_dither();
-    tb_shot_before();
-    if (tb_gpu_on) tb_gpu_flush(1);
-    else XPutImage(tb_dpy, tb_xw, tb_xgc, tb_ximg, 0, 0, 0, 0, tb_gw, tb_gh);
-    tb_shot_after();
+    if (!tb_keep) {   // wait_input: кадр не рисовали — окно показывает прошлый
+        tb_hdr_present();
+        tb_hdr_dither();
+        tb_shot_before();
+        if (tb_gpu_on) tb_gpu_flush(1);
+        else XPutImage(tb_dpy, tb_xw, tb_xgc, tb_ximg, 0, 0, 0, 0, tb_gw, tb_gh);
+        tb_shot_after();
+    }
     int was = tb_wcur;
     while (XPending(tb_dpy)) {
         XEvent e; XNextEvent(tb_dpy, &e);
@@ -16513,6 +16543,15 @@ TB_API void tb_set_fps(long long n) {
     if (nosync != tb_gpu_nosync) { tb_gpu_nosync = nosync; if (tb_gpu_on) tb_gpu_vsync(); }
 }
 TB_API double tb_frame_ms(void) { return tb_frame_ms_v; }
+// стоп-кадр: программа в этот кадр ничего не рисует, а ждёт, пока двинут мышь, нажмут клавишу, поменяют
+// окно — или пройдёт ms. Следующий window_alive только разберёт события, кадр не показывает: в окне
+// остаётся прошлый. Так окно, где ничего не происходит, не греет процессор и видеокарту. → 1, если что-то пришло
+TB_API _Bool tb_wait_input(long long ms) {
+    if (ms < 0) ms = 0;
+    tb_keep = 1;
+    if (!tb_px || tb_gclosed) { tb_wait_ms(ms); return 0; }
+    return tb_gfx_wait(ms) != 0;
+}
 // часть прошлого кадра, мс: "work" — программа (свой код и рисование), "show" — показ окна (события, отправка
 // видеокарте, ожидание), "screen" — из них ждали экран или видеокарту, "sleep" — сами держали частоту,
 // "gpu" — видеокарта рисовала (Mac; −1 — не знаем)
@@ -16558,6 +16597,16 @@ TB_API int tb_window_alive(void) {
     tb_lay_reset();    // забытые слои закрываются: рисуем снова на экран
     if (tb_wn > 1) tb_windows_show();
     if (!tb_px || tb_gclosed) return 0;
+    if (tb_keep) {
+        // wait_input: кадр не рисовали — только события, без показа и без ожидания частоты
+        tb_gfx_events();
+        tb_keep = 0;
+        tb_apply_resize();
+        tb_last_us = tb_time_us();
+        tb_hud_back_us = tb_last_us;
+        tb_last_frame = tb_last_us / 1000;
+        return !tb_gclosed;
+    }
     if (tb_hud_on < 0) { const char *h = getenv("TB_HUD"); tb_hud_on = h && h[0] == '1'; }
     tb_clip_reset();   // обрезка живёт один кадр: забытый clip_end не обрежет следующий
     if (tb_hud_on) tb_hud_draw();
@@ -21566,6 +21615,7 @@ TB_B(double, frame_ms, (int line), tb_frame_ms())
 TB_B(double, frame_part, (const char *s, int line), tb_frame_part(s))
 TB_B(long long, fps, (int line), tb_fps())
 TB_BV(set_fps, (long long n, int line), tb_set_fps(n))
+TB_B(_Bool, wait_input, (long long ms, int line), tb_wait_input(ms))
 TB_B(long long, window_w, (int line), tb_window_w())
 TB_B(long long, window_h, (int line), tb_window_h())
 TB_B(long long, load_image, (const char *s, int line), tb_load_image(s))
