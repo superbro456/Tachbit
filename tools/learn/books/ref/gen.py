@@ -36,7 +36,7 @@ for si,s in enumerate(S,1):
                 h.append(f'<div class="outl">Вывод</div><pre class="out">{html.escape(out[str(k)].rstrip())}</pre>')
         h.append('</div>')
     h.append('</section>')
-logo=open('/home/user/tachbit-repo/assets/tachbit-logo-light.svg').read()
+logo=open(__import__('os').path.join(__import__('os').path.dirname(__file__),'../../../../assets/tachbit-logo-light.svg')).read()
 logo=re.sub(r'<\?xml[^>]*>','',logo)
 page=f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Справочник Tachbit</title>
 <style>
