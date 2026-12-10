@@ -125,6 +125,7 @@ void main() {
     int d = clamp(int(kk) >> 6, 0, 16777215);
     int R = int(P.w) * 48;
     int flags = lit.r[R + 3];
+    if ((flags & 4) != 0) d = (d & ~1) | ((flags >> 3) & 1);   // mesh_taa: младший бит глубины — метка «тонкая»
     uint base = vcm.x;
     int ti = lit.r[R + 43];
     if (ti >= 0) {   // картинка: как tbt.frag

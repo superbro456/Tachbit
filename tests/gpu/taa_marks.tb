@@ -1,0 +1,57 @@
+// mesh_taa: тонкая сетка пишет метку в младший бит глубины, быстрая рисуется как обычно (TAA под проверкой выключен).
+// TB_GPU_CHECK=1 сверяет кадр видеокарты с процессором точка в точку — и глубину с меткой тоже (через порядок закрытия)
+func main()
+    try window_open(320, 200, "GPU метки TAA")
+    fence = mesh_new()
+    count i from 0 to 30
+        x = -3.0 + i * 0.2
+        box(fence, x, -1.0, 2.0, x + 0.01, 1.0, 2.01, rgb(30, 30, 40))
+    wall = mesh_new()
+    box(wall, -6.0, -1.0, 6.0, 6.0, 3.0, 6.5, rgb(220, 210, 190))
+    floor = mesh_new()
+    box(floor, -6.0, -1.2, -2.0, 6.0, -1.0, 8.0, rgb(110, 150, 100))
+    fan = mesh_new()
+    box(fan, -1.0, -0.06, -0.02, 1.0, 0.06, 0.02, rgb(200, 60, 40))
+    box(fan, -0.06, -1.0, -0.02, 0.06, 1.0, 0.02, rgb(200, 60, 40))
+    // две плоскости почти вплотную: ближняя тонкая, дальняя обычная — метка не меняет, кто ближе
+    near = mesh_new()
+    box(near, -0.5, 1.6, 4.0, 0.5, 2.4, 4.001, rgb(60, 90, 200))
+    far = mesh_new()
+    box(far, -0.7, 1.5, 4.004, 0.7, 2.5, 4.01, rgb(240, 200, 60))
+    frame = 0
+    repeat while window_alive()
+        frame += 1
+        if frame > 24
+            stop
+        if frame == 1
+            mesh_taa(fence, "тонкий")
+            mesh_taa(near, "тонкий")
+            mesh_taa(fan, "быстрый")
+        if frame == 16
+            mesh_taa(fence, "")
+        clear_window(rgb(150, 190, 235))
+        sunlight(-0.4, 0.8, -0.5, 0.35)
+        camera(sin_t(frame * 0.05) * 0.8, 0.5, -3.0, 0.0, 0.8, 4.0)
+        draw_mesh(floor, 0.0, 0.0, 0.0, 0.0)
+        draw_mesh(wall, 0.0, 0.0, 0.0, 0.0)
+        draw_mesh(far, 0.0, 0.0, 0.0, 0.0)
+        draw_mesh(near, 0.0, 0.0, 0.0, 0.0)
+        draw_mesh(fence, 0.0, 0.0, 0.0, 0.0)
+        draw_mesh_rot(fan, 1.8, 0.4, 3.0, 0.0, 0.0, frame * 11.0)
+    print("кадров:", frame)
+
+func box(m: int, x0: dec, y0: dec, z0: dec, x1: dec, y1: dec, z1: dec, c: int)
+    face(m, x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0, c)
+    face(m, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, c)
+    face(m, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, c)
+    face(m, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1, c)
+    face(m, x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0, c)
+    face(m, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, c)
+
+func face(m: int, x1: dec, y1: dec, z1: dec, x2: dec, y2: dec, z2: dec, x3: dec, y3: dec, z3: dec, x4: dec, y4: dec, z4: dec, c: int)
+    mesh_add(m, x1, y1, z1, x2, y2, z2, x3, y3, z3, c)
+    mesh_add(m, x1, y1, z1, x3, y3, z3, x4, y4, z4, c)
+
+func sin_t(x: dec)
+    x2 = x * x
+    return x * (1 - x2 / 6 * (1 - x2 / 20 * (1 - x2 / 42)))
