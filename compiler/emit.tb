@@ -254,7 +254,7 @@ func emit_builtin(c: Comp, n: Node)
         put(c, ")")
         return
     // остальные: просто имя функции из runtime.h; с номером строки — те, что могут упасть
-    c_names = ["round", "tb_round", "0", "char", "tb_uchr", "1", "cut", "tb_cut", "1", "code", "tb_code", "1", "byte_len", "tb_byte_len", "0", "byte_at", "tb_byte_at", "1", "byte_char", "tb_byte_char", "1", "to_int", "tb_to_int", "0", "to_dec", "tb_to_dec", "0", "read_file", "tb_read_file", "0", "write_file", "tb_write_file", "0", "split", "tb_split", "1", "join", "tb_join", "0", "find", "tb_find", "0", "replace", "tb_replace", "1", "upper", "tb_upper", "0", "lower", "tb_lower", "0", "trim", "tb_trim", "0", "starts_with", "tb_starts", "0", "ends_with", "tb_ends", "0", "run", "tb_run", "0", "exit", "tb_exit", "0", "file_exists", "tb_file_exists", "0", "list_dir", "tb_list_dir", "0", "is_folder", "tb_is_folder", "0", "make_folder", "tb_make_folder", "0", "move", "tb_move", "0", "remove", "tb_remove", "0", "env", "tb_env", "0", "file_size", "tb_file_size", "0", "window_open", "tb_window_open", "0", "window_new", "tb_window_new", "0", "window_use", "tb_window_use", "0", "window_close", "tb_window_close", "0", "window_shown", "tb_window_shown", "0", "window_fullscreen", "tb_window_fullscreen", "0", "mouse_lock", "tb_mouse_lock", "0", "clear_window", "tb_clear_window", "0", "draw_pixel", "tb_draw_pixel", "0", "draw_rect", "tb_draw_rect", "0", "draw_circle", "tb_draw_circle", "0", "draw_round", "tb_draw_round", "0", "blur_rect", "tb_blur_rect", "0", "clip_rect", "tb_clip", "0", "clip_round", "tb_clip_round", "0", "scene_rect", "tb_scene_rect", "0", "image_new", "tb_image_new", "0", "draw_into", "tb_draw_into", "0", "group_begin", "tb_group_begin", "0", "group_begin_in", "tb_group_begin_in", "0", "group_blend", "tb_group_blend", "1", "group_filter", "tb_group_filter", "1", "draw_image_turn", "tb_draw_image_turn", "0", "draw_gradient", "tb_draw_gradient", "0", "draw_arc", "tb_draw_arc", "0", "draw_shadow", "tb_draw_shadow", "0", "draw_triangle", "tb_draw_triangle", "0", "mesh_add", "tb_mesh_add", "0", "draw_mesh", "tb_draw_mesh", "0", "draw_mesh_rot", "tb_draw_mesh_rot", "0", "sunlight", "tb_light", "0", "sun_power", "tb_sun_power", "0", "point_light", "tb_point_light", "0", "spot_light", "tb_spot_light", "0", "light_off", "tb_light_off", "0", "light_shadow", "tb_light_shadow", "0", "mesh_shadow", "tb_mesh_shadow", "0", "mesh_bounds", "tb_mesh_bounds", "0", "mesh_lod", "tb_mesh_lod", "0", "mesh_far", "tb_mesh_far", "0", "mesh_simplify", "tb_mesh_simplify", "0", "mesh_drawn", "tb_mesh_drawn", "0", "mesh_free", "tb_mesh_free", "0", "fog", "tb_fog", "0", "shadows", "tb_shadows", "0", "mesh_smooth", "tb_mesh_smooth", "0", "mesh_shine", "tb_mesh_shine", "0", "mesh_glow", "tb_mesh_glow", "0", "mesh_alpha", "tb_mesh_alpha", "0", "mesh_clear", "tb_mesh_clear", "0", "mesh_count", "tb_mesh_count", "0", "bone_add", "tb_bone_add", "0", "bone_weight", "tb_bone_weight", "0", "bone_box", "tb_bone_box", "0", "bone_turn", "tb_bone_turn", "0", "bone_move", "tb_bone_move", "0", "bone_quat", "tb_bone_quat", "0", "mesh_shader", "tb_mesh_shader", "0", "shader_set", "tb_shader_set", "0", "shader_image", "tb_shader_image", "0", "screen_shader", "tb_screen_shader", "0", "save_frame", "tb_save_frame", "0", "gpu_value", "tb_gpu_value", "0", "screen_set", "tb_screen_set", "0", "mesh_image", "tb_mesh_image", "0", "mesh_add_uv", "tb_mesh_add_uv", "0", "camera", "tb_camera", "0", "draw_line", "tb_draw_line", "0", "draw_text", "tb_draw_text", "0", "key_down", "tb_key_down", "0", "pad_down", "tb_pad_down", "0", "pad_axis", "tb_pad_axis", "0", "set_fps", "tb_set_fps", "0", "clipboard_set", "tb_clipboard_set", "0", "menu_add", "tb_menu_add", "1", "set_cursor", "tb_set_cursor", "1", "load_image", "tb_load_image", "0", "image_from_mem", "tb_image_from_mem", "1", "image_scaled", "tb_image_scaled", "0", "load_font", "tb_load_font", "0", "draw_font", "tb_draw_font", "0", "text_width", "tb_text_width", "0", "draw_image", "tb_draw_image", "0", "draw_image_alpha", "tb_draw_image_a", "0", "frame_part", "tb_frame_part", "0", "image_w", "tb_image_w", "0", "screen_image", "tb_screen_image", "0", "image_h", "tb_image_h", "0", "rgb", "tb_rgb", "0", "rgba", "tb_rgba", "0", "random", "tb_random", "0", "bit_and", "tb_band", "0", "bit_or", "tb_bor", "0", "bit_xor", "tb_bxor", "0", "bit_not", "tb_bnot", "0", "shift_left", "tb_shl", "0", "shift_right", "tb_shr", "0", "read8", "tb_rd8", "1", "read16", "tb_rd16", "1", "read32", "tb_rd32", "1", "read64", "tb_rd64", "1", "write8", "tb_wr8", "1", "write16", "tb_wr16", "1", "write32", "tb_wr32", "1", "write64", "tb_wr64", "1", "address_of", "tb_addr_of", "0", "new_mem", "tb_new_mem", "1", "free_mem", "tb_free_mem", "1", "grow_mem", "tb_grow_mem", "1", "copy_mem", "tb_copy_mem", "1", "fill_mem", "tb_fill_mem", "1", "zone_new", "tb_zone_new", "1", "zone_take", "tb_zone_take", "1", "zone_clear", "tb_zone_clear", "1", "zone_free", "tb_zone_free", "1", "zone_used", "tb_zone_used", "1", "syscall", "tb_syscall", "1", "shape_get", "tb_shape_get", "1", "shape_set", "tb_shape_set", "1", "shape_at", "tb_shape_at", "0", "port_in8", "tb_pin8", "0", "port_in16", "tb_pin16", "0", "port_in32", "tb_pin32", "0", "port_out8", "tb_pout8", "0", "port_out16", "tb_pout16", "0", "port_out32", "tb_pout32", "0", "page_free", "tb_page_free", "0", "module_addr", "tb_module_addr", "0", "module_size", "tb_module_size", "0", "kernel_symbol", "tb_kernel_symbol", "0", "call_address", "tb_call_address", "0", "wait_ms", "tb_wait_ms", "0", "http_get", "tb_http_get", "0", "json_get", "tb_json_get", "0", "json_text", "tb_json_text", "0", "net_listen", "tb_net_listen", "0", "net_port", "tb_net_port", "0", "net_accept", "tb_net_accept", "0", "net_connect", "tb_net_connect", "0", "net_send", "tb_net_send", "0", "net_receive", "tb_net_receive", "0", "net_close", "tb_net_close", "0", "net_ready", "tb_net_has", "0", "udp_open", "tb_udp_open", "0", "udp_send", "tb_udp_send", "0", "udp_receive", "tb_udp_receive", "0", "date_now", "tb_date_now", "0", "unix_time", "tb_unix_time", "0", "load_sound", "tb_load_sound", "0", "play_sound", "tb_play_sound", "0", "loop_sound", "tb_loop_sound", "0", "play_sound_at", "tb_play_sound_at", "0", "loop_sound_at", "tb_loop_sound_at", "0", "play_tone", "tb_play_tone", "0", "stop_sound", "tb_stop_sound", "0", "sound_playing", "tb_sound_playing", "0", "sound_volume", "tb_sound_volume", "0", "sound_pitch", "tb_sound_pitch", "0", "move_sound", "tb_move_sound", "0", "master_volume", "tb_master_volume", "0", "listener", "tb_listener", "0"]
+    c_names = ["round", "tb_round", "0", "char", "tb_uchr", "1", "cut", "tb_cut", "1", "code", "tb_code", "1", "byte_len", "tb_byte_len", "0", "byte_at", "tb_byte_at", "1", "byte_char", "tb_byte_char", "1", "to_int", "tb_to_int", "0", "to_dec", "tb_to_dec", "0", "read_file", "tb_read_file", "0", "write_file", "tb_write_file", "0", "split", "tb_split", "1", "join", "tb_join", "0", "find", "tb_find", "0", "replace", "tb_replace", "1", "upper", "tb_upper", "0", "lower", "tb_lower", "0", "trim", "tb_trim", "0", "starts_with", "tb_starts", "0", "ends_with", "tb_ends", "0", "run", "tb_run", "0", "exit", "tb_exit", "0", "file_exists", "tb_file_exists", "0", "list_dir", "tb_list_dir", "0", "is_folder", "tb_is_folder", "0", "make_folder", "tb_make_folder", "0", "move", "tb_move", "0", "remove", "tb_remove", "0", "env", "tb_env", "0", "file_size", "tb_file_size", "0", "window_open", "tb_window_open", "0", "window_new", "tb_window_new", "0", "window_use", "tb_window_use", "0", "window_close", "tb_window_close", "0", "window_shown", "tb_window_shown", "0", "window_fullscreen", "tb_window_fullscreen", "0", "mouse_lock", "tb_mouse_lock", "0", "clear_window", "tb_clear_window", "0", "draw_pixel", "tb_draw_pixel", "0", "draw_rect", "tb_draw_rect", "0", "draw_circle", "tb_draw_circle", "0", "draw_round", "tb_draw_round", "0", "blur_rect", "tb_blur_rect", "0", "clip_rect", "tb_clip", "0", "clip_round", "tb_clip_round", "0", "scene_rect", "tb_scene_rect", "0", "image_new", "tb_image_new", "0", "draw_into", "tb_draw_into", "0", "group_begin", "tb_group_begin", "0", "group_begin_in", "tb_group_begin_in", "0", "group_blend", "tb_group_blend", "1", "group_filter", "tb_group_filter", "1", "draw_image_turn", "tb_draw_image_turn", "0", "draw_gradient", "tb_draw_gradient", "0", "draw_arc", "tb_draw_arc", "0", "draw_shadow", "tb_draw_shadow", "0", "draw_triangle", "tb_draw_triangle", "0", "mesh_add", "tb_mesh_add", "0", "draw_mesh", "tb_draw_mesh", "0", "draw_mesh_rot", "tb_draw_mesh_rot", "0", "sunlight", "tb_light", "0", "sun_power", "tb_sun_power", "0", "point_light", "tb_point_light", "0", "spot_light", "tb_spot_light", "0", "light_off", "tb_light_off", "0", "light_shadow", "tb_light_shadow", "0", "mesh_shadow", "tb_mesh_shadow", "0", "mesh_bounds", "tb_mesh_bounds", "0", "mesh_lod", "tb_mesh_lod", "0", "mesh_far", "tb_mesh_far", "0", "mesh_simplify", "tb_mesh_simplify", "0", "mesh_drawn", "tb_mesh_drawn", "0", "mesh_free", "tb_mesh_free", "0", "fog", "tb_fog", "0", "shadows", "tb_shadows", "0", "mesh_smooth", "tb_mesh_smooth", "0", "mesh_shine", "tb_mesh_shine", "0", "mesh_glow", "tb_mesh_glow", "0", "mesh_alpha", "tb_mesh_alpha", "0", "mesh_clear", "tb_mesh_clear", "0", "mesh_count", "tb_mesh_count", "0", "bone_add", "tb_bone_add", "0", "bone_weight", "tb_bone_weight", "0", "bone_box", "tb_bone_box", "0", "bone_turn", "tb_bone_turn", "0", "bone_move", "tb_bone_move", "0", "bone_quat", "tb_bone_quat", "0", "mesh_shader", "tb_mesh_shader", "0", "shader_set", "tb_shader_set", "0", "shader_image", "tb_shader_image", "0", "screen_shader", "tb_screen_shader", "0", "save_frame", "tb_save_frame", "0", "gpu_value", "tb_gpu_value", "0", "screen_set", "tb_screen_set", "0", "mesh_image", "tb_mesh_image", "0", "mesh_add_uv", "tb_mesh_add_uv", "0", "camera", "tb_camera", "0", "draw_line", "tb_draw_line", "0", "draw_text", "tb_draw_text", "0", "key_down", "tb_key_down", "0", "pad_down", "tb_pad_down", "0", "pad_axis", "tb_pad_axis", "0", "set_fps", "tb_set_fps", "0", "wait_input", "tb_wait_input", "0", "clipboard_set", "tb_clipboard_set", "0", "menu_add", "tb_menu_add", "1", "set_cursor", "tb_set_cursor", "1", "load_image", "tb_load_image", "0", "image_from_mem", "tb_image_from_mem", "1", "image_scaled", "tb_image_scaled", "0", "load_font", "tb_load_font", "0", "draw_font", "tb_draw_font", "0", "text_width", "tb_text_width", "0", "draw_image", "tb_draw_image", "0", "draw_image_alpha", "tb_draw_image_a", "0", "frame_part", "tb_frame_part", "0", "image_w", "tb_image_w", "0", "screen_image", "tb_screen_image", "0", "image_h", "tb_image_h", "0", "rgb", "tb_rgb", "0", "rgba", "tb_rgba", "0", "random", "tb_random", "0", "bit_and", "tb_band", "0", "bit_or", "tb_bor", "0", "bit_xor", "tb_bxor", "0", "bit_not", "tb_bnot", "0", "shift_left", "tb_shl", "0", "shift_right", "tb_shr", "0", "read8", "tb_rd8", "1", "read16", "tb_rd16", "1", "read32", "tb_rd32", "1", "read64", "tb_rd64", "1", "write8", "tb_wr8", "1", "write16", "tb_wr16", "1", "write32", "tb_wr32", "1", "write64", "tb_wr64", "1", "address_of", "tb_addr_of", "0", "new_mem", "tb_new_mem", "1", "free_mem", "tb_free_mem", "1", "grow_mem", "tb_grow_mem", "1", "copy_mem", "tb_copy_mem", "1", "fill_mem", "tb_fill_mem", "1", "zone_new", "tb_zone_new", "1", "zone_take", "tb_zone_take", "1", "zone_clear", "tb_zone_clear", "1", "zone_free", "tb_zone_free", "1", "zone_used", "tb_zone_used", "1", "syscall", "tb_syscall", "1", "shape_get", "tb_shape_get", "1", "shape_set", "tb_shape_set", "1", "shape_at", "tb_shape_at", "0", "port_in8", "tb_pin8", "0", "port_in16", "tb_pin16", "0", "port_in32", "tb_pin32", "0", "port_out8", "tb_pout8", "0", "port_out16", "tb_pout16", "0", "port_out32", "tb_pout32", "0", "page_free", "tb_page_free", "0", "module_addr", "tb_module_addr", "0", "module_size", "tb_module_size", "0", "kernel_symbol", "tb_kernel_symbol", "0", "call_address", "tb_call_address", "0", "wait_ms", "tb_wait_ms", "0", "http_get", "tb_http_get", "0", "json_get", "tb_json_get", "0", "json_text", "tb_json_text", "0", "net_listen", "tb_net_listen", "0", "net_port", "tb_net_port", "0", "net_accept", "tb_net_accept", "0", "net_connect", "tb_net_connect", "0", "net_send", "tb_net_send", "0", "net_receive", "tb_net_receive", "0", "net_close", "tb_net_close", "0", "net_ready", "tb_net_has", "0", "udp_open", "tb_udp_open", "0", "udp_send", "tb_udp_send", "0", "udp_receive", "tb_udp_receive", "0", "date_now", "tb_date_now", "0", "unix_time", "tb_unix_time", "0", "load_sound", "tb_load_sound", "0", "play_sound", "tb_play_sound", "0", "loop_sound", "tb_loop_sound", "0", "play_sound_at", "tb_play_sound_at", "0", "loop_sound_at", "tb_loop_sound_at", "0", "play_tone", "tb_play_tone", "0", "stop_sound", "tb_stop_sound", "0", "sound_playing", "tb_sound_playing", "0", "sound_volume", "tb_sound_volume", "0", "sound_pitch", "tb_sound_pitch", "0", "move_sound", "tb_move_sound", "0", "master_volume", "tb_master_volume", "0", "listener", "tb_listener", "0"]
     i = 0
     repeat while i < len(c_names)
         if c_names[i] == name
@@ -574,8 +574,8 @@ func emit_binop(c: Comp, n: Node)
         emit_expr(c, b)
         put(c, ", " + n.line + ")")
         return
-    if kind_of(c, n.ty) == "int" and (op == "+" or op == "-" or op == "*") and c.emit_danger == 0
-        // переполнение int — ошибка (в danger — нет)
+    if kind_of(c, n.ty) == "int" and (op == "+" or op == "-" or op == "*") and c.emit_danger == 0 and not ovf_free(c, c.cur_func, n)
+        // переполнение int — ошибка (в danger — нет; и там, где пределы чисел доказывают, что его не будет)
         if op == "+"
             put(c, "tb_addo(")
         else if op == "-"
@@ -975,7 +975,7 @@ func emit_set(c: Comp, n: Node, depth: int)
         put(c, "*tb_p" + id + " = tb_cat(*tb_p" + id + ", tb_v" + id + ");")
     else if kind_of(c, n.ty) == "int" and op == "/="
         put(c, "*tb_p" + id + " = tb_div(*tb_p" + id + ", tb_v" + id + ", " + n.line + ");")
-    else if kind_of(c, n.ty) == "int" and kind_of(c, value.ty) == "int" and (op == "+=" or op == "-=" or op == "*=") and c.emit_danger == 0
+    else if kind_of(c, n.ty) == "int" and kind_of(c, value.ty) == "int" and (op == "+=" or op == "-=" or op == "*=") and c.emit_danger == 0 and not n.ovf_ok
         f = "tb_addo"
         if op == "-="
             f = "tb_subo"
@@ -1656,6 +1656,185 @@ func expr_range(c: Comp, f: Node, n: Node) gives hl: bool, lo: int, hh: bool, hi
     if hh and not rg_ok(hi)
         hh = false
 
+// ---------- сторожа и числа без проверки переполнения ----------
+// Сторож — первые строки функции вида «if n < 2 → ... return»: ниже него n >= 2, если n — параметр
+// int, который в функции нигде не меняется. Тогда в fib n - 1 и n - 2 не могут переполниться,
+// и проверка переполнения у них не нужна (она мешала C-компилятору раскрыть рекурсию).
+
+modpub func guard_reset(c: Comp, f: Node)
+    no_names = list text
+    no_vals = list int
+    c.guard_names = no_names
+    c.guard_vals = no_vals
+    c.guard_fn = f.name + ":" + f.line
+
+// пределы параметра по сторожам выше текущей строки
+func guard_range(c: Comp, f: Node, name: text) gives hl: bool, lo: int, hh: bool, hi: int
+    if c.guard_fn != f.name + ":" + f.line
+        return
+    count j from 0 to len(c.guard_names) - 1
+        if c.guard_names[j] == name
+            hl = c.guard_vals[j * 5] == 1
+            lo = c.guard_vals[j * 5 + 1]
+            hh = c.guard_vals[j * 5 + 3] == 1
+            hi = c.guard_vals[j * 5 + 4]
+
+// параметр int, не link, и в теле функции ему ничего не присваивают
+func fixed_param(c: Comp, f: Node, name: text)
+    each p in f.kids[0].kids
+        if p.name == name
+            if p.is_link or p.ty != 1
+                return false
+            any = false
+            bad = false
+            hl = false
+            lo = 0
+            hh = false
+            hi = 0
+            hl, lo, hh, hi, any, bad = var_scan(c, f, f.kids[1], name, hl, lo, hh, hi, any, bad)
+            return not any and not bad
+    return false
+
+// после строки st верхнего уровня: если это сторож, запомнить предел параметра
+modpub func guard_note(c: Comp, f: Node, st: Node)
+    if st.kind != "if" or len(st.kids) != 2
+        return
+    blk = st.kids[1]
+    if len(blk.kids) == 0 or blk.kids[len(blk.kids) - 1].kind != "return"
+        return
+    cond = st.kids[0]
+    if cond.kind != "binop" or len(cond.kids) != 2
+        return
+    op = cond.value
+    a = cond.kids[0]
+    b = cond.kids[1]
+    if a.kind == "number" and b.kind == "name"
+        a = cond.kids[1]
+        b = cond.kids[0]
+        if op == "<"
+            op = ">"
+        else if op == ">"
+            op = "<"
+        else if op == "<="
+            op = ">="
+        else if op == ">="
+            op = "<="
+    if a.kind != "name" or b.kind != "number"
+        return
+    k = to_int(b.value) else err
+        return
+    if not rg_ok(k) or not fixed_param(c, f, a.name)
+        return
+    // ниже сторожа условие ложно: n < k → n >= k, n <= k → n >= k + 1, n > k → n <= k, n >= k → n <= k - 1
+    set_lo = false
+    set_hi = false
+    v = k
+    if op == "<"
+        set_lo = true
+    else if op == "<="
+        set_lo = true
+        v = k + 1
+    else if op == ">"
+        set_hi = true
+    else if op == ">="
+        set_hi = true
+        v = k - 1
+    else
+        return
+    j = -1
+    count q from 0 to len(c.guard_names) - 1
+        if c.guard_names[q] == a.name
+            j = q
+    if j < 0
+        c.guard_names.add(a.name)
+        c.guard_vals.add(0)
+        c.guard_vals.add(0)
+        c.guard_vals.add(0)
+        c.guard_vals.add(0)
+        c.guard_vals.add(0)
+        j = len(c.guard_names) - 1
+    if set_lo and (c.guard_vals[j * 5] == 0 or v > c.guard_vals[j * 5 + 1])
+        c.guard_vals[j * 5] = 1
+        c.guard_vals[j * 5 + 1] = v
+    if set_hi and (c.guard_vals[j * 5 + 3] == 0 or v < c.guard_vals[j * 5 + 4])
+        c.guard_vals[j * 5 + 3] = 1
+        c.guard_vals[j * 5 + 4] = v
+
+// a + b, a - b, a * b (int) не может переполниться: это доказывают пределы чисел
+modpub func ovf_free(c: Comp, f: Node, n: Node)
+    if n.kind != "binop" or len(n.kids) != 2 or n.ty != 1 or len(c.rg_busy) > 0
+        return false
+    op = n.value
+    al, a_lo, ah, a_hi = expr_range(c, f, n.kids[0])
+    bl, b_lo, bh, b_hi = expr_range(c, f, n.kids[1])
+    // пределы не больше 10^12 по модулю, так что сами суммы ниже не переполняются
+    if op == "+"
+        up = (ah and bh) or (bh and b_hi <= 0) or (ah and a_hi <= 0)
+        down = (al and bl) or (bl and b_lo >= 0) or (al and a_lo >= 0)
+        return up and down
+    if op == "-"
+        up = (ah and bl) or (bl and b_lo >= 0) or (ah and a_hi <= -1)
+        down = (al and bh) or (bh and b_hi <= 0) or (al and a_lo >= 0)
+        return up and down
+    if op == "*"
+        return al and ah and bl and bh
+    return false
+
+// repeat while j <= limit: если в теле j меняется только одной строкой j += x (x >= 0, пределы x и limit
+// известны), то в этой строке j ещё не больше limit, и j + x не переполнится — строку помечаем ovf_ok
+modpub func while_mark(c: Comp, f: Node, n: Node)
+    if len(c.rg_busy) > 0 or len(n.kids) < 2
+        return
+    cond = n.kids[0]
+    if cond.kind != "binop" or (cond.value != "<" and cond.value != "<=") or len(cond.kids) != 2
+        return
+    v = cond.kids[0]
+    if v.kind != "name" or v.ty != 1 or is_param(f, v.name) or is_global(c, v.name)
+        return
+    el, e_lo, eh, e_hi = expr_range(c, f, cond.kids[1])
+    if not eh
+        return
+    body = n.kids[1]
+    cnt = 0
+    bad = false
+    cnt, bad = mods_of(c, body, v.name, cnt, bad)
+    if bad or cnt != 1
+        return
+    each st in body.kids
+        if st.kind == "set" and st.value == "+=" and st.kids[0].kind == "name" and st.kids[0].name == v.name and st.kids[1].ty == 1
+            xl, x_lo, xh, x_hi = expr_range(c, f, st.kids[1])
+            if xl and x_lo >= 0 and xh
+                st.ovf_ok = true
+
+// сколько раз в n меняют переменную name (присваивание или x op= ...); bad — меняют иначе (link, each, ...)
+func mods_of(c: Comp, n: Node, name: text, cnt0: int, bad0: bool) gives cnt: int, bad: bool
+    cnt = cnt0
+    bad = bad0
+    if bad
+        return
+    k = n.kind
+    if (k == "assign" and n.name == name) or (k == "set" and n.kids[0].kind == "name" and n.kids[0].name == name)
+        cnt += 1
+    else if (k == "each" or k == "count" or k == "else_err") and n.name == name
+        bad = true
+        return
+    else if k == "multi" or k == "linkdecl"
+        if mentions(n, name)
+            bad = true
+            return
+    else if k == "call" and n.has_ref and n.ref.kind == "func"
+        params = n.ref.kids[0]
+        count i from 0 to len(n.kids) - 1
+            if i < len(params.kids) and params.kids[i].is_link and mentions(n.kids[i], name)
+                bad = true
+                return
+    each kid in n.kids
+        cnt, bad = mods_of(c, kid, name, cnt, bad)
+
+// пределы выражения для вывода LLVM (emit_ll): то же, что expr_range
+modpub func expr_range_pub(c: Comp, f: Node, n: Node) gives hl: bool, lo: int, hh: bool, hi: int
+    hl, lo, hh, hi = expr_range(c, f, n)
+
 // объединить пределы: новое значение расширяет коробку
 func rg_union(first: bool, hl: bool, lo: int, hh: bool, hi: int, bl: bool, b_lo: int, bh: bool, b_hi: int) gives rl: bool, r_lo: int, rh: bool, r_hi: int
     if first
@@ -1699,6 +1878,9 @@ func var_range(c: Comp, f: Node, name: text) gives hl: bool, lo: int, hh: bool, 
         lo = g_lo
         hh = gh
         hi = g_hi
+        return
+    if is_param(f, name) and len(c.rg_busy) == 0
+        hl, lo, hh, hi = guard_range(c, f, name)
         return
     if rg_busy_has(c, key) or is_param(f, name) or is_global(c, name)
         return
@@ -2200,6 +2382,7 @@ func emit_statement(c: Comp, n: Node, depth: int)
         indent(c, depth)
         put(c, "}\n")
     else if k == "repeat_while"
+        while_mark(c, c.cur_func, n)
         indent(c, depth)
         put(c, "while (")
         emit_expr(c, n.kids[0])
@@ -2592,7 +2775,12 @@ func emit_func(c: Comp, f: Node)
         // если вызвали изнутри temp или шага цикла, мусор и так отдаст та область: своя не нужна
         c.fmark = "tb_fm"
         put(c, "    int tb_fa = tb_temp_depth == 0; tb_mark tb_fm = {0, 0}; if (tb_fa) tb_fm = tb_temp_begin();\n")
-    emit_block(c, f.kids[1], 1)
+    guard_reset(c, f)
+    each st in f.kids[1].kids
+        emit_statement(c, st, 1)
+        guard_note(c, f, st)
+    guard_reset(c, f)
+    c.guard_fn = ""
     no_builders = list text
     c.builders = no_builders
     if c.fmark != ""

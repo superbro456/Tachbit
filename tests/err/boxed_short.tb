@@ -1,0 +1,21 @@
+// xs[j], j = order[i] из коробки 0…49: проверка до цикла; короткий список всё равно ловится
+func main()
+    n = 50
+    xs = list int
+    order = list int
+    count i from 0 to n - 1
+        xs.add(i * 2)
+        order.add(n - 1 - i)
+    s = 0
+    count i from 0 to n - 1
+        j = order[i]
+        s += xs[j]
+    print(s)
+    short = list int
+    count i from 0 to 9
+        short.add(i)
+    t = 0
+    count i from 0 to n - 1
+        j = order[i]
+        t += short[j]
+    print(t)

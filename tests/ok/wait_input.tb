@@ -1,0 +1,6 @@
+// стоп-кадр без окна: просто ждёт и отвечает «ничего не случилось»
+func main()
+    t = time_ms()
+    got = wait_input(30)
+    print(got)
+    print(time_ms() - t >= 25)

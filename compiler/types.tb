@@ -34,6 +34,8 @@ obj Node
     can_fail: bool
     temp_no: int
     kids: list Node
+    // x += y, у которого пределы доказали: переполнения нет (проверку не пишем)
+    ovf_ok: bool
     // 0.7: each / count ... on all cores; shared x = ...
     is_par: bool
     is_shared: bool
@@ -250,6 +252,11 @@ obj Comp
     rg_keys: list text
     rg_vals: list int
     rg_busy: list text
+    // «сторож» в начале функции: if n < 2 → return. Ниже него параметр n не меньше 2
+    // (имя, есть низ 0/1, низ, есть верх 0/1, верх — по 5 чисел на имя); guard_fn — чья это функция
+    guard_names: list text
+    guard_vals: list int
+    guard_fn: text
     // внутри danger (сколько блоков вокруг), внутри lock и сколько циклов было снаружи lock
     danger_depth: int
     emit_danger: int     // вывод кода внутри danger: числа без проверки переполнения
