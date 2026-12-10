@@ -1,0 +1,106 @@
+// Метки для сглаживания по кадрам (TAA): mesh_taa(m, "тонкий") и mesh_taa(m, "быстрый").
+// Провода и решётка тоньше точки экрана — без метки мерцают; лопасти мельницы — без метки оставляют шлейф.
+// Клавиши: 1 — без меток, 2 — провода и решётка «тонкие», 3 — лопасти «быстрые», 4 — обе метки.
+use mood
+
+func box(m: int, x0: dec, y0: dec, z0: dec, x1: dec, y1: dec, z1: dec, c: int)
+    mesh_add(m, x0, y1, z0, x0, y1, z1, x1, y1, z1, c)
+    mesh_add(m, x0, y1, z0, x1, y1, z1, x1, y1, z0, c)
+    mesh_add(m, x0, y0, z0, x1, y0, z0, x1, y1, z0, c)
+    mesh_add(m, x0, y0, z0, x1, y1, z0, x0, y1, z0, c)
+    mesh_add(m, x0, y0, z1, x0, y1, z1, x1, y1, z1, c)
+    mesh_add(m, x0, y0, z1, x1, y1, z1, x1, y0, z1, c)
+    mesh_add(m, x0, y0, z0, x0, y1, z0, x0, y1, z1, c)
+    mesh_add(m, x0, y0, z0, x0, y1, z1, x0, y0, z1, c)
+    mesh_add(m, x1, y0, z0, x1, y0, z1, x1, y1, z1, c)
+    mesh_add(m, x1, y0, z0, x1, y1, z1, x1, y1, z0, c)
+
+// провод между столбами: прямые кусочки с провисом
+func wire(m: int, x0: dec, x1: dec, y: dec, z: dec, sag: dec)
+    n = 24
+    count i from 0 to n - 1
+        a = x0 + (x1 - x0) * i / n
+        b = x0 + (x1 - x0) * (i + 1) / n
+        ta = i * 1.0 / n
+        tb = (i + 1) * 1.0 / n
+        ya = y - sag * 4 * ta * (1 - ta)
+        yb = y - sag * 4 * tb * (1 - tb)
+        mesh_add(m, a, ya, z, b, yb, z, b, yb + 0.012, z, rgb(25, 25, 30))
+        mesh_add(m, a, ya, z, b, yb + 0.012, z, a, ya + 0.012, z, rgb(25, 25, 30))
+
+func main()
+    window_sharp()
+    try window_open(960, 600, "метки для сглаживания")
+    mode = 0
+    if len(args()) > 0
+        mode = to_int(args()[0]) or 0
+    ground = mesh_new()
+    box(ground, -60.0, -0.1, -60.0, 60.0, 0.0, 60.0, rgb(110, 140, 90))
+    poles = mesh_new()
+    wires = mesh_new()
+    count i from 0 to 3
+        x = -12.0 + i * 8.0
+        box(poles, x - 0.08, 0.0, 9.92, x + 0.08, 4.2, 10.08, rgb(90, 70, 50))
+        box(poles, x - 0.9, 3.9, 9.95, x + 0.9, 4.0, 10.05, rgb(90, 70, 50))
+        if i < 3
+            count k from 0 to 2
+                o = -0.8 + k * 0.8
+                wire(wires, x + o, x + 8.0 + o, 3.98, 10.0, 0.45 + k * 0.05)
+    // решётка забора: прутья по 1 см
+    count i from 0 to 80
+        x = -8.0 + i * 0.2
+        box(wires, x, 0.0, 5.0, x + 0.01, 1.4, 5.01, rgb(30, 30, 35))
+    box(wires, -8.0, 1.35, 5.0, 8.0, 1.37, 5.02, rgb(30, 30, 35))
+    // мельница
+    tower = mesh_new()
+    box(tower, -0.5, 0.0, -0.5, 0.5, 5.0, 0.5, rgb(200, 190, 170))
+    blades = mesh_new()
+    count k from 0 to 3
+        a = k * 1.5707963
+        ca = cos(a)
+        sa = sin(a)
+        mesh_add(blades, 0.0, 0.0, 0.0, ca * 3.0 - sa * 0.25, sa * 3.0 + ca * 0.25, 0.0, ca * 3.0 + sa * 0.25, sa * 3.0 - ca * 0.25, 0.0, rgb(230, 230, 225))
+        mesh_add(blades, 0.0, 0.0, 0.0, ca * 3.0 + sa * 0.25, sa * 3.0 - ca * 0.25, 0.0, ca * 3.0 - sa * 0.25, sa * 3.0 + ca * 0.25, 0.0, rgb(230, 230, 225))
+    sc = mood.start("день")
+    shadows(30)
+    t = 0.0
+    frames = 0
+    shot = len(args()) > 1
+    last = -1
+    repeat while window_alive()
+        dt = frame_ms() / 1000.0
+        if shot
+            dt = 1.0 / 60
+        t += dt
+        count k from 1 to 4
+            if key_down("" + k)
+                mode = k - 1
+        if mode != last
+            thin = ""
+            fast = ""
+            if mode == 1 or mode == 3
+                thin = "тонкий"
+            if mode == 2 or mode == 3
+                fast = "быстрый"
+            mesh_taa(wires, thin)
+            mesh_taa(blades, fast)
+            last = mode
+        mood.update(sc, dt)
+        cx = sin(t * 0.05) * 1.5
+        camera(cx, 1.6, -6.0, 0.0, 2.2, 10.0)
+        clear_window(rgb(40, 40, 60))
+        mood.draw_sky(sc, cx, 1.6, -6.0)
+        draw_mesh(ground, 0.0, 0.0, 0.0, 0.0)
+        draw_mesh(poles, 0.0, 0.0, 0.0, 0.0)
+        draw_mesh(wires, 0.0, 0.0, 0.0, 0.0)
+        draw_mesh(tower, 6.0, 0.0, 14.0, 0.0)
+        draw_mesh_rot(blades, 6.0, 4.6, 13.4, 0.0, 0.0, t * 200.0)
+        mood.post(sc)
+        z = round(window_scale())
+        names = ["без меток", "провода тонкие", "лопасти быстрые", "обе метки"]
+        draw_text(14 * z, 12 * z, "1 без меток  2 тонкие  3 быстрые  4 обе   сейчас: " + names[mode], z, rgb(255, 255, 255))
+        frames += 1
+        if shot and frames == 90
+            save_frame(args()[1])
+        if shot and frames > 90
+            stop
